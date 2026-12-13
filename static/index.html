@@ -1,0 +1,229 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Trio · Claude + Gemini Cockpit</title>
+  <style>
+    :root {
+      --bg: #0c0d12;
+      --panel: #141620;
+      --panel-2: #1b1e2b;
+      --border: #2a2e42;
+      --text: #e9ecf5;
+      --muted: #939bb5;
+      --orange: #ff6b2b;
+      --violet: #8b5cf6;
+      --green: #22c55e;
+      --amber: #f59e0b;
+      --red: #ef4444;
+      --mono: ui-monospace, SFMono-Regular, Consolas, monospace;
+      --sans: system-ui, -apple-system, Segoe UI, sans-serif;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0; background: var(--bg); color: var(--text); font-family: var(--sans);
+      height: 100vh; display: grid; grid-template-rows: 54px 1fr; overflow: hidden;
+    }
+    header {
+      display: flex; align-items: center; justify-content: space-between;
+      padding: 0 18px; background: var(--panel); border-bottom: 1px solid var(--border);
+    }
+    .brand { display: flex; align-items: center; gap: 10px; font-weight: 700; letter-spacing: 0.4px; }
+    .dot { width: 10px; height: 10px; border-radius: 50%; background: linear-gradient(135deg, var(--orange), var(--violet)); }
+    .top-actions { display: flex; gap: 8px; align-items: center; }
+    .badge {
+      font-family: var(--mono); font-size: 12px; padding: 4px 8px; border-radius: 6px;
+      background: var(--panel-2); border: 1px solid var(--border); color: var(--muted);
+    }
+    .badge.live { color: var(--green); border-color: #1f4d32; }
+    .badge.warn { color: var(--amber); border-color: #5c4314; }
+    button {
+      background: var(--panel-2); color: var(--text); border: 1px solid var(--border);
+      padding: 7px 12px; border-radius: 7px; cursor: pointer; font-weight: 600; font-size: 13px;
+    }
+    button:hover { border-color: var(--violet); }
+    button.primary { background: linear-gradient(135deg, var(--orange), var(--violet)); border: none; color: #fff; }
+    button.good { background: #166534; border-color: #22c55e; color: #fff; }
+    button.danger { background: #7f1d1d; border-color: #ef4444; color: #fff; }
+    button:disabled { opacity: 0.45; cursor: not-allowed; }
+
+    .layout { display: grid; grid-template-columns: 230px 1fr 310px; height: 100%; overflow: hidden; }
+    .layout.map-hidden { grid-template-columns: 230px 1fr 0; }
+    aside { background: var(--panel); border-right: 1px solid var(--border); padding: 12px; overflow-y: auto; }
+    aside.right { border-right: none; border-left: 1px solid var(--border); }
+    .layout.map-hidden aside.right { display: none; }
+
+    h3 { margin: 0 0 10px; font-size: 12px; text-transform: uppercase; letter-spacing: 0.8px; color: var(--muted); }
+    .proj-item {
+      padding: 9px 10px; border-radius: 8px; border: 1px solid transparent; cursor: pointer; margin-bottom: 6px;
+    }
+    .proj-item:hover { background: var(--panel-2); }
+    .proj-item.active { background: var(--panel-2); border-color: var(--violet); }
+    .proj-name { font-weight: 600; font-size: 14px; }
+    .proj-meta { font-family: var(--mono); font-size: 11px; color: var(--muted); margin-top: 2px; }
+
+    main { display: grid; grid-template-rows: auto 1fr auto; height: 100%; overflow: hidden; }
+    .toolbar {
+      padding: 10px 16px; border-bottom: 1px solid var(--border); background: #10121a;
+      display: flex; flex-wrap: wrap; gap: 8px; align-items: center; justify-content: space-between;
+    }
+    .feed { padding: 16px; overflow-y: auto; display: flex; flex-direction: column; gap: 12px; }
+    .msg {
+      background: var(--panel); border: 1px solid var(--border); border-radius: 10px; padding: 12px 14px;
+      white-space: pre-wrap; line-height: 1.5; font-size: 14px;
+    }
+    .msg.claude { border-left: 3px solid var(--orange); }
+    .msg.gemini { border-left: 3px solid var(--violet); }
+    .msg.zilla { border-left: 3px solid var(--green); background: #121a18; }
+    .msg.error { border-left: 3px solid var(--red); background: #1e1215; }
+    .msg-head {
+      display: flex; justify-content: space-between; margin-bottom: 6px;
+      font-family: var(--mono); font-size: 11px; color: var(--muted);
+    }
+
+    .card {
+      background: #1b1710; border: 1px solid var(--amber); border-radius: 10px; padding: 12px; margin-bottom: 10px;
+    }
+    .card.approval { background: #121c15; border-color: var(--green); }
+    .card-title { font-weight: 700; font-size: 12px; color: var(--amber); text-transform: uppercase; margin-bottom: 6px; }
+    .card.approval .card-title { color: var(--green); }
+    .card input {
+      width: 100%; margin: 8px 0; padding: 8px; border-radius: 6px;
+      border: 1px solid var(--border); background: var(--bg); color: var(--text);
+    }
+
+    .composer {
+      padding: 12px 16px; border-top: 1px solid var(--border); background: var(--panel);
+      display: flex; gap: 8px; align-items: center;
+    }
+    .composer select, .composer input {
+      background: var(--bg); color: var(--text); border: 1px solid var(--border);
+      padding: 9px 10px; border-radius: 8px; font-size: 14px;
+    }
+    .composer input { flex: 1; }
+
+    .stat-box {
+      background: var(--panel-2); border: 1px solid var(--border); border-radius: 8px;
+      padding: 10px; margin-bottom: 10px; font-size: 13px;
+    }
+    .stat-big { font-size: 22px; font-weight: 800; font-family: var(--mono); color: var(--green); }
+    .stat-row { display: flex; justify-content: space-between; margin-top: 4px; font-family: var(--mono); font-size: 12px; }
+
+    dialog {
+      background: var(--panel); color: var(--text); border: 1px solid var(--violet);
+      border-radius: 12px; padding: 20px; width: min(520px, 92vw);
+    }
+    dialog::backdrop { background: rgba(0,0,0,0.7); }
+    dialog label { display: block; font-size: 12px; color: var(--muted); margin: 10px 0 4px; font-weight: 600; }
+    dialog input, dialog textarea {
+      width: 100%; padding: 9px; border-radius: 7px; border: 1px solid var(--border);
+      background: var(--bg); color: var(--text); font-family: var(--sans);
+    }
+    .hint { font-size: 11px; color: var(--muted); font-family: var(--mono); }
+  </style>
+</head>
+<body>
+  <header>
+    <div class="brand">
+      <div class="dot"></div>
+      <span>TRIO · Claude + Gemini</span>
+      <span id="stageBadge" class="badge">no project</span>
+    </div>
+    <div class="top-actions">
+      <span class="hint">Keys: <b>F</b> fix loop · <b>/new</b> · <b>/map</b></span>
+      <button id="btnNew" class="primary">+ /new</button>
+      <button id="btnMap">/map</button>
+    </div>
+  </header>
+
+  <div id="layout" class="layout">
+    <aside>
+      <h3>Projects</h3>
+      <div id="projectList"></div>
+    </aside>
+
+    <main>
+      <div class="toolbar">
+        <div>
+          <strong id="projTitle">Select or create a project (/new)</strong>
+          <div id="projFolder" class="hint"></div>
+        </div>
+        <div style="display:flex; gap:8px;">
+          <button id="btnPlan" disabled>1. Plan + Gemini Check</button>
+          <button id="btnFix" disabled>Fix Loop (F)</button>
+        </div>
+      </div>
+
+      <div id="feed" class="feed">
+        <div class="msg">Welcome to <b>Trio (Claude + Gemini)</b>. Click <b>+ /new</b> (or type <code>/new</code>) to start a project with zero setup tokens.</div>
+      </div>
+
+      <form id="chatForm" class="composer">
+        <select id="chatTarget" title="Who should respond?">
+          <option value="claude">@claude</option>
+          <option value="gemini">@gemini</option>
+          <option value="both">@both (parallel)</option>
+          <option value="note">Note only (0 tokens)</option>
+        </select>
+        <input id="chatInput" type="text" placeholder="Message Claude/Gemini, or type /new or /map..." autocomplete="off" />
+        <button type="submit" class="primary">Send</button>
+      </form>
+    </main>
+
+    <aside class="right">
+      <h3>Live /map Panel</h3>
+      <div id="liveWorker" class="stat-box">
+        <div class="hint">ACTIVE WORKER</div>
+        <div id="activeWorkerText" style="margin-top:4px; font-weight:700;">Idle</div>
+      </div>
+
+      <div class="stat-box">
+        <div class="hint">DELTA CONTEXT SAVINGS</div>
+        <div id="savingsPct" class="stat-big">0%</div>
+        <div class="stat-row"><span>Delta sent</span><span id="deltaChars">0 chars</span></div>
+        <div class="stat-row"><span>If full chat</span><span id="fullChars">0 chars</span></div>
+        <div class="stat-row"><span>Total turns</span><span id="totalTurns">0</span></div>
+        <div class="stat-row"><span>Last review</span><span id="lastScore">—</span></div>
+      </div>
+
+      <div class="stat-box">
+        <div class="hint">AUTO MODEL SIZING</div>
+        <div id="modelCounts" style="margin-top:6px;" class="hint">No turns yet</div>
+      </div>
+
+      <div class="stat-box">
+        <div class="hint">PROMPT CACHE + TOKENS</div>
+        <div id="cacheStats" style="margin-top:6px;" class="hint">Runs on subscriptions (no API bill).</div>
+      </div>
+
+      <h3>MISSING Cards (No Guessing)</h3>
+      <div id="missingList"></div>
+
+      <h3>Pending Approvals</h3>
+      <div id="approvalList"></div>
+    </aside>
+  </div>
+
+  <dialog id="newModal">
+    <form id="newForm" method="dialog">
+      <h2 style="margin:0 0 6px;">/new Project (0 tokens)</h2>
+      <div class="hint">Scripted setup: name, project folder, optional extra folders, and brief.</div>
+      <label>1. Project Name</label>
+      <input id="newName" required placeholder="e.g. Brew & Co Website" />
+      <label>2. Project Folder (agents stay strictly inside)</label>
+      <input id="newFolder" required placeholder="e.g. C:\ai-stack\trio-demo\brew-and-co" />
+      <label>3. Extra Read-Only Folders (optional, comma-separated)</label>
+      <input id="newExtras" placeholder="Leave blank if none" />
+      <label>Project Brief</label>
+      <textarea id="newBrief" rows="4" required placeholder="What should Claude and Gemini build together?"></textarea>
+      <div style="display:flex; gap:8px; justify-content:flex-end; margin-top:14px;">
+        <button type="button" id="cancelNew">Cancel</button>
+        <button type="submit" class="primary">Create Project</button>
+      </div>
+    </form>
+  </dialog>
+
+  <script src="/static/app.js"></script>
+</body>
+</html>
