@@ -1,6 +1,8 @@
-# Trio (Claude + Gemini) — Local Multi-Agent Cockpit (v0.1)
+# SplitDeck (Claude + Gemini) — Local Multi-Agent Cockpit (v0.1)
 
-A local web terminal where **Claude Code CLI (`claude`)**, **Antigravity CLI (`agy` / Gemini)**, and **you** work on one project together — running on your existing subscriptions (**no API bill**).
+A local web cockpit where **Claude Code CLI (`claude`)**, **Antigravity CLI (`agy` / Gemini)**, and **you** work on one project together — running on your existing subscriptions (**no API bill**).
+
+> **Credit:** Delta-only turns, `MISSING` cards, scripted `/new`, and the 1-key `F` fix loop were inspired by a LinkedIn post showcasing *Trio* (credit placeholder — add author name/link before publishing). SplitDeck is an independent Windows-first **Claude + Gemini** implementation by ZAINSHAZ (Builds for Anomalies).
 
 Built with **FastAPI + SQLite + plain JavaScript**.
 
@@ -17,13 +19,13 @@ Built with **FastAPI + SQLite + plain JavaScript**.
 
 ## Run locally
 ```powershell
-cd C:\ai-stack\trio-cg
+cd C:\ai-stack\splitdeck
 .\.venv\Scripts\uvicorn.exe app.main:app --host 127.0.0.1 --port 8765
 ```
 Then open **http://127.0.0.1:8765**.
 
 ## Run tests
 ```powershell
-cd C:\ai-stack\trio-cg
+cd C:\ai-stack\splitdeck
 .\.venv\Scripts\pytest.exe -v
 ```

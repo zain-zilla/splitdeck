@@ -94,7 +94,7 @@ def build_delta_prompt(
     full_block = format_messages(all_messages)
 
     role_rules = (
-        f"You are {agent.upper()} working inside Trio with Zilla and the other model.\n"
+        f"You are {agent.upper()} working inside SplitDeck with Zilla and the other model.\n"
         f"Project: {project['name']}\n"
         f"Project folder (stay strictly inside this folder): {project['folder']}\n"
         "RULES:\n"

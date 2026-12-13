@@ -7,7 +7,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Iterator
 
-DEFAULT_DB_PATH = Path(__file__).resolve().parent.parent / "trio.db"
+DEFAULT_DB_PATH = Path(__file__).resolve().parent.parent / "splitdeck.db"
 
 
 def utc_now() -> str:

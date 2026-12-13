@@ -45,7 +45,7 @@ class BoundaryCheckInput(BaseModel):
 
 
 def create_app(db: Database | None = None, runner: AgentRunner | None = None) -> FastAPI:
-    app = FastAPI(title="Trio (Claude + Gemini)", version="0.1.0")
+    app = FastAPI(title="SplitDeck (Claude + Gemini)", version="0.1.0")
     store = db or Database()
     agent_runner = runner or CliAgentRunner()
 

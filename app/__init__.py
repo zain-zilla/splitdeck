@@ -1,1 +1,1 @@
-# Trio (Claude + Gemini) local multi-agent terminal
+# SplitDeck (Claude + Gemini) local multi-agent cockpit

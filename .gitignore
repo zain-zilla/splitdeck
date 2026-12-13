@@ -2,6 +2,9 @@
 __pycache__/
 *.pyc
 .pytest_cache/
+splitdeck.db
+splitdeck.db-wal
+splitdeck.db-shm
 trio.db
 trio.db-wal
 trio.db-shm
