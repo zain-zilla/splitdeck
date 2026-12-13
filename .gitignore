@@ -1,0 +1,9 @@
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+trio.db
+trio.db-wal
+trio.db-shm
+.env
+*.log
