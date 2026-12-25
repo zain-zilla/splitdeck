@@ -238,6 +238,16 @@
     body.compact-host .stage {
       height: 150px;
     }
+    @media (min-height: 760px) and (max-width: 680px) {
+      body.compact-host:has(#approvalList:not(:empty) ~ #missingList:not(:empty)) .stage {
+        height: min(210px, 24dvh);
+      }
+    }
+    @media (min-width: 681px) {
+      #layout[data-layout="phone"] .host-btn {
+        mask-image: radial-gradient(ellipse closest-side, black 65%, transparent 100%);
+      }
+    }
     @media (max-height: 759px) {
       #layout[data-layout="phone"] .stage,
       .stage {
@@ -695,36 +705,43 @@
     }
     .msg-body .md-pre:last-child { margin-bottom: 0; }
 
-    /* Sticky Inline Approvals + MISSING Dock inside #feed (max 35% height, buttons always visible!) */
+    /* Keep actions in view. Long text scrolls inside each card. */
     .inline-dock {
       position: sticky;
       bottom: 0;
       z-index: 5;
       flex: none;
-      max-height: 35%;
       display: none;
-      flex-direction: column;
-      gap: 6px;
-      padding: 6px 0 6px;
-      background: linear-gradient(180deg, rgba(5, 8, 8, 0) 0%, rgba(5, 8, 8, 0.95) 14%, rgba(5, 8, 8, 0.99) 100%);
-      overflow: hidden;
+      padding: 6px 0;
+      background: #050808;
     }
-    .inline-dock.has-items { display: flex; }
-    .dock-scroll {
+    .inline-dock.has-items { display: block; }
+    .dock-scroll, #approvalList, #missingList {
       display: flex;
-      flex-direction: column;
       gap: 6px;
-      overflow-y: auto;
-      min-height: 0;
-      max-height: 100%;
-      flex: 1 1 auto;
+      min-width: 0;
     }
-    #approvalList,
-    #missingList {
-      display: flex;
-      flex-direction: column;
-      gap: 6px;
-      min-height: 0;
+    #approvalList, #missingList {
+      flex: 1;
+      overflow-x: auto;
+      scroll-snap-type: x proximity;
+    }
+    #approvalList:empty, #missingList:empty { display: none; }
+    .dock-scroll:has(.card:nth-child(2)) { flex-direction: column; }
+    .dock-scroll .card {
+      flex: 1 0 calc(50% - 3px);
+      min-width: 0;
+      scroll-snap-align: start;
+    }
+    @media (max-width: 680px) {
+      .dock-scroll { flex-direction: column; }
+      #missingList .card { flex-basis: 90%; }
+      .dock-scroll .card { padding: 5px 7px; }
+      .dock-scroll .card-body { max-height: 40px; }
+      .dock-scroll .card-actions { gap: 4px; flex-wrap: nowrap; }
+      .card-actions button { padding: 0 7px; white-space: nowrap; }
+      #approvalList:has(.approval:nth-child(2)) .card-title { font-size: 10px; }
+      .card-actions input { min-width: 0; }
     }
 
     .card {
@@ -736,13 +753,14 @@
     }
     .card.approval {
       border-color: rgba(74, 222, 128, 0.55);
-      flex: none;
     }
     .card.missing-card {
       border-color: rgba(245, 158, 11, 0.55);
-      flex: none;
     }
     .card-title {
+      overflow: hidden;
+      white-space: nowrap;
+      text-overflow: ellipsis;
       flex: none;
       font-family: var(--font-display);
       font-size: 12px;
@@ -754,7 +772,7 @@
     .card-body {
       flex: 1 1 auto;
       min-height: 22px;
-      max-height: 64px;
+      max-height: 4.2em;
       overflow-y: auto;
       font-size: 14px;
       line-height: 1.4;
@@ -770,6 +788,7 @@
       padding-top: 6px;
     }
     .card input {
+      min-width: 0;
       flex: 1 1 160px;
       min-height: 40px;
       padding: 6px 10px;

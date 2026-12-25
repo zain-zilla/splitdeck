@@ -61,7 +61,9 @@ function syncLayoutMode() {
   if (calm.parentElement !== slot) slot.prepend(calm);
   const vv = window.visualViewport;
   const keyboardOpen = Boolean(vv && vv.height < window.innerHeight * 0.78);
-  const compact = !wide && (window.innerHeight < 760 || keyboardOpen);
+  const stacked = window.innerWidth <= 680 && el("missingList").childElementCount &&
+    el("approvalList").childElementCount;
+  const compact = !wide && (window.innerHeight < 760 || keyboardOpen || Boolean(stacked));
   document.body.classList.toggle("compact-host", compact);
 }
 
@@ -604,6 +606,7 @@ async function selectProject(id) {
   el("approvalList").replaceChildren();
   el("missingList").replaceChildren();
   el("inlineDock").classList.remove("has-items");
+  syncLayoutMode();
   try {
     const state = await api(`/api/projects/${id}`);
     if (view !== selection) return;
@@ -925,6 +928,7 @@ function renderInlineCards(missing_cards, approvals) {
   const dock = el("inlineDock");
   if (dock) {
     dock.classList.toggle("has-items", totalOpen > 0);
+    syncLayoutMode();
   }
 }
 
@@ -1002,7 +1006,7 @@ function renderState(opts = {}) {
     }
   }
 
-  // Inline Approvals & MISSING cards inside #feed (sticky at bottom, max 35% height!)
+  // Keep pending actions pinned while messages scroll.
   renderInlineCards(missing_cards, approvals);
 
   feed.scrollTop = follow ? feed.scrollHeight : oldTop;

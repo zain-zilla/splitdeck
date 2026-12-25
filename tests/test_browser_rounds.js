@@ -393,6 +393,52 @@ async function checkViewportRules(width, height) {
   return issues;
 }
 
+async function cardLayout(count) {
+  const errors = [];
+  syncLayoutMode();
+  showRoundNotice("");
+  el("gateBanner").style.display = "none";
+  el("projTitle").textContent = "Team Studio";
+  const long = " Check the export folder before saving the final mix.".repeat(30);
+  const items = Array.from({length:count}, (_, i) => ({
+    id:i+1, kind:"export", status:"pending", raised_by:"Claude",
+    summary:"Save a new stereo mix as Midnight.wav." + long, target_path:"x".repeat(200),
+    question:"Which folder should hold the finished track?" + long
+  }));
+  el("messagesList").replaceChildren(createMessageElement({
+    id:1, sender:"gpt", kind:"chat", content:"The mix is ready. Choose a folder and approve the export."
+  }));
+  renderInlineCards(items, items);
+  await document.fonts.ready;
+  el("feed").scrollTop = el("feed").scrollHeight;
+  const cards = [...document.querySelectorAll(".inline-dock .card")];
+  if (cards.length !== count * 2) errors.push("card count");
+  const boxes = cards.map(c => c.getBoundingClientRect());
+  boxes.forEach((a,i) => {
+    if (boxes.slice(i+1).some(b => a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom))
+      errors.push("overlap");
+  });
+  const feed = el("feed").getBoundingClientRect();
+  const buttons = [...el("approvalList").querySelectorAll("button")];
+  if (buttons.length !== count * 2) errors.push("button count");
+  const originalDecision = decideApproval;
+  const clicks = [];
+  decideApproval = (id, decision) => clicks.push([id, decision]);
+  for (const b of buttons) {
+    const r = b.getBoundingClientRect();
+    const hit = document.elementFromPoint(r.x + r.width/2, r.y + r.height/2);
+    if (b.disabled || r.top < feed.top || r.bottom > feed.bottom || hit !== b ||
+        document.elementFromPoint(r.right - 8, r.y + r.height/2) !== b)
+      errors.push(b.textContent + " blocked " + [r.top, r.bottom, feed.top, feed.bottom, hit?.id]);
+    if (hit === b) hit.click();
+  }
+  decideApproval = originalDecision;
+  const expected = items.flatMap(({id}) => [[id,"approved"], [id,"rejected"]]);
+  if (JSON.stringify(clicks) !== JSON.stringify(expected)) errors.push("wrong approval action");
+  if (el("projTitle").scrollWidth > el("projTitle").clientWidth) errors.push("short title clipped");
+  return errors;
+}
+
 async function captureShot(name) {
   if (!shotDir) return;
   fs.mkdirSync(shotDir, { recursive: true });
@@ -427,6 +473,10 @@ async function main() {
     if (masks.length) errors.push(`layout ${width}x${height} masks ${masks}`);
     const vpIssues = await evaluate(new Function(`return (${checkViewportRules.toString()})(${width}, ${height})`));
     errors.push(...vpIssues);
+    for (const count of [1,2]) {
+      const failures = await evaluate(new Function(`return (${cardLayout.toString()})(${count})`));
+      errors.push(...failures.map(f => `${width}x${height} ${count}+${count} ${f}`));
+    }
   }
 
   // Run full functional rounds + C2 assertions at standard laptop size (1280x860)
@@ -490,6 +540,14 @@ async function main() {
       });
     });
 
+    for (const [width,height] of [[390,844],[1024,1000],[1280,860]]) {
+      await command("Emulation.setDeviceMetricsOverride",{width,height,deviceScaleFactor:1,mobile:width<=420});
+      await evaluate(() => { closeDrawers(); setEnergyOpen(false); });
+      await evaluate(new Function(`return (${cardLayout.toString()})(1)`));
+      await new Promise(r=>setTimeout(r,600));
+      await captureShot(`cards-${width}x${height}.png`);
+    }
+    await evaluate(async () => { await selectProject(2); });
     // Shot 1: 1280x860 with open approval
     await command("Emulation.setDeviceMetricsOverride",{width:1280,height:860,deviceScaleFactor:1,mobile:false});
     await evaluate(() => { syncLayoutMode(); closeDrawers(); setEnergyOpen(false); });
@@ -517,7 +575,7 @@ async function main() {
   }
 
   if (errors.length) throw Error(errors.join("; "));
-  console.log("Chrome: 14 viewports, C2 look, orbs, host/calm persistence, safe Markdown/XSS, inline approvals & streaming passed");
+  console.log("Chrome: 14 viewports, long 1+1 and 2+2 cards, approval clicks, Stop states, Energy, orbs, host/calm persistence, safe Markdown/XSS and streaming passed");
 }
 process.exitCode = 1;
 main().then(()=>process.exitCode=0).catch(console.error).finally(()=>{
