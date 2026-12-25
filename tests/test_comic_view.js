@@ -129,6 +129,21 @@ async function checkSize(width, height) {
       issues.push(`Approve button obscured at ${width}x${height}`);
     }
   }
+  const c = document.querySelector('.comic-panel[data-seat="claude"]');
+  if (!c.querySelector("polygon[points]")) issues.push("Fix 8 - missing panel polygon");
+  const orb = c.querySelector("img");
+  const host = document.querySelector(".comic-host-img");
+  if (orb.width < (width < 500 ? 80 : 125) || host.height < (width < 500 ? 175 : 290)) issues.push("Fix 9 - small cast");
+  if (!c.querySelector(".comic-bubble path[d*='Q']") || document.querySelector('[data-seat="gpt"] .comic-say').clientWidth > 680) issues.push("Fix 10 - tail or reading width");
+  if (width === 390) {
+    const cap = el("comicCaptionText");
+    cap.textContent = "What did the team decide? ".repeat(12);
+    const h = cap.offsetHeight;
+    cap.click();
+    if (cap.clientWidth < 270 || h > 45 || cap.offsetHeight <= h) issues.push("Fix 15 - phone caption");
+    cap.click();
+    comicView.render();
+  }
   return issues;
 }
 
@@ -288,6 +303,90 @@ async function runComicChecks() {
   return failures;
 }
 
+function checkFixes() {
+  const errors = [];
+  const check = (n, ok, label) => { if (!ok) errors.push("Fix " + n + " - " + label); };
+  const C = SplitDeckComic;
+  const preview = text => C.makeShortPreview(text).preview;
+  for (const lead of ["Use version 0.4 now.", "It costs $29.90.", "Open app.js!", "Try https://a.b/c?q=3.5?", "Use e.g. blue.", "Read i.e. this.", "Step 1. Start."]) {
+    check(1, preview(lead + " Good. More.") === lead + " Good.", lead);
+  }
+  check(7, preview("## My plan\nSpeed first.") === "My plan: Speed first.", "heading");
+  const msg = (sender, kind, content) => ({sender, kind, content});
+  const question = msg("zilla", "chat", "What should we do about the echo? ".repeat(6));
+  const show = (...messages) => {
+    currentState.messages = [question, ...messages];
+    comicView.render({forceRebuild:true});
+  };
+  const panel = seat => document.querySelector('.comic-panel[data-seat="' + seat + '"]');
+  const host = () => panel("host")?.innerText || "";
+  show();
+  check(16, host().includes("No answer yet."), "unanswered");
+  show(msg("zilla", "note", "Remember this"));
+  check(16, host().includes("Note saved."), "note");
+  show(msg("claude","plan","First"), msg("gemini","build","Second"),
+       msg("claude","review_plan","Third"), msg("gpt","fix","Fourth"));
+  check(2, panel("claude").innerText.includes("Third") && panel("claude").innerText.includes("2 messages"), "newest and count");
+  panel("claude").click();
+  for (const [name, text] of [["Plan","First"],["Build","Second"],["Check","Third"],["Fix","Fourth"]]) {
+    check(2, el("comicReaderSpeaker").innerText.includes(name) && el("comicReaderBody").innerText.includes(text), name);
+    el("btnReaderNext").click();
+  }
+  comicView.closeReader();
+  show(msg("gpt","chat","Done"),msg("system","notice","File saved."),msg("system","error","Disk full."));
+  check(3, host().includes("File saved.") && host().includes("Disk full."), "host notices");
+  show(msg("system","gate_verdict","MERGE GATE: NOT SAFE ? checks failed."),msg("claude","speaker_summary","Try again."));
+  check(4, panel("host").querySelector(".comic-say").innerText.startsWith("NOT SAFE") && host().includes("Try again."), "verdict first");
+  currentState.missing_cards = [{id:13,question:"Folder?",raised_by:"Claude"}];
+  currentState.approvals = [{id:14,status:"pending",summary:"Check the output. ".repeat(90)}];
+  show();
+  const input = document.querySelector(".comic-now-input");
+  input.value = "exports";
+  input.focus();
+  input.setSelectionRange(2,4);
+  comicView.render({forceRebuild:true});
+  check(5, document.activeElement === input && input.value === "exports" && input.selectionStart === 2 && input.selectionEnd === 4, "draft and selection");
+  const bar = el("comicNowBar");
+  bar.scrollTop = 0;
+  const text = bar.querySelector(".comic-now-text");
+  const more = [...bar.querySelectorAll("button")].find(b => b.innerText === "Read all");
+  check(14, more && text.offsetHeight <= 3 * parseFloat(getComputedStyle(text).lineHeight) + 1, "three lines");
+  more?.click();
+  check(14, more && [...bar.querySelectorAll("[data-comic-approve],[data-comic-reject]")].every(b => b.getBoundingClientRect().bottom <= bar.getBoundingClientRect().bottom), "actions visible");
+  currentState.approvals = [];
+  currentState.missing_cards = [];
+  show();
+  el("comicMoreSwapHost").click();
+  check(13, panel("host").querySelector("img").src.endsWith("/mask_host.webp"), "mask selected");
+  el("comicMoreSwapHost").click();
+  check(17, ["btnViewList","btnViewComic"].every(id => el(id).offsetHeight >= 44), "44px switches");
+  comicView.startLiveTurn("all");
+  const event = e => comicView.onLiveEvent(e);
+  event({type:"user_message",message:{...question,id:321}});
+  event({type:"thinking",agents:["claude","gemini","gpt"]});
+  const delta = (agent, delta) => event({type:"agent_delta",agent,delta});
+  delta("claude","One long line.\n\n".repeat(120));
+  delta("gemini","I can check these files for you.");
+  const gem = panel("gemini").querySelector(".comic-say");
+  check(11, gem.clientWidth >= 200, "neighbour width " + gem.clientWidth);
+  check(9, panel("claude").querySelector("img").width >= 210, "talking size");
+  panel("claude").click();
+  const body = el("comicReaderBody");
+  body.scrollTop = 180;
+  const first = body.firstChild;
+  const close = el("btnReaderClose");
+  close.focus();
+  delta("gemini"," New text.");
+  check(6, body.scrollTop === 180 && first === body.firstChild && close === document.activeElement, "unrelated stream");
+  delta("claude","New part");
+  check(6, body.scrollTop === 180 && first === body.firstChild && close === document.activeElement && body.innerText.includes("New part"), "open stream");
+  check(12, !getComputedStyle(el("comicReaderFrame")).backgroundImage.includes("shell.webp") &&
+    !getComputedStyle(el("comicReader")).backgroundImage.includes("shell.webp"), "socket-free reader");
+  comicView.closeReader();
+  comicView.finishLiveTurn();
+  return errors;
+}
+
 async function main() {
   const { targetInfos } = await command("Target.getTargets");
   const targetId = targetInfos.find((t) => t.type === "page").targetId;
@@ -299,6 +398,10 @@ async function main() {
 
   const errors = [];
   errors.push(...(await evaluate(runComicChecks)));
+
+  await command("Emulation.setDeviceMetricsOverride", {width:907,height:1053,deviceScaleFactor:1,mobile:false});
+  errors.push(...await evaluate(checkFixes));
+  console.log("Regression failures", errors);
 
   // Prepare a clean rich 3-AI + Host summary round + pending approval for all 5 size checks & screenshots!
   await evaluate(async () => {
