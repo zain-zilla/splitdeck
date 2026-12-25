@@ -21,7 +21,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from app.adapters import AdapterResult, check_adapter_guards, get_gpt_mode, work_cancel
 from app.chat_files import collect_files
 from app.chat_sessions import ChatSessionPool
-from app.coach import build_coach_explain_prompt, run_coach_call
+from app.coach import build_coach_explain_prompt, build_where_was_i_prompt, run_coach_call
 from app.db import Database
 from app.models_catalog import (
     STRENGTH_ORDER,
@@ -154,6 +154,10 @@ class CoachExplainInput(BaseModel):
     message_id: int = Field(..., ge=1)
     style: Literal["big_brother", "dry_calm"] = "dry_calm"
     level: Literal["normal", "simpler"] = "normal"
+
+
+class CoachWhereInput(BaseModel):
+    style: Literal["big_brother", "dry_calm"] = "big_brother"
 
 
 def create_app(
@@ -1500,6 +1504,59 @@ def create_app(
             "level": body.level,
             "speaker": saved.get("speaker") or "",
             "message_id": body.message_id,
+            "fell_back_from_claude": bool(res.get("fell_back_from_claude")),
+        }
+
+    @app.post("/api/projects/{project_id}/coach/where-was-i")
+    def coach_where_was_i(project_id: int, body: CoachWhereInput) -> dict[str, Any]:
+        proj = require_project(project_id)
+        messages = store.get_messages(project_id)
+        pending_approvals = [a for a in store.list_approvals(project_id) if a.get("status") == "pending"]
+        open_missing = [c for c in store.list_missing_cards(project_id) if not c.get("resolved")]
+
+        prompt = build_where_was_i_prompt(
+            proj,
+            messages,
+            pending_approvals,
+            open_missing,
+            style=body.style,
+        )
+        cancel_ev = threading.Event()
+        with coach_lock:
+            coach_cancels.setdefault(project_id, set()).add(cancel_ev)
+        try:
+            res = run_coach_call(
+                store=store,
+                execute_coach_turn=execute_coach_turn,
+                project=proj,
+                phase="coach_where",
+                prompt=prompt,
+                cancel_event=cancel_ev,
+            )
+        finally:
+            with coach_lock:
+                ev_set = coach_cancels.get(project_id)
+                if ev_set is not None:
+                    ev_set.discard(cancel_ev)
+                    if not ev_set:
+                        coach_cancels.pop(project_id, None)
+
+        if not res.get("ok"):
+            return {
+                "ok": False,
+                "stopped": bool(res.get("stopped")),
+                "text": "",
+                "style": body.style,
+                "speaker": res.get("speaker") or "",
+                "error": str(res.get("error") or "Coach could not check where you were right now."),
+            }
+
+        return {
+            "ok": True,
+            "stopped": False,
+            "text": res["text"],
+            "style": body.style,
+            "speaker": res.get("speaker") or "",
             "fell_back_from_claude": bool(res.get("fell_back_from_claude")),
         }
 

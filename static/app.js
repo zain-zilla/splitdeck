@@ -2333,6 +2333,18 @@ if (window.SplitDeckComic && typeof window.SplitDeckComic.createComicController 
       if (!res.ok) return { ok: false, error: data.detail || data.error || "Coach could not explain this right now." };
       return data;
     },
+    whereWasI: async (style, signal) => {
+      if (!currentProjectId) return { ok: false, error: "Select a project first." };
+      const res = await fetch(`/api/projects/${currentProjectId}/coach/where-was-i`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ style }),
+        signal,
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) return { ok: false, error: data.detail || data.error || "Coach could not check where you were right now." };
+      return data;
+    },
     cancelCoach: () => {
       if (!currentProjectId) return;
       fetch(`/api/projects/${currentProjectId}/coach/stop`, { method: "POST" }).catch(() => {});

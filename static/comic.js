@@ -822,6 +822,17 @@
       return refs;
     }
 
+    function isLastMessageOlderThan3Hours(messages) {
+      if (!Array.isArray(messages) || !messages.length) return false;
+      const last = messages[messages.length - 1];
+      const raw = last && last.created_at ? String(last.created_at).trim() : "";
+      if (!raw) return false;
+      const normalized = /[zZ]|[+-]\d{2}:?\d{2}$/.test(raw) ? raw : raw + "Z";
+      const ts = Date.parse(normalized);
+      if (!Number.isFinite(ts)) return false;
+      return Date.now() - ts > 3 * 3600 * 1000;
+    }
+
     function updatePanel(refs, panel, index, isBig) {
       const { article, avatar, head, say, actions } = refs;
       const old = refs.panel;
@@ -846,10 +857,11 @@
 
       // Streaming text changes independently of the buttons and model picker.
       const ai = panel.seat !== "host";
+      const showWhereWasI = !ai && isLastMessageOlderThan3Hours(ctx.getState()?.messages);
       const controls = JSON.stringify([
         panel.title, panel.kind, panel.streaming, panel.thinking, panel.isFake,
         panel.entries?.length, Boolean(panel.fullText), panel.needsSummariseButton,
-        panel.needsSummariseButton && ctx.isBusy(),
+        panel.needsSummariseButton && ctx.isBusy(), showWhereWasI,
         ai && ctx.getSeatTagMeta(panel.seat, panel), ai && ctx.getUsagePercent(panel.seat),
         ai && panel.kind === "error" && ctx.hasModelOverride(panel.seat),
       ]);
@@ -889,6 +901,19 @@
           ctx.triggerSummarise();
         };
         actions.appendChild(btnSum);
+      }
+
+      if (showWhereWasI) {
+        const btnWhere = document.createElement("button");
+        btnWhere.type = "button";
+        btnWhere.className = "comic-btn secondary";
+        btnWhere.dataset.comicWhereWasI = "1";
+        btnWhere.textContent = "Where was I?";
+        btnWhere.onclick = (ev) => {
+          ev.stopPropagation();
+          openCoachWhereWasI(btnWhere);
+        };
+        actions.appendChild(btnWhere);
       }
 
       if (
@@ -1243,6 +1268,75 @@
         state.coach.text = "";
         state.coach.error = String((res && res.error) || "Coach could not explain this right now.").split(/\r?\n/)[0].trim();
         renderReaderContent(state.readerEntries || [panel], { force: true });
+        return;
+      }
+
+      state.coach.thinking = false;
+      state.coach.text = String(res.text || "").trim();
+      state.coach.error = "";
+      renderCoachOverlay();
+      if (typeof ctx.shouldCoachAutoSpeak === "function" && ctx.shouldCoachAutoSpeak()) {
+        ctx.speakText(state.coach.text, { manual: false, speaker: "coach", style });
+      }
+    }
+
+    async function openCoachWhereWasI(triggerEl) {
+      if (typeof ctx.whereWasI !== "function") return;
+      ctx.stopSpeaking();
+      cancelActiveCoachRequest();
+      const seq = state.coach.seq;
+      const ctrl = new AbortController();
+      const style = typeof ctx.resolveCoachStyle === "function" ? ctx.resolveCoachStyle("where") : "big_brother";
+      state.returnFocusEl = triggerEl || document.activeElement;
+      state.returnFocusSeat = null;
+      state.readerEntries = [];
+      state.readerPanel = null;
+      state.readerOpen = true;
+      state.coach.openedFromList = !ctx.isComicMode();
+      state.coach.active = true;
+      state.coach.mode = "where";
+      state.coach.messageId = null;
+      state.coach.style = style;
+      state.coach.level = "normal";
+      state.coach.thinking = true;
+      state.coach.text = "";
+      state.coach.error = "";
+      state.coach.abortCtrl = ctrl;
+      setMoreOpen(false);
+
+      const reader = $("comicReader");
+      if (reader) {
+        reader.classList.add("open");
+        reader.setAttribute("aria-hidden", "false");
+      }
+      renderCoachOverlay();
+      $("btnCoachStop")?.focus();
+
+      let res = null;
+      try {
+        res = await ctx.whereWasI(style, ctrl.signal);
+      } catch (err) {
+        if (err && err.name === "AbortError") return;
+        res = { ok: false, error: (err && err.message) || "Coach could not check where you were right now." };
+      } finally {
+        if (state.coach.abortCtrl === ctrl) state.coach.abortCtrl = null;
+      }
+
+      if (seq !== state.coach.seq || !state.readerOpen) return;
+      if (!res || !res.ok) {
+        if (res && res.stopped) {
+          closeReader({ restoreFocus: true });
+          return;
+        }
+        state.coach.thinking = false;
+        state.coach.text = "";
+        state.coach.error = String((res && res.error) || "Coach could not check where you were right now.").split(/\r?\n/)[0].trim();
+        renderCoachOverlay();
+        const errEl = $("comicCoachError");
+        if (errEl) {
+          errEl.hidden = false;
+          errEl.textContent = state.coach.error;
+        }
         return;
       }
 
@@ -1710,6 +1804,7 @@
         ["comicMorePlan", () => { setMoreOpen(false); ctx.triggerPlan(); }],
         ["comicMoreFix", () => { setMoreOpen(false); ctx.triggerFix(); }],
         ["comicMoreSummarise", () => { setMoreOpen(false); ctx.triggerSummarise(); }],
+        ["comicMoreWhereWasI", () => { openCoachWhereWasI($("comicMoreWhereWasI")); }],
         ["comicMoreSwapHost", () => { ctx.swapHost(); }],
       ];
       for (const [id, fn] of moreActions) {
@@ -1753,6 +1848,7 @@
       finishLiveTurn,
       openReader,
       openCoachExplainForMessage,
+      openCoachWhereWasI,
       closeReader,
       turnPage,
       setMoreOpen,

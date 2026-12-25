@@ -464,3 +464,70 @@ def test_coach_explain_claude_limit_fallback_failure_keeps_answer_and_stop_durin
     assert box["resp"].json()["stopped"] is True
     assert db.get_coach_note(pid, ai_msg2["id"], "dry_calm", "normal") is None
 
+
+def test_coach_where_was_i_with_waiting_items_and_with_nothing_open(tmp_path: Path) -> None:
+    from app.runners import RunResult
+
+    db = Database(tmp_path / "splitdeck.db")
+    proj_dir = tmp_path / "proj"
+    proj_dir.mkdir()
+    proj = db.create_project("Pad Looper", str(proj_dir), [], "Build a 4-pad looper")
+    pid = proj["id"]
+
+    # Case 1: Nothing open (zero pending approvals, zero open missing facts)
+    runner_empty = RecordingCoachRunner(
+        lambda call, _n: RunResult(
+            ok=True,
+            text="You just started Pad Looper.\nNothing is open right now.\nSend your first message when ready.",
+            model=call["model"],
+            strength=call["effort"],
+        )
+    )
+    client_empty = TestClient(create_app(db=db, runner=runner_empty))
+    before_msgs = len(db.get_messages(pid))
+    r_empty = client_empty.post(f"/api/projects/{pid}/coach/where-was-i", json={"style": "big_brother"})
+    assert r_empty.status_code == 200
+    d_empty = r_empty.json()
+    assert d_empty["ok"] is True
+    assert "Nothing is open" in d_empty["text"]
+    assert len(runner_empty.calls) == 1
+    p_empty = runner_empty.calls[0]["prompt"]
+    assert "zero waiting approvals" in p_empty
+    assert "zero open missing facts" in p_empty
+    assert "explicitly say that nothing is open" in p_empty
+    assert "say clearly that you do not know yet" in p_empty
+    assert runner_empty.calls[0]["allow_edits"] is False
+    assert runner_empty.calls[0]["effort"] == "low"
+    # Never written into chat messages!
+    assert len(db.get_messages(pid)) == before_msgs
+
+    # Case 2: With waiting approval, open missing fact, and recent round
+    db.add_message(pid, "zilla", "Plan the bass pad layout", kind="chat")
+    db.add_message(pid, "claude", "Drafted a 4-pad layout plan.", kind="plan", model="sonnet")
+    db.create_approval(pid, "build_plan", "Approve building the 4-pad layout", target_path="pads.js")
+    db.add_missing_card(pid, "gemini", "What BPM should the default loop start at?")
+
+    runner_open = RecordingCoachRunner(
+        lambda call, _n: RunResult(
+            ok=True,
+            text="Claude drafted the 4-pad layout.\nOne build approval and one BPM question are waiting.\nAnswer the BPM question first.",
+            model=call["model"],
+            strength=call["effort"],
+        )
+    )
+    client_open = TestClient(create_app(db=db, runner=runner_open))
+    before_msgs2 = len(db.get_messages(pid))
+    r_open = client_open.post(f"/api/projects/{pid}/coach/where-was-i", json={"style": "big_brother"})
+    assert r_open.status_code == 200
+    d_open = r_open.json()
+    assert d_open["ok"] is True
+    assert len(runner_open.calls) == 1
+    p_open = runner_open.calls[0]["prompt"]
+    assert "Approve building the 4-pad layout" in p_open
+    assert "What BPM should the default loop start at?" in p_open
+    assert "Drafted a 4-pad layout plan." in p_open
+    assert "THREE short lines" in p_open
+    assert "next step ALWAYS comes last" in p_open
+    assert len(db.get_messages(pid)) == before_msgs2
+
+
