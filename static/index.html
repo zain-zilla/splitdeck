@@ -230,8 +230,8 @@
       width: 100%;
       height: 292px;
       background-image: url("/static/look/shell.webp");
-      background-size: 1219px 819px;
-      background-position: calc(50% + 410px) -320px;
+      background-size: 310% 819px;
+      background-position: 0 -320px;
       background-repeat: no-repeat;
       overflow: hidden;
     }
@@ -656,6 +656,7 @@
       color: var(--muted);
     }
     .msg-body {
+      max-width: 75ch;
       font-size: 17px;
       line-height: 1.52;
       letter-spacing: 0.008em;
@@ -863,6 +864,10 @@
       color: var(--text);
       font-family: inherit;
       font-size: 17px;
+      outline: none;
+    }
+    .composer-pill:focus-within {
+      outline: 2px solid #e9f3ee;
       outline-offset: 2px;
     }
     #btnSend {
@@ -879,6 +884,8 @@
     #btnSend svg { display: block; width: 52px; height: 52px; }
     #btnSend:hover:not(:disabled) { filter: brightness(1.08); }
     #btnStop {
+      align-items: center;
+      justify-content: center;
       flex: none;
       min-height: 44px;
       border-radius: 22px;
@@ -1560,6 +1567,7 @@
         <h3 class="d metaltext">Control room</h3>
         <button id="btnCloseMap" type="button" class="d plate drawer-close">Close</button>
       </div>
+      <div id="controlOptions"></div>
 
       <div class="stat-box">
         <div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap;">

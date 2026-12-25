@@ -354,6 +354,13 @@ async function checkViewportRules(width, height) {
   const wideExpected = width >= 900 && width >= height * 1.2 && height >= 620;
   syncLayoutMode();
   const actual = el("layout").dataset.layout;
+  if (!el("btnCalm").closest(wideExpected ? ".header-actions" : ".drawer.right"))
+    issues.push("Calm placement " + width);
+  el("chatInput").focus();
+  if (getComputedStyle(el("chatInput")).outlineStyle !== "none" ||
+      getComputedStyle(document.querySelector(".composer-pill")).outlineStyle === "none")
+    issues.push("composer focus " + width);
+  el("chatInput").blur();
   if (actual !== (wideExpected ? "wide" : "phone")) {
     issues.push(`layout mismatch at ${width}x${height}: got ${actual}, expected ${wideExpected ? "wide" : "phone"}`);
   }
@@ -374,11 +381,13 @@ async function checkViewportRules(width, height) {
       if (stH > 160) issues.push(`compact host did not shrink at ${width}x${height}: ${stH}`);
     }
     if (width <= 390) {
+      toggleMapPanel();
       for (const id of ["btnEnergy", "btnMap", "btnCalm", "btnSwapHost", "btnPlan", "btnFix", "btnSummarise"]) {
         const b = el(id);
         const h = b ? b.getBoundingClientRect().height : 0;
         if (h < 43) issues.push(`phone button ${id} too short at ${width}x${height}: ${h}`);
       }
+      closeDrawers();
     }
   }
   return issues;
