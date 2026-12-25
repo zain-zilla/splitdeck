@@ -418,6 +418,7 @@ def test_stop_one_shot_chat(room, tmp_path, monkeypatch, agent, tools):
     import _winapi
 
     client, db, adapters, _, _ = room
+    before = len(db.get_messages(1))
     script = tmp_path/"slow.py"
     script.write_text("""import os, pathlib, sys, time
 sys.stdin.read()
@@ -456,4 +457,4 @@ print('late answer')
         assert client.get(base).json()["active_round"] is None
         assert request.result().status_code == 200
         assert not (tmp_path/"late").exists()
-        assert [m["sender"] for m in db.get_messages(1)] == ["zilla"]
+        assert [(m["sender"], m["content"]) for m in db.get_messages(1)[before:]] == [("zilla", "slow test")]
