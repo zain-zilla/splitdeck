@@ -86,7 +86,7 @@ function setBusy(flag, label = "") {
   el("btnSend").disabled = flag;
   const stopBtn = el("btnStop");
   if (stopBtn) {
-    stopBtn.style.display = flag && currentProjectId ? "inline-block" : "none";
+    stopBtn.style.display = flag && currentProjectId && label !== "Loading..." ? "inline-block" : "none";
     stopBtn.disabled = false;
     stopBtn.textContent = "Stop";
   }
@@ -111,13 +111,13 @@ function syncActiveRoundBanner(activeRound) {
     return;
   }
   const who = (activeRound.waiting_on || []).join(", ") || activeRound.action || "AI";
-  showRoundNotice(`A ${activeRound.action} round is still running for this project (waiting on: ${who}). Answers will appear automatically when it finishes.`);
+  showRoundNotice(activeRound.finishing ? "Finishing. This step cannot be stopped safely." : `A ${activeRound.action} round is still running for this project (waiting on: ${who}). Answers will appear automatically when it finishes.`);
   el("btnSend").disabled = true;
   el("btnPlan").disabled = true;
   el("btnFix").disabled = true;
   el("btnSummarise").disabled = true;
   if (stopBtn) {
-    stopBtn.style.display = "inline-block";
+    stopBtn.style.display = activeRound.finishing ? "none" : "inline-block";
     stopBtn.disabled = false;
     stopBtn.textContent = "Stop";
   }
@@ -568,6 +568,7 @@ async function runRound(path, label) {
     if (view !== selection) return;
     currentState = r.state;
     renderState();
+    if (r.stopped) showRoundNotice("Stopped. Some files may already have changed.");
     await loadProjects();
     loadUsage();
   } catch (e) {

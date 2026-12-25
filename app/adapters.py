@@ -1,5 +1,8 @@
 from __future__ import annotations
 
+import threading
+from contextvars import ContextVar
+from app.win_job import WindowsJobObject, reap_process_tree
 import json
 import os
 import shutil
@@ -11,6 +14,41 @@ from pathlib import Path
 from typing import Any, Protocol
 
 from app.protocol import contains_secret_material, is_secret_path, is_within_allowed_folders
+
+work_cancel: ContextVar[threading.Event | None] = ContextVar("work_cancel", default=None)
+
+
+def _run_cli(cmd, *, input, timeout, capture_output, **kwargs):
+    event = work_cancel.get()
+    if event is None:
+        return subprocess.run(cmd, input=input, timeout=timeout, capture_output=capture_output, **kwargs)
+    if event.is_set():
+        raise InterruptedError("Stopped")
+    with subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                          stderr=subprocess.PIPE, **kwargs) as proc:
+        job = WindowsJobObject()
+        job.assign_process(proc)
+        finished = threading.Event()
+
+        def watch():
+            while not finished.wait(.05):
+                if event.is_set():
+                    reap_process_tree(proc)
+                    return
+
+        watcher = threading.Thread(target=watch, daemon=True)
+        watcher.start()
+        try:
+            out, err = proc.communicate(input=input, timeout=timeout)
+            return subprocess.CompletedProcess(cmd, proc.returncode, out, err)
+        except subprocess.TimeoutExpired:
+            reap_process_tree(proc)
+            raise
+        finally:
+            finished.set()
+            watcher.join()
+            job.close()
+
 
 BLOCKED_ENV_KEYS = {
     "OPENAI_API_KEY",
@@ -220,7 +258,7 @@ class ClaudeAdapter:
         cwd = work_dir if (allow_edits and work_dir and Path(work_dir).is_dir()) else tempfile.mkdtemp(prefix="splitdeck-ro-")
         started = time.perf_counter()
         try:
-            proc = subprocess.run(
+            proc = _run_cli(
                 cmd,
                 input=prompt,
                 text=True,
@@ -380,7 +418,7 @@ class GeminiAdapter:
         cwd = work_dir if (allow_edits and work_dir and Path(work_dir).is_dir()) else tempfile.mkdtemp(prefix="splitdeck-agy-ro-")
         started = time.perf_counter()
         try:
-            proc = subprocess.run(
+            proc = _run_cli(
                 cmd,
                 input=prompt,
                 text=True,
@@ -534,7 +572,7 @@ class CodexAdapter:
 
         started = time.perf_counter()
         try:
-            proc = subprocess.run(
+            proc = _run_cli(
                 cmd,
                 input=prompt,
                 text=True,

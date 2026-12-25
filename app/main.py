@@ -16,7 +16,7 @@ from fastapi.responses import FileResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
-from app.adapters import AdapterResult, check_adapter_guards, get_gpt_mode
+from app.adapters import AdapterResult, check_adapter_guards, get_gpt_mode, work_cancel
 from app.chat_sessions import ChatSessionPool
 from app.db import Database
 from app.protocol import (
@@ -247,6 +247,18 @@ def create_app(
             return f"[FAKE GPT] {clean}"
         return clean
 
+    class WorkStopped(Exception):
+        pass
+
+    def check_work(pid: int, *, final: bool = False) -> None:
+        with round_lock:
+            current = active_rounds[pid]
+            if current["cancel_event"].is_set():
+                raise WorkStopped
+            if final:
+                # Approval/gate persistence cannot be interrupted halfway.
+                current["finishing"] = True
+
     def round_event(pid: int) -> threading.Event:
         with round_lock:
             return active_rounds[pid]["cancel_event"]
@@ -286,15 +298,21 @@ def create_app(
                     output_tokens=result.usage.get("output_tokens", 0),
                     rate_limit_info=result.rate_limit_info, is_fake=result.is_fake)
             else:
-                res = _invoke_runner(
-                    agent=agent,
-                    prompt=prompt,
-                    model=model,
-                    proj=proj,
-                    allow_edits=allow_edits,
-                    session_id=state["cli_session_id"] if advance_cursor else "",
-                    phase=phase,
-                )
+                check_work(pid)
+                token = work_cancel.set(round_event(pid))
+                try:
+                    res = _invoke_runner(
+                        agent=agent,
+                        prompt=prompt,
+                        model=model,
+                        proj=proj,
+                        allow_edits=allow_edits,
+                        session_id=state["cli_session_id"] if advance_cursor else "",
+                        phase=phase,
+                    )
+                finally:
+                    work_cancel.reset(token)
+                check_work(pid)
         finally:
             store.update_project(pid, active_agent="", active_model="")
         elapsed_ms = max(1, int((time.perf_counter() - t0) * 1000))
@@ -768,6 +786,7 @@ def create_app(
                 ]
                 results = [f.result() for f in futs]
 
+        check_work(pid, final=True)
         allow_fake = allow_fake_gpt_gate or is_demo_project(proj)
         gate = evaluate_merge_gate(
             results,
@@ -905,17 +924,19 @@ def create_app(
 
     @app.post("/api/projects/{project_id}/stop")
     def stop_project_round(project_id: int) -> dict[str, Any]:
-        """Stops the currently running chat answer for this project cleanly and unlocks once cancelled."""
+        """Request cancellation. The round stays locked until its workers exit."""
         require_project(project_id)
         had_round = False
         with round_lock:
             cur = active_rounds.get(project_id)
+            if cur and cur.get("finishing"):
+                raise HTTPException(status_code=409, detail="Already finishing. This step cannot be stopped safely.")
             if cur is not None:
                 had_round = True
                 ev = cur.get("cancel_event")
                 if isinstance(ev, threading.Event):
                     ev.set()
-        if persistent_pool is not None:
+        if cur and cur["action"] == "chat" and persistent_pool is not None:
             persistent_pool.reset(project_id)
         return {"ok": True, "stopped": had_round}
 
@@ -995,6 +1016,12 @@ def create_app(
     def finish_round(project_id: int, work: Callable[[], dict[str, Any]]) -> dict[str, Any]:
         try:
             result = work()
+        except WorkStopped:
+            store.update_project(project_id, stage="stopped", last_gate=None, last_review_score=None)
+            store.add_message(project_id, "system",
+                "Stopped. Some files may already have changed. Check the project before continuing.",
+                kind="notice")
+            result = {"ok": False, "stopped": True}
         finally:
             release_project_round(project_id)
         return {**result, "state": project_state(project_id)}
@@ -1024,6 +1051,7 @@ def create_app(
                 rev = execute_agent_turn(proj, ch, "review_plan", allow_edits=False)
                 review_ok = review_ok and rev["ok"]
 
+            check_work(project_id, final=True)
             checker_names = " + ".join(c.capitalize() for c in plan_checkers) or "Reviewer"
             store.create_approval(
                 project_id=project_id,

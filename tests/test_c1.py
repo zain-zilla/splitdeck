@@ -157,3 +157,35 @@ def test_stop_work(room, action, agent):
     assert not state["project"]["last_gate"] and state["active_round"] is None
     assert "may already have changed" in state["messages"][-1]["content"]
     assert not any(c["role"]=="review_build" for a in adapters.values() for c in a.calls)
+
+
+def test_stop_kills_cli_child_before_late_write(room, tmp_path, monkeypatch):
+    import os
+    import sys
+    from app.adapters import ClaudeAdapter
+    if os.name != "nt":
+        pytest.skip("Windows wrapper")
+    client, _, adapters, _, _ = room
+    script = tmp_path / "fake.py"
+    script.write_text("""import pathlib, time
+root = pathlib.Path(__file__).parent
+(root / 'started').touch()
+time.sleep(2)
+(root / 'late').touch()
+""")
+    wrapper = tmp_path / "fake.cmd"
+    wrapper.write_text(f'@echo off\n"{sys.executable}" "{script}"\n')
+    monkeypatch.setattr("app.adapters.shutil.which", lambda name: str(wrapper))
+    adapters["claude"].send = ClaudeAdapter().send
+    with ThreadPoolExecutor(1) as executor:
+        request = executor.submit(client.post, "/api/projects/1/plan")
+        for _ in range(100):
+            if (tmp_path/"started").exists():
+                break
+            time.sleep(.03)
+        assert (tmp_path/"started").exists()
+        client.post("/api/projects/1/stop")
+        result = request.result().json()
+    time.sleep(2.1)
+    assert not (tmp_path/"late").exists()
+    assert result["stopped"]
