@@ -2253,6 +2253,9 @@ if (window.SplitDeckComic && typeof window.SplitDeckComic.createComicController 
     triggerFix: () => triggerFix(),
     triggerSummarise: () => triggerSummarise(),
     swapHost: () => swapHost(),
+    // The chat endpoint persists note turns as chat. Remember only their IDs.
+    rememberNote: id => writeStorage('splitdeck.note.' + currentProjectId + '.' + id, '1'),
+    isNote: id => readStorage('splitdeck.note.' + currentProjectId + '.' + id, '') === '1',
   });
   comicView.bindControls();
 }

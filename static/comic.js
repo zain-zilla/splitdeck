@@ -68,7 +68,7 @@
         continue;
       }
       let clean = line
-        .replace(/^\s{0,3}#{1,6}\s+/, "")
+        .replace(/^\s{0,3}#{1,6}\s+(.+?)\s*$/, (_, h) => /[.!?:]$/.test(h) ? h : h + ":")
         .replace(/^\s*>\s?/, "")
         .replace(/^\s*(?:[-*+]|\d+[.)])\s+/, "");
       kept.push(clean);
@@ -82,14 +82,15 @@
     return { text: s, removedBlock };
   }
 
-  function splitLeadSentence(text) {
-    const s = String(text || "").trim();
-    if (!s) return { lead: "", rest: "" };
-    const m = s.match(/^(.+?[.!?])(?:\s+([\s\S]+))?$/);
-    if (m && m[1].length <= 120) {
-      return { lead: m[1], rest: (m[2] || "").trim() };
+  function sentenceEnds(text) {
+    const ends = [];
+    for (const m of text.matchAll(/[.!?]+(?=\s|$)/g)) {
+      const end = m.index + m[0].length;
+      if (/(?:^|\s)(?:e\.g|i\.e|\d+)\.$/i.test(text.slice(0, end))) continue;
+      ends.push(end);
+      if (ends.length === 2) break;
     }
-    return { lead: "", rest: s };
+    return ends;
   }
 
   /**
@@ -113,50 +114,18 @@
       };
     }
 
-    // Collect sentence spans (ending in . ! ?)
-    const sentences = [];
-    const sentRe = /[^.!?]+(?:[.!?]+(?=\s|$)|$)/g;
-    let match;
-    while ((match = sentRe.exec(text)) !== null) {
-      const piece = match[0].trim();
-      if (piece) sentences.push(piece);
-    }
-
-    let preview = "";
-    let cut = false;
-
-    if (sentences.length > 0 && sentences[0].length <= maxChars) {
-      preview = sentences[0];
-      if (sentences.length >= 2) {
-        const two = preview + " " + sentences[1];
-        if (two.length <= maxChars) {
-          preview = two;
-          cut = sentences.length > 2 || removedBlock;
-        } else {
-          cut = true;
-        }
-      } else {
-        cut = removedBlock;
-      }
-    } else if (text.length <= maxChars) {
-      preview = text;
-      cut = removedBlock;
-    } else {
-      // First sentence exceeds maxChars: cut cleanly at last word boundary <= maxChars - 1 + ellipsis
-      const budget = Math.max(10, maxChars - 1);
-      const slice = text.slice(0, budget);
-      const lastSpace = slice.lastIndexOf(" ");
-      const base = lastSpace >= 12 ? slice.slice(0, lastSpace).trimEnd() : slice.trimEnd();
-      preview = base.replace(/[,;:\-]+$/, "") + "…";
-      cut = true;
-    }
-
+    const [first, second] = sentenceEnds(text);
+    let end = second || text.length;
+    if (end > maxChars && first <= maxChars) end = first;
+    let preview = text.slice(0, end);
     if (preview.length > maxChars) {
-      preview = preview.slice(0, maxChars - 1).trimEnd() + "…";
-      cut = true;
+      const slice = text.slice(0, maxChars - 1);
+      const space = slice.lastIndexOf(" ");
+      preview = (space > 0 ? slice.slice(0, space) : slice).trimEnd() + "?";
     }
-
-    const { lead, rest } = splitLeadSentence(preview);
+    const cut = preview !== text;
+    const lead = first <= preview.length && first <= 120 ? preview.slice(0, first) : "";
+    const rest = preview.slice(lead.length).trim();
     return {
       preview,
       lead,
@@ -216,6 +185,7 @@
       speakerError: null,
       gateVerdict: null,
       notices: [],
+      replies: [],
       isLive: false,
     };
   }
@@ -246,9 +216,10 @@
       } else if (m.kind === "gate_verdict") {
         current.gateVerdict = m;
       } else if (m.kind === "error") {
-        const failedAg = detectErrorAgent(m.content);
+        const failedAg = FIXED_AI_ORDER.includes(m.sender) ? m.sender : detectErrorAgent(m.content);
         if (failedAg && FIXED_AI_ORDER.includes(failedAg)) {
           current.errors[failedAg] = m;
+          current.replies.push({ ...m, sender: failedAg });
         } else {
           current.notices.push(m);
         }
@@ -256,6 +227,7 @@
         current.notices.push(m);
       } else if (FIXED_AI_ORDER.includes(m.sender)) {
         current.agents[m.sender] = m;
+        current.replies.push(m);
       }
     }
 
@@ -279,14 +251,16 @@
       }
       targetRound.isLive = true;
       for (const ag of FIXED_AI_ORDER) {
+        let reply;
         if (liveTurn.replyByAgent[ag]) {
-          targetRound.agents[ag] = liveTurn.replyByAgent[ag];
+          reply = targetRound.agents[ag] = liveTurn.replyByAgent[ag];
         } else if (liveTurn.errorByAgent[ag]) {
-          targetRound.errors[ag] = liveTurn.errorByAgent[ag];
+          reply = targetRound.errors[ag] = liveTurn.errorByAgent[ag];
         } else if (liveTurn.stopped.has(ag)) {
           targetRound.stopped[ag] = true;
+          reply = { kind: "stopped", content: "Stopped ? partial answer was not saved." };
         } else if (typeof liveTurn.textByAgent[ag] === "string" && liveTurn.textByAgent[ag].length > 0) {
-          targetRound.agents[ag] = {
+          reply = targetRound.agents[ag] = {
             id: `live-${ag}`,
             sender: ag,
             kind: "chat",
@@ -296,7 +270,7 @@
             streaming: true,
           };
         } else if (liveTurn.thinking.has(ag)) {
-          targetRound.agents[ag] = {
+          reply = targetRound.agents[ag] = {
             id: `think-${ag}`,
             sender: ag,
             kind: "thinking",
@@ -305,6 +279,9 @@
             strength: "",
             thinking: true,
           };
+        }
+        if (reply && !targetRound.replies.some(m => m.id != null && m.id === reply.id)) {
+          targetRound.replies.push({ ...reply, sender: ag });
         }
       }
       if (liveTurn.speakerSummary) {
@@ -326,170 +303,74 @@
    * Builds the ordered list of visible panels for a round (Fixed places: Claude, Gemini, GPT, Host).
    * Rule 3: If only one AI answers, it gets one big solo panel and the others are not shown.
    */
+  const PHASE = { plan: "Plan", review_plan: "Check", review_build: "Check", check: "Check", build: "Build", fix: "Fix" };
+
   function buildRoundPanels(round, projectBrief) {
-    const activeAis = FIXED_AI_ORDER.filter(
-      (ag) => Boolean(round.agents[ag] || round.errors[ag] || round.stopped[ag])
-    );
-
-    const panels = [];
-    const solo = activeAis.length === 1 && !round.speakerSummary && !round.speakerThinking && !round.gateVerdict;
-
-    for (const ag of activeAis) {
-      const msg = round.agents[ag];
-      const err = round.errors[ag];
-      const isStopped = Boolean(round.stopped[ag]);
-
-      if (err) {
-        panels.push({
-          seat: ag,
-          title: SEAT_NAMES[ag],
-          kind: "error",
-          fullText: err.content || `${SEAT_NAMES[ag]} did not answer.`,
-          model: err.model || "",
-          strength: err.strength || "",
-          isFake: false,
-          streaming: false,
-          thinking: false,
-          solo,
-        });
-      } else if (isStopped) {
-        panels.push({
-          seat: ag,
-          title: SEAT_NAMES[ag],
-          kind: "stopped",
-          fullText: "Stopped — partial answer was not saved.",
-          model: "",
-          strength: "",
-          isFake: false,
-          streaming: false,
-          thinking: false,
-          solo,
-        });
-      } else if (msg) {
-        const isFake =
-          String(msg.model || "").toUpperCase() === "FAKE GPT" ||
-          String(msg.content || "").includes("[FAKE GPT]");
-        panels.push({
-          seat: ag,
-          title: SEAT_NAMES[ag],
+    const seats = FIXED_AI_ORDER.filter(ag => round.replies.some(m => m.sender === ag));
+    const summary = round.speakerSummary;
+    const gate = round.gateVerdict?.content?.replace(/^MERGE GATE:\s*/i, "") || "";
+    const notices = round.notices.map(m => m.content).filter(Boolean);
+    const solo = seats.length === 1 && !summary && !round.speakerThinking &&
+      !round.speakerError && !gate && !notices.length;
+    const panels = seats.map(seat => {
+      const entries = round.replies.flatMap((msg, order) => {
+        if (msg.sender !== seat) return [];
+        const phase = PHASE[msg.kind];
+        return [{
+          seat, order, solo,
+          title: phase ? SEAT_NAMES[seat] + " ? " + phase : SEAT_NAMES[seat],
           kind: msg.kind || "chat",
           fullText: String(msg.content || ""),
           model: msg.model || "",
           strength: msg.strength || "",
           firstWordMs: msg.first_word_ms,
           totalMs: msg.total_ms,
-          isFake,
+          isFake: msg.model?.toUpperCase() === "FAKE GPT" || String(msg.content).includes("[FAKE GPT]"),
           streaming: Boolean(msg.streaming),
           thinking: Boolean(msg.thinking),
-          solo,
-        });
-      }
-    }
+        }];
+      });
+      return { ...entries.at(-1), entries };
+    });
+    if (solo) return panels;
 
-    // Host panel (Rule 7):
-    // - Shows real speaker summary for this round when present
-    // - If 2+ AIs answered and no summary yet -> "All three answered." + Summarise button
-    // - If 0 AIs answered (welcome / note / brief) -> shows note or project brief cleanly
-    if (round.speakerSummary) {
-      panels.push({
-        seat: "host",
-        title: "Host summary",
-        kind: "speaker_summary",
-        fullText: String(round.speakerSummary.content || ""),
-        model: round.speakerSummary.model || "",
-        strength: round.speakerSummary.strength || "",
-        isFake: false,
-        streaming: false,
-        thinking: false,
-        solo: activeAis.length === 0,
-        needsSummariseButton: false,
-      });
-    } else if (round.speakerThinking) {
-      panels.push({
-        seat: "host",
-        title: "Host summary",
-        kind: "thinking",
-        fullText: "Writing the summary…",
-        model: "",
-        strength: "",
-        isFake: false,
-        streaming: false,
-        thinking: true,
-        solo: false,
-        needsSummariseButton: false,
-      });
-    } else if (round.speakerError) {
-      panels.push({
-        seat: "host",
-        title: "Host",
-        kind: "error",
-        fullText: String(round.speakerError.content || "Speaker summary failed."),
-        model: "",
-        strength: "",
-        isFake: false,
-        streaming: false,
-        thinking: false,
-        solo: false,
-        needsSummariseButton: true,
-      });
-    } else if (round.gateVerdict) {
-      panels.push({
-        seat: "host",
-        title: "Merge gate",
-        kind: "gate_verdict",
-        fullText: String(round.gateVerdict.content || ""),
-        model: "",
-        strength: "",
-        isFake: false,
-        streaming: false,
-        thinking: false,
-        solo: activeAis.length === 0,
-        needsSummariseButton: false,
-      });
-    } else if (activeAis.length >= 2) {
-      const doneCount = activeAis.filter((ag) => !round.agents[ag]?.thinking && !round.agents[ag]?.streaming).length;
-      const line =
-        activeAis.length === 3 && doneCount === 3
-          ? "All three answered."
-          : doneCount === activeAis.length
-            ? "All answers are in."
-            : "Waiting for everyone to finish.";
-      panels.push({
-        seat: "host",
-        title: "Host",
-        kind: "host_prompt",
-        fullText: line,
-        model: "",
-        strength: "",
-        isFake: false,
-        streaming: false,
-        thinking: false,
-        solo: false,
-        needsSummariseButton: doneCount > 0,
-      });
-    } else if (activeAis.length === 0) {
-      const noteText =
-        round.userMessage && String(round.userMessage.content || "").trim()
-          ? String(round.userMessage.content || "").trim()
-          : projectBrief
-            ? `Ready. ${projectBrief}`
-            : "Send a message below to start talking with Claude, Gemini, and GPT.";
-      panels.push({
-        seat: "host",
-        title: "Host",
-        kind: "welcome",
-        fullText: noteText,
-        model: "",
-        strength: "",
-        isFake: false,
-        streaming: false,
-        thinking: false,
-        solo: true,
-        needsSummariseButton: false,
-      });
+    const done = panels.filter(p => !p.thinking && !p.streaming && !["error","stopped"].includes(p.kind)).length;
+    const parts = [];
+    if (gate) parts.push(gate.split(" ? ")[0].split("\n")[0]);
+    if (summary) parts.push(summary.content);
+    if (round.speakerThinking) parts.push("Writing the summary?");
+    if (round.speakerError) parts.push(round.speakerError.content || "Speaker summary failed.");
+    parts.push(...notices);
+    if (gate && gate !== parts[0]) parts.push(gate.slice(parts[0].length).replace(/^ ? /, "").trim());
+    let kind = gate ? "gate_verdict" : summary ? "speaker_summary" : round.speakerError ? "error" : "notice";
+    if (!parts.length && seats.length) {
+      kind = "host_prompt";
+      parts.push(panels.some(p => p.streaming || p.thinking) ? "Waiting for everyone to finish."
+        : done === 3 ? "All three answered." : done === seats.length ? "All answers are in."
+        : "Some answers are missing.");
+    } else if (!parts.length) {
+      kind = "welcome";
+      const user = round.userMessage;
+      const note = user?.kind === "note" || user?.target === "note" || /^@note\b/i.test(user?.content || "");
+      parts.push(note ? "Note saved." : user ? "No answer yet."
+        : projectBrief ? "Ready. " + projectBrief : "Send a message below to start talking with Claude, Gemini, and GPT.");
     }
-
+    panels.push({
+      seat: "host", title: summary ? "Host summary" : "Host", kind,
+      fullText: parts.join("\n\n"), model: summary?.model || "", strength: summary?.strength || "",
+      solo: !seats.length,
+      thinking: Boolean(round.speakerThinking && parts.length === 1),
+      needsSummariseButton: !summary && !round.speakerThinking && done > 0 && seats.length >= 2,
+    });
     return panels;
+  }
+
+  function readerEntries(panels) {
+    const entries = panels.flatMap(p => p.entries || [p]);
+    if (entries.length > panels.length || entries.some(p => PHASE[p.kind])) {
+      entries.sort((a,b) => (a.order ?? Infinity) - (b.order ?? Infinity));
+    }
+    return entries;
   }
 
   // ---------------------------------------------------------------------------
@@ -542,7 +423,12 @@
     function currentRounds() {
       const appState = ctx.getState();
       const msgs = (appState && appState.messages) || [];
-      return groupMessagesIntoRounds(msgs, state.liveTurn);
+      const rounds = groupMessagesIntoRounds(msgs, state.liveTurn);
+      for (const round of rounds) {
+        const user = round.userMessage;
+        if (user && ctx.isNote(user.id)) round.userMessage = { ...user, target: "note" };
+      }
+      return rounds;
     }
 
     function getCurrentRound() {
@@ -726,6 +612,12 @@
         };
         wrap.appendChild(btn);
 
+        if (panel.entries?.length > 1) {
+          const count = document.createElement("span");
+          count.className = "comic-tag-status";
+          count.textContent = panel.entries.length + " messages";
+          wrap.appendChild(count);
+        }
         if (panel.isFake) {
           const fake = document.createElement("span");
           fake.className = "comic-tag-status";
@@ -936,7 +828,7 @@
             : makeShortPreview(panel.fullText, 160);
           setSayContent(refs.say, prev);
         });
-        if (state.readerOpen) renderReaderContent(panels);
+        if (state.readerOpen) renderReaderContent(readerEntries(panels));
         return;
       }
 
@@ -954,7 +846,7 @@
       grid.replaceChildren(frag);
 
       if (state.readerOpen) {
-        renderReaderContent(panels);
+        renderReaderContent(readerEntries(panels));
       }
     }
 
@@ -1076,9 +968,11 @@
       const proj = ctx.getState()?.project;
       const panels = buildRoundPanels(round, proj ? proj.brief : "");
       if (!panels.length) return;
+      const seat = panels[panelIdx]?.seat;
+      const entries = readerEntries(panels);
       state.returnFocusEl = triggerEl || document.activeElement;
-      state.readerSeatIndex = Math.max(0, Math.min(panels.length - 1, panelIdx));
-      state.returnFocusSeat = panels[state.readerSeatIndex]?.seat || null;
+      state.readerSeatIndex = Math.max(0, entries.findIndex(p => p.seat === seat));
+      state.returnFocusSeat = seat;
       state.readerOpen = true;
       setMoreOpen(false);
       const reader = $("comicReader");
@@ -1086,7 +980,7 @@
         reader.classList.add("open");
         reader.setAttribute("aria-hidden", "false");
       }
-      renderReaderContent(panels);
+      renderReaderContent(entries);
       const closeBtn = $("btnReaderClose");
       if (closeBtn) closeBtn.focus();
     }
@@ -1119,7 +1013,7 @@
       if (!state.readerOpen) return;
       const round = getCurrentRound();
       const proj = ctx.getState()?.project;
-      const panels = buildRoundPanels(round, proj ? proj.brief : "");
+      const panels = readerEntries(buildRoundPanels(round, proj ? proj.brief : ""));
       const next = state.readerSeatIndex + delta;
       if (next >= 0 && next < panels.length) {
         state.readerSeatIndex = next;
@@ -1203,6 +1097,7 @@
 
       if (ev.type === "user_message" && ev.message) {
         lt.userMessage = ev.message;
+        if (ev.target === "note") ctx.rememberNote(ev.message.id);
         state.pinnedToLatest = true;
         renderComicPage({ forceRebuild: true });
       } else if (ev.type === "thinking" && Array.isArray(ev.agents)) {
