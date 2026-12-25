@@ -32,17 +32,33 @@ def test_ui_layout_responsive_for_narrow_window_and_phone_width():
     root = Path(__file__).resolve().parent.parent
     html = (root / "static" / "index.html").read_text(encoding="utf-8")
     js = (root / "static" / "app.js").read_text(encoding="utf-8")
+    sw = (root / "static" / "sw.js").read_text(encoding="utf-8")
 
     # Chat column must have min-width: 0 so it never overflows or gets crushed
     assert "minmax(0, 1fr)" in html
     assert "min-width: 0" in html
-    # Responsive breakpoints for narrow desktop and phone width
-    assert "@media (max-width: 1079px)" in html
+    # Exact C2 wide vs phone breakpoint: >= 900px wide AND >= 1.2 aspect AND >= 620px high
+    assert "@media (min-width: 900px) and (min-aspect-ratio: 6/5) and (min-height: 620px)" in html
     assert "@media (max-width: 768px)" in html
-    # Toggle buttons + drawer close controls so side panels never cover chat unintentionally
+    # Real shell + panel_frame border-image
+    assert "/static/look/shell.webp" in html
+    assert "/static/look/panel_frame.webp" in html
+    assert "border-image:" in html
+    # Local fonts only (never Google Fonts CDN!) + system-ui fallback + licenses kept next to fonts
+    assert "fonts.googleapis.com" not in html
+    assert "/static/look/unbounded.woff2" in html
+    assert "/static/look/atkinson-next.woff2" in html
+    assert "system-ui" in html
+    assert (root / "static" / "look" / "unbounded-LICENSE.txt").is_file()
+    assert (root / "static" / "look" / "atkinson-next-LICENSE.txt").is_file()
+    # Controls & drawers
     assert "btnProjects" in html and "btnProjects" in js
     assert "drawerBackdrop" in html and "drawerBackdrop" in js
     assert "btnCloseMap" in html and "btnCloseProjects" in html
+    assert "btnCalm" in html and "btnEnergy" in html and "btnSwapHost" in html
+    # Service worker cache version bumped, still never caching /api/
+    assert "v0.3-look" in sw
+    assert "/api/" in sw
 
 
 def test_ui_wires_v03_speed_streaming_stop_summarise_use_tools_and_timings():

@@ -3,376 +3,1497 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <meta name="theme-color" content="#0c0d12" />
+  <meta name="theme-color" content="#050708" />
   <link rel="manifest" href="/manifest.webmanifest" />
   <link rel="icon" type="image/png" href="/static/icon-192.png" />
-  <title>SplitDeck · Claude + Gemini + GPT Cockpit</title>
+  <title>SplitDeck · Claude + Gemini + GPT</title>
   <style>
+    @font-face {
+      font-family: "Unbounded";
+      src: url("/static/look/unbounded.woff2") format("woff2");
+      font-weight: 300 500;
+      font-style: normal;
+      font-display: swap;
+    }
+    @font-face {
+      font-family: "Atkinson Hyperlegible Next";
+      src: url("/static/look/atkinson-next.woff2") format("woff2");
+      font-weight: 400 700;
+      font-style: normal;
+      font-display: swap;
+    }
+
     :root {
-      --bg: #0c0d12;
-      --panel: #141620;
-      --panel-2: #1b1e2b;
-      --border: #2a2e42;
-      --text: #e9ecf5;
-      --muted: #939bb5;
-      --orange: #ff6b2b;
-      --violet: #8b5cf6;
-      --teal: #10b981;
-      --cyan: #06b6d4;
-      --green: #22c55e;
+      --bg: #050708;
+      --text: #e6eeea;
+      --muted: #b5c4be;
+      --claude: #ffb594;
+      --gemini: #a3bdff;
+      --gpt: #86ebc7;
+      --all: #e6eeea;
       --amber: #f59e0b;
+      --green: #22c55e;
       --red: #ef4444;
-      --mono: ui-monospace, SFMono-Regular, Consolas, monospace;
-      --sans: system-ui, -apple-system, Segoe UI, sans-serif;
+      --font-display: "Unbounded", system-ui, -apple-system, "Segoe UI", sans-serif;
+      --font-body: "Atkinson Hyperlegible Next", system-ui, -apple-system, "Segoe UI", sans-serif;
+      --font-mono: ui-monospace, SFMono-Regular, Consolas, monospace;
+      --s: calc(100dvh / 860);
     }
+
     * { box-sizing: border-box; }
-    body {
-      margin: 0; background: var(--bg); color: var(--text); font-family: var(--sans);
-      height: 100dvh; display: grid; grid-template-rows: auto 1fr; overflow: hidden;
-    }
-    header {
-      display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px;
-      padding: 8px 14px; min-height: 54px; background: var(--panel); border-bottom: 1px solid var(--border);
-      position: relative; z-index: 30;
-    }
-    .brand { display: flex; align-items: center; gap: 8px; font-weight: 700; letter-spacing: 0.4px; min-width: 0; flex-wrap: wrap; }
-    .dot { width: 10px; height: 10px; border-radius: 50%; flex-shrink: 0; background: linear-gradient(135deg, var(--orange), var(--violet), var(--teal)); }
-    .top-actions { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
-    .badge {
-      font-family: var(--mono); font-size: 11px; padding: 3px 7px; border-radius: 6px;
-      background: var(--panel-2); border: 1px solid var(--border); color: var(--muted);
-    }
-    .badge.live { color: var(--green); border-color: #1f4d32; }
-    .badge.warn { color: var(--amber); border-color: #5c4314; }
-    .badge.danger { color: #fca5a5; border-color: var(--red); background: #2b1316; }
-    .badge.fake { color: #fde68a; border-color: var(--amber); background: #2c210b; font-weight: 700; }
-    button {
-      background: var(--panel-2); color: var(--text); border: 1px solid var(--border);
-      padding: 7px 11px; border-radius: 7px; cursor: pointer; font-weight: 600; font-size: 13px;
-    }
-    button:hover { border-color: var(--violet); }
-    button.primary { background: linear-gradient(135deg, var(--orange), var(--violet)); border: none; color: #fff; }
-    button.good { background: #166534; border-color: #22c55e; color: #fff; }
-    button.danger { background: #7f1d1d; border-color: #ef4444; color: #fff; }
-    button.small { padding: 4px 8px; font-size: 11px; }
-    button:disabled { opacity: 0.45; cursor: not-allowed; }
-    #btnProjects { display: none; }
-    .drawer-close { display: none; }
-
-    .layout {
-      display: grid;
-      grid-template-columns: 230px minmax(0, 1fr) 320px;
+    html, body {
+      margin: 0;
+      padding: 0;
       height: 100%;
-      min-height: 0;
+      background: var(--bg);
+      color: var(--text);
+      font-family: var(--font-body);
+      font-size: 16px;
+      line-height: 1.55;
       overflow: hidden;
-      position: relative;
     }
-    .layout.map-hidden { grid-template-columns: 230px minmax(0, 1fr) 0; }
-    aside { background: var(--panel); border-right: 1px solid var(--border); padding: 12px; overflow-y: auto; min-width: 0; }
-    aside.right { border-right: none; border-left: 1px solid var(--border); }
-    .layout.map-hidden aside.right { display: none; }
-    .aside-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 10px; gap: 8px; }
-    .aside-head h3 { margin: 0; }
 
+    a { color: #9fe7cf; }
+    a:hover { color: #d5fff0; }
+
+    button {
+      font-family: inherit;
+      color: inherit;
+      background: none;
+      border: 0;
+      padding: 0;
+      cursor: pointer;
+    }
+    button:disabled { opacity: 0.45; cursor: not-allowed; }
+    button:focus-visible,
+    input:focus-visible,
+    select:focus-visible,
+    textarea:focus-visible,
+    summary:focus-visible {
+      outline: 2px solid #e9f3ee;
+      outline-offset: 3px;
+    }
+    input::placeholder { color: #9eb2ac; }
+
+    .d {
+      font-family: var(--font-display);
+      font-weight: 300;
+      letter-spacing: 0.01em;
+    }
+    .metaltext {
+      background: linear-gradient(176deg, #ffffff 18%, #c9d8d2 52%, #d9b79f 88%);
+      -webkit-background-clip: text;
+      background-clip: text;
+      color: transparent;
+    }
+    .plate,
+    button.plate {
+      border: 1px solid transparent;
+      background:
+        linear-gradient(172deg, #1c2625, #0a0f0f 62%) padding-box,
+        linear-gradient(135deg, #f3dcc8, #8a6a54 28%, #3b3431 52%, #9fb6c9 78%, #e9f3ee) border-box;
+      box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.16), inset 0 -7px 12px rgba(0, 0, 0, 0.45), 0 6px 16px rgba(0, 0, 0, 0.55);
+      color: var(--text);
+    }
+    button.pearl {
+      border: 1px solid transparent;
+      color: #0a100e;
+      background:
+        radial-gradient(120% 90% at 30% 8%, #fff, rgba(255, 255, 255, 0) 60%) padding-box,
+        linear-gradient(165deg, #eef5f2, #c3d2dd 46%, #d8c1b2 78%, #a9bab4) padding-box,
+        linear-gradient(135deg, #f3dcc8, #8a6a54 28%, #3b3431 52%, #9fb6c9 78%, #e9f3ee) border-box;
+      box-shadow: inset 0 -6px 10px rgba(50, 62, 70, 0.3), 0 6px 18px rgba(0, 0, 0, 0.55);
+    }
+    button.plate:hover:not(:disabled),
+    button.pearl:hover:not(:disabled) { filter: brightness(1.12); }
+
+    button.good {
+      background: #166534;
+      border: 1px solid #4ade80;
+      color: #ffffff;
+      border-radius: 14px 10px 14px 10px;
+      padding: 0 14px;
+      min-height: 40px;
+      font-weight: 600;
+      font-size: 13px;
+    }
+    button.danger {
+      background: #7f1d1d;
+      border: 1px solid #f87171;
+      color: #ffffff;
+      border-radius: 14px 10px 14px 10px;
+      padding: 0 14px;
+      min-height: 40px;
+      font-weight: 600;
+      font-size: 13px;
+    }
+    button.good:hover:not(:disabled),
+    button.danger:hover:not(:disabled) { filter: brightness(1.12); }
+
+    .grown {
+      border: 1px solid transparent;
+      background:
+        repeating-radial-gradient(ellipse 150% 210% at 108% -40%, rgba(214, 232, 226, 0.055) 0 1.5px, rgba(0, 0, 0, 0) 3px 9px) padding-box,
+        linear-gradient(168deg, #1b2523, #0b1111 70%) padding-box,
+        linear-gradient(120deg, rgba(243, 220, 200, 0.75), rgba(90, 80, 74, 0.35) 34%, rgba(60, 70, 74, 0.3) 66%, rgba(170, 200, 225, 0.6)) border-box;
+      box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.12), 0 14px 30px rgba(0, 0, 0, 0.55);
+    }
+
+    .badge {
+      display: inline-flex;
+      align-items: center;
+      font-family: var(--font-mono);
+      font-size: 12px;
+      padding: 3px 8px;
+      border-radius: 10px;
+      background: #101716;
+      border: 1px solid rgba(214, 232, 226, 0.22);
+      color: var(--muted);
+      white-space: nowrap;
+    }
+    .badge.live { color: #86ebc7; border-color: rgba(134, 235, 199, 0.45); }
+    .badge.warn { color: #fde68a; border-color: rgba(245, 158, 11, 0.55); background: #261d0e; }
+    .badge.danger { color: #fecaca; border-color: #f87171; background: #2b1316; }
+    .badge.fake { color: #fde68a; border-color: #f59e0b; background: #2c210b; font-weight: 700; }
+
+    /* Animations */
+    @keyframes glow { 0%, 100% { opacity: 0.35; transform: scale(0.94); } 50% { opacity: 0.8; transform: scale(1.07); } }
+    @keyframes think { 0%, 100% { opacity: 0.35; transform: scale(0.9); } 50% { opacity: 1; transform: scale(1.2); } }
+    @keyframes bloom { from { opacity: 0; clip-path: ellipse(10% 6% at 3% 50%); } to { opacity: 1; clip-path: ellipse(150% 170% at 3% 50%); } }
+    @keyframes bob { 0%, 100% { transform: translateY(2.5%) rotate(-1.5deg); } 50% { transform: translateY(-3.5%) rotate(1.5deg); } }
+    @keyframes hop { 0%, 100% { transform: translateY(4%) scale(0.95); } 50% { transform: translateY(-10%) scale(1.09); } }
+
+    body.calm *,
+    body.calm *::before,
+    body.calm *::after { animation: none !important; }
+    @media (prefers-reduced-motion: reduce) {
+      *, *::before, *::after { animation: none !important; transition: none !important; }
+    }
+
+    /* Orbs shared */
+    .orb {
+      position: absolute;
+      left: 50%;
+      top: 50%;
+      pointer-events: none;
+      transform: translate(-50%, -50%) scale(var(--orb-s, 0.8));
+      transition: transform 0.6s cubic-bezier(0.2, 1.7, 0.35, 1);
+    }
+    .orb img {
+      display: block;
+      width: 100%;
+      height: 100%;
+      animation: bob 4.6s ease-in-out infinite;
+    }
+    .orb::before {
+      content: "";
+      position: absolute;
+      left: 14%; right: 14%; top: 24%; bottom: 6%;
+      border-radius: 50%;
+      background: radial-gradient(closest-side, rgba(0, 0, 0, 0.85), rgba(0, 0, 0, 0));
+      opacity: var(--orb-d, 0.25);
+      transition: opacity 0.5s;
+    }
+    .orb.up { --orb-d: 0.95; transform: translate(-50%, -58%) scale(var(--orb-u, 1.14)); }
+    .orb.busy img { animation: hop 0.8s cubic-bezier(0.3, 0, 0.4, 1) infinite; }
+    .orb-btn:hover > .orb,
+    .orb-btn:hover .org .orb,
+    .orb-btn:active .orb { --orb-d: 1; transform: translate(-50%, -60%) scale(var(--orb-h, 1.22)); }
+
+    /* ============================================================
+       BASE = PHONE / TALL / NARROW LAYOUT
+       Wide layout activates ONLY when width >= 900 AND aspect >= 6/5 AND height >= 620
+       ============================================================ */
+    #layout {
+      position: relative;
+      width: 100vw;
+      height: 100dvh;
+      display: flex;
+      flex-direction: column;
+      overflow: hidden;
+      background: var(--bg);
+    }
+
+    /* Phone Host Stage (top) */
+    .stage {
+      position: relative;
+      flex: none;
+      width: 100%;
+      height: 248px;
+      background-image: url("/static/look/shell.webp");
+      background-size: 1219px 819px;
+      background-position: calc(50% + 410px) -345px;
+      background-repeat: no-repeat;
+      overflow: hidden;
+    }
+    body.compact-host .stage {
+      height: 150px;
+    }
+    .host-btn {
+      position: absolute;
+      left: 50%;
+      top: -8px;
+      transform: translateX(-50%);
+      width: 340px;
+      height: 390px;
+      z-index: 1;
+      mask-image:
+        linear-gradient(90deg, transparent, #000 7%, #000 93%, transparent),
+        linear-gradient(180deg, transparent, #000 4%, #000 93%, transparent);
+      mask-composite: intersect;
+    }
+    body.compact-host .host-btn {
+      width: 220px;
+      height: 250px;
+      top: -12px;
+    }
+    .host-img {
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      object-fit: contain;
+      transition: opacity 0.6s;
+    }
+    .host-img.hidden-host { opacity: 0; pointer-events: none; }
+
+    .wide-orbs { display: none; }
+
+    .host-bar {
+      position: absolute;
+      left: 12px;
+      right: 12px;
+      bottom: 24px;
+      z-index: 3;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding: 4px 6px 4px 14px;
+      border-radius: 26px 18px 26px 18px;
+      min-height: 48px;
+    }
+    body.compact-host .host-bar {
+      bottom: 18px;
+      padding: 2px 4px 2px 12px;
+      min-height: 44px;
+    }
+    #hostLine {
+      font-size: 13px;
+      color: #dbe6e1;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+      min-width: 0;
+    }
+    #btnSwapHost {
+      flex: none;
+      min-height: 44px;
+      padding: 0 14px;
+      border-radius: 16px 22px 16px 22px;
+      font-size: 13px;
+    }
+
+    /* Phone bottom rounded sheet wrapping <main> */
+    .panel-wrap {
+      position: relative;
+      z-index: 2;
+      flex: 1 1 0;
+      min-height: 0;
+      min-width: 0;
+      margin-top: -18px;
+      border-radius: 42px 26px 0 0;
+      background:
+        repeating-radial-gradient(ellipse 130% 60% at 50% -12%, rgba(214, 232, 226, 0.04) 0 1.5px, rgba(0, 0, 0, 0) 3px 11px),
+        linear-gradient(180deg, rgba(18, 26, 25, 0.98), #050808 34%);
+      box-shadow:
+        inset 0 1.5px 0 rgba(214, 180, 160, 0.5),
+        0 -8px 0 -1px rgba(5, 8, 8, 0.9),
+        0 -9.5px 0 -1px rgba(170, 200, 230, 0.35),
+        0 -24px 50px rgba(0, 0, 0, 0.8);
+      display: flex;
+      flex-direction: column;
+      overflow: hidden;
+    }
+
+    main {
+      position: relative;
+      flex: 1 1 0;
+      min-height: 0;
+      min-width: 0;
+      display: flex;
+      flex-direction: column;
+      overflow: hidden;
+    }
+    main > :not(.feed) { flex: none; }
+
+    /* Calm Header: on phone overlaid across top of stage; on wide inside top of <main> */
+    .deck-header {
+      position: fixed;
+      top: 0;
+      left: 0;
+      right: 0;
+      z-index: 12;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      flex-wrap: wrap;
+      gap: 6px;
+      padding: 8px 12px;
+      background: linear-gradient(180deg, rgba(5, 7, 8, 0.86) 0%, rgba(5, 7, 8, 0.45) 75%, rgba(5, 7, 8, 0) 100%);
+    }
+    .header-left {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      min-width: 0;
+      flex: 1 1 auto;
+    }
+    .proj-trigger {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      min-height: 44px;
+      padding: 4px 10px;
+      border-radius: 16px;
+      text-align: left;
+      min-width: 0;
+      max-width: 100%;
+    }
+    .proj-trigger:hover { background: rgba(230, 238, 234, 0.08); }
+    #projTitle {
+      font-size: 18px;
+      line-height: 1.25;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+      display: block;
+    }
+    .proj-caret {
+      font-size: 12px;
+      color: var(--muted);
+      flex: none;
+    }
+    .header-actions {
+      display: flex;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 6px;
+    }
+    .hdr-btn {
+      min-height: 44px;
+      padding: 0 12px;
+      border-radius: 18px 12px 18px 12px;
+      font-size: 13px;
+      white-space: nowrap;
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+    }
+    .hdr-btn.pearl {
+      border-radius: 12px 20px 12px 20px;
+      font-weight: 400;
+    }
+    .count-pill {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      min-width: 20px;
+      height: 20px;
+      padding: 0 6px;
+      border-radius: 999px;
+      background: #f59e0b;
+      color: #050708;
+      font-family: var(--font-mono);
+      font-size: 11px;
+      font-weight: 700;
+    }
+
+    /* Phone Orbs Row (4 circular sockets at top of sheet) */
+    .phone-orbs {
+      display: flex;
+      justify-content: space-around;
+      align-items: flex-start;
+      gap: 4px;
+      padding: 12px 10px 6px;
+    }
+    body.compact-host .phone-orbs {
+      padding: 8px 8px 4px;
+    }
+    .phone-orb-btn {
+      flex: 1 1 0;
+      min-width: 0;
+      min-height: 44px;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      text-align: center;
+      padding: 2px;
+    }
+    .phone-orb-btn .org {
+      position: relative;
+      display: block;
+      width: 58px;
+      height: 58px;
+      margin: 0 auto 4px;
+      border-radius: 50%;
+      background-image: url("/static/look/shell.webp");
+      background-size: 742px 499px;
+      box-shadow: 0 0 0 1px rgba(230, 238, 234, 0.22);
+    }
+    body.compact-host .phone-orb-btn .org {
+      width: 48px;
+      height: 48px;
+    }
+    .phone-orb-btn[data-orb-target="claude"] .org { background-position: -97px -22px; }
+    .phone-orb-btn[data-orb-target="gemini"] .org { background-position: -34px -121px; }
+    .phone-orb-btn[data-orb-target="gpt"] .org { background-position: -159px -121px; }
+    .phone-orb-btn[data-orb-target="all"] .org { background-position: -97px -98px; }
+    .phone-orb-btn.active .org,
+    .phone-orb-btn.answering .org {
+      box-shadow: 0 0 0 2.5px var(--orb-c, #e6eeea), 0 0 22px var(--orb-glow, rgba(230, 238, 234, 0.55));
+    }
+    .phone-orb-btn .orb {
+      width: 82px;
+      height: 82px;
+      --orb-s: 0.72;
+      --orb-u: 1.08;
+      --orb-h: 1.15;
+    }
+    .phone-orb-btn[data-orb-target="all"] .orb {
+      width: 58px;
+      height: 58px;
+    }
+    body.compact-host .phone-orb-btn .orb { width: 66px; height: 66px; }
+    body.compact-host .phone-orb-btn[data-orb-target="all"] .orb { width: 48px; height: 48px; }
+    .phone-orb-btn .orb-name {
+      display: block;
+      font-size: 13px;
+      font-weight: 400;
+      line-height: 1.3;
+      white-space: nowrap;
+    }
+    .phone-orb-btn .orb-pct {
+      display: block;
+      font-size: 13px;
+      line-height: 1.25;
+      color: #c6d4ce;
+      min-height: 16px;
+    }
+
+    /* 1-line Expandable Merge Gate */
+    .gate-banner {
+      padding: 6px 14px;
+      border-bottom: 1px solid rgba(214, 232, 226, 0.14);
+      background: rgba(12, 18, 17, 0.92);
+    }
+    .gate-banner.passed { background: rgba(11, 28, 18, 0.94); border-bottom-color: rgba(74, 222, 128, 0.35); }
+    .gate-banner.failed { background: rgba(34, 15, 18, 0.94); border-bottom-color: rgba(248, 113, 113, 0.4); }
+    .gate-details summary {
+      cursor: pointer;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      list-style: none;
+      min-height: 36px;
+      font-size: 13px;
+    }
+    .gate-details summary::-webkit-details-marker { display: none; }
+    .gate-summary-left {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      min-width: 0;
+      overflow: hidden;
+    }
+    .gate-summary-text {
+      color: var(--muted);
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+    .gate-toggle-hint {
+      font-family: var(--font-mono);
+      font-size: 12px;
+      color: var(--text);
+      flex: none;
+    }
+    .gate-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+      gap: 10px;
+      margin-top: 8px;
+      max-height: 220px;
+      overflow-y: auto;
+    }
+    .gate-col {
+      background: rgba(8, 12, 12, 0.9);
+      border: 1px solid rgba(214, 232, 226, 0.18);
+      border-radius: 12px;
+      padding: 8px 10px;
+      font-size: 13px;
+      white-space: pre-wrap;
+      overflow-wrap: anywhere;
+    }
+    .gate-col-head {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      font-family: var(--font-mono);
+      font-weight: 700;
+      margin-bottom: 5px;
+      gap: 6px;
+    }
+
+    /* Chat Feed + Sticky Inline Approvals/MISSING Dock */
+    .feed {
+      flex: 1 1 0;
+      min-height: 0;
+      min-width: 0;
+      overflow-y: auto;
+      display: flex;
+      flex-direction: column;
+      padding: 10px 16px 0;
+      scroll-behavior: auto;
+    }
+    .messages-list {
+      flex: 1 0 auto;
+      display: flex;
+      flex-direction: column;
+      gap: 18px;
+      padding-bottom: 14px;
+      min-width: 0;
+    }
+
+    .msg {
+      flex: none;
+      animation: bloom 0.45s cubic-bezier(0.3, 0.9, 0.3, 1);
+      overflow-wrap: anywhere;
+      min-width: 0;
+    }
+    .msg.speaker_summary {
+      padding: 14px 18px 16px;
+      border-radius: 30px 16px 30px 16px;
+    }
+    .msg.gate_verdict {
+      padding: 10px 14px;
+      border-radius: 14px;
+      background: rgba(24, 21, 14, 0.85);
+      border: 1px solid rgba(245, 158, 11, 0.35);
+    }
+    .msg.error,
+    .msg.speaker_error {
+      padding: 10px 14px;
+      border-radius: 14px;
+      background: rgba(34, 15, 18, 0.9);
+      border: 1px solid rgba(248, 113, 113, 0.5);
+    }
+    .msg.thinking { opacity: 0.88; font-style: italic; color: var(--muted); }
+    .msg.stopped {
+      padding: 10px 14px;
+      border-radius: 14px;
+      border: 1px dashed rgba(214, 232, 226, 0.28);
+      color: var(--muted);
+    }
+
+    .msg-head {
+      margin: 0 0 3px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      flex-wrap: wrap;
+      font-size: 14px;
+      font-variant-numeric: tabular-nums;
+      color: var(--muted);
+    }
+    .msg-badges {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+    .sender-dot {
+      flex: none;
+      width: 12px;
+      height: 12px;
+      border-radius: 50%;
+      background: radial-gradient(circle at 35% 30%, #fff, var(--dot-c, #e6eeea) 45%, rgba(0, 0, 0, 0.55) 120%);
+    }
+    .sender-dot.pulse { animation: think 1s ease-in-out infinite; }
+    .sender-name {
+      font-family: var(--font-display);
+      font-weight: 400;
+      font-size: 13px;
+    }
+    .msg-time {
+      font-size: 13px;
+      color: var(--muted);
+    }
+    .msg-body {
+      font-size: 17px;
+      line-height: 1.52;
+      letter-spacing: 0.008em;
+      color: var(--text);
+    }
+    .msg-body .md-p { margin: 0 0 8px; }
+    .msg-body .md-p:last-child { margin-bottom: 0; }
+    .msg-body .md-list { margin: 4px 0 8px; padding-left: 22px; }
+    .msg-body .md-list:last-child { margin-bottom: 0; }
+    .msg-body .md-list li { margin: 3px 0; }
+    .msg-body .md-inline-code {
+      font-family: var(--font-mono);
+      font-size: 0.9em;
+      padding: 1px 6px;
+      border-radius: 6px;
+      background: rgba(214, 232, 226, 0.12);
+      border: 1px solid rgba(214, 232, 226, 0.16);
+      color: #d5fff0;
+    }
+    .msg-body .md-pre {
+      margin: 8px 0;
+      padding: 10px 12px;
+      border-radius: 12px;
+      background: #040707;
+      border: 1px solid rgba(214, 232, 226, 0.18);
+      overflow-x: auto;
+      font-family: var(--font-mono);
+      font-size: 13px;
+      line-height: 1.45;
+      color: #dff5ee;
+    }
+    .msg-body .md-pre:last-child { margin-bottom: 0; }
+
+    /* Sticky Inline Approvals + MISSING Dock inside #feed (max 35% height, buttons always visible!) */
+    .inline-dock {
+      position: sticky;
+      bottom: 0;
+      z-index: 5;
+      max-height: 35%;
+      display: none;
+      flex-direction: column;
+      gap: 8px;
+      padding: 8px 0 10px;
+      background: linear-gradient(180deg, rgba(5, 8, 8, 0) 0%, rgba(5, 8, 8, 0.94) 16%, rgba(5, 8, 8, 0.98) 100%);
+      overflow: hidden;
+    }
+    .inline-dock.has-items { display: flex; }
+    .dock-scroll {
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      overflow-y: auto;
+      min-height: 0;
+      flex: 1 1 auto;
+    }
+
+    .card {
+      border-radius: 18px 12px 18px 12px;
+      padding: 10px 14px;
+      display: flex;
+      flex-direction: column;
+      min-height: 0;
+    }
+    .card.approval {
+      border-color: rgba(74, 222, 128, 0.55);
+      max-height: 100%;
+    }
+    .card.missing-card {
+      border-color: rgba(245, 158, 11, 0.55);
+    }
+    .card-title {
+      flex: none;
+      font-family: var(--font-display);
+      font-size: 12px;
+      font-weight: 400;
+      color: #fde68a;
+      margin-bottom: 4px;
+    }
+    .card.approval .card-title { color: #86ebc7; }
+    .card-body {
+      flex: 1 1 auto;
+      min-height: 0;
+      max-height: 100px;
+      overflow-y: auto;
+      font-size: 14px;
+      line-height: 1.45;
+      color: var(--text);
+      overflow-wrap: anywhere;
+    }
+    .card-actions {
+      flex: none;
+      display: flex;
+      gap: 8px;
+      flex-wrap: wrap;
+      align-items: center;
+      padding-top: 8px;
+    }
+    .card input {
+      flex: 1 1 160px;
+      min-height: 40px;
+      padding: 6px 10px;
+      border-radius: 10px;
+      border: 1px solid rgba(214, 232, 226, 0.25);
+      background: #060a0a;
+      color: var(--text);
+      font-family: inherit;
+      font-size: 14px;
+    }
+
+    /* Round notice sits directly between #feed and #chatForm */
+    .round-notice {
+      padding: 8px 14px;
+      background: #261d0e;
+      border-top: 1px solid var(--amber);
+      color: #fde68a;
+      font-size: 13px;
+      font-weight: 600;
+    }
+
+    /* Composer wrapper (#chatForm): slim workflow row + metallic pill, flush with main.bottom */
+    .composer-wrap {
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+      padding: 6px 12px 10px;
+      background: rgba(5, 8, 8, 0.92);
+    }
+    .action-strip {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      flex-wrap: wrap;
+      gap: 6px;
+    }
+    .action-group {
+      display: flex;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 6px;
+    }
+    .slim-btn {
+      min-height: 44px;
+      padding: 0 12px;
+      border-radius: 14px 10px 14px 10px;
+      font-size: 13px;
+      white-space: nowrap;
+    }
+    .tools-label {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      min-height: 44px;
+      padding: 0 8px;
+      font-size: 13px;
+      color: var(--muted);
+      cursor: pointer;
+    }
+    .target-select {
+      min-height: 44px;
+      padding: 4px 10px;
+      border-radius: 12px;
+      border: 1px solid rgba(214, 232, 226, 0.25);
+      background: #0b1111;
+      color: var(--text);
+      font-family: var(--font-mono);
+      font-size: 13px;
+    }
+
+    .composer-pill {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      padding: 5px 6px 5px 18px;
+      border-radius: 44px 30px 44px 30px;
+      border: 1px solid transparent;
+      background:
+        linear-gradient(180deg, #060909, #141c1c) padding-box,
+        linear-gradient(135deg, #f3dcc8, #8a6a54 28%, #3b3431 52%, #9fb6c9 78%, #e9f3ee) border-box;
+      box-shadow: inset 0 5px 14px rgba(0, 0, 0, 0.85), 0 8px 22px rgba(0, 0, 0, 0.5);
+    }
+    .composer-input-wrap {
+      flex: 1 1 auto;
+      min-width: 0;
+    }
+    #chatInput {
+      width: 100%;
+      min-height: 46px;
+      border: 0;
+      background: transparent;
+      color: var(--text);
+      font-family: inherit;
+      font-size: 17px;
+      outline-offset: 2px;
+    }
+    #btnSend {
+      flex: none;
+      width: 52px;
+      height: 52px;
+      border-radius: 50%;
+      background: radial-gradient(circle at 36% 28%, #ffffff, #c3d3cd 45%, #6f857e);
+      box-shadow: 0 0 0 3px #0a0f0f, 0 0 0 4.5px rgba(214, 170, 140, 0.6);
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+    }
+    #btnSend svg { display: block; width: 52px; height: 52px; }
+    #btnSend:hover:not(:disabled) { filter: brightness(1.08); }
+    #btnStop {
+      flex: none;
+      min-height: 44px;
+      border-radius: 22px;
+      padding: 0 16px;
+    }
+
+    /* Energy Overlay (glowing fuel vials + real usage & limits) */
+    .energy-overlay {
+      position: absolute;
+      top: 12px;
+      right: 12px;
+      left: 12px;
+      max-width: 440px;
+      margin-left: auto;
+      z-index: 20;
+      padding: 20px 18px 18px;
+      border-radius: 42px 20px 42px 24px;
+      max-height: calc(100% - 24px);
+      overflow-y: auto;
+      transition: clip-path 0.5s cubic-bezier(0.3, 0.9, 0.3, 1), visibility 0.5s;
+      visibility: hidden;
+      clip-path: ellipse(0% 0% at 88% 0%);
+    }
+    .energy-overlay.open {
+      visibility: visible;
+      clip-path: ellipse(220% 220% at 88% 0%);
+    }
+    .energy-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      margin-bottom: 14px;
+    }
+    .energy-vials {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 12px;
+      margin-bottom: 14px;
+    }
+    .vial-col { text-align: center; }
+    .vial-tube {
+      position: relative;
+      height: 124px;
+      width: 70px;
+      margin: 0 auto;
+      border-radius: 38px 38px 26px 46px;
+      background: #030505;
+      overflow: hidden;
+      box-shadow: 0 0 0 2px #0a0f0f, 0 0 0 3.5px rgba(214, 170, 140, 0.55);
+    }
+    .vial-level {
+      position: absolute;
+      left: -10%;
+      right: -10%;
+      bottom: 0;
+      border-radius: 50% 44% 0 0 / 12px 20px 0 0;
+      transition: height 0.45s ease;
+    }
+    .vial-glass {
+      position: absolute;
+      inset: 0;
+      border-radius: inherit;
+      box-shadow: inset 9px 6px 14px rgba(255, 255, 255, 0.28), inset -10px -10px 20px rgba(0, 0, 0, 0.45);
+    }
+    .vial-pct {
+      position: absolute;
+      left: 0;
+      right: 0;
+      bottom: 14px;
+      font-family: var(--font-display);
+      font-size: 14px;
+      font-weight: 400;
+      color: #050a08;
+    }
+    .vial-pct.empty { color: var(--muted); font-size: 12px; }
+    .usage-card {
+      border-top: 1px solid rgba(214, 232, 226, 0.14);
+      padding-top: 8px;
+      margin-top: 8px;
+    }
+    .usage-card:first-child { border-top: none; padding-top: 0; margin-top: 0; }
+    .usage-name {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      font-weight: 700;
+      font-size: 13px;
+      margin-bottom: 4px;
+    }
+    .usage-note {
+      margin-top: 5px;
+      padding: 6px 8px;
+      border-radius: 8px;
+      background: #261d0e;
+      border: 1px solid rgba(245, 158, 11, 0.55);
+      color: #fde68a;
+      font-size: 12px;
+      line-height: 1.4;
+    }
+
+    /* Side Drawers (Projects & Control Room) */
     .drawer-backdrop {
       display: none;
       position: fixed;
       inset: 0;
-      background: rgba(0, 0, 0, 0.55);
+      background: rgba(2, 4, 4, 0.65);
       z-index: 35;
     }
     .drawer-backdrop.open { display: block; }
 
-    h3 { margin: 0 0 10px; font-size: 12px; text-transform: uppercase; letter-spacing: 0.8px; color: var(--muted); }
-    .proj-item {
-      padding: 9px 10px; border-radius: 8px; border: 1px solid transparent; cursor: pointer; margin-bottom: 6px;
-    }
-    .proj-item:hover { background: var(--panel-2); }
-    .proj-item.active { background: var(--panel-2); border-color: var(--violet); }
-    .proj-name { font-weight: 600; font-size: 14px; word-break: break-word; }
-    .proj-meta { font-family: var(--mono); font-size: 11px; color: var(--muted); margin-top: 2px; }
-
-    main {
-      display: flex;
-      flex-direction: column;
-      height: 100%;
+    aside.drawer {
+      display: none;
+      position: fixed;
+      top: 10px;
+      bottom: 10px;
+      width: min(360px, 92vw);
+      z-index: 40;
+      padding: 16px;
+      border-radius: 28px 18px 28px 18px;
+      overflow-y: auto;
       min-width: 0;
-      min-height: 0;
-      overflow: hidden;
     }
-    .toolbar {
-      padding: 10px 14px; border-bottom: 1px solid var(--border); background: #10121a;
-      display: flex; flex-wrap: wrap; gap: 8px; align-items: center; justify-content: space-between; min-width: 0;
+    aside.left { left: 10px; }
+    aside.right { right: 10px; }
+    #layout.projects-drawer-open aside.left { display: block; }
+    #layout.map-drawer-open aside.right { display: block; }
+
+    .aside-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      margin-bottom: 12px;
     }
-    .toolbar > div { min-width: 0; }
-    #projFolder { overflow-wrap: anywhere; }
-    .roles-bar {
-      padding: 8px 14px; border-bottom: 1px solid var(--border); background: #121520;
-      display: flex; flex-wrap: wrap; gap: 8px 10px; align-items: center; font-size: 12px;
+    .aside-head h3 {
+      margin: 0;
+      font-size: 14px;
+      letter-spacing: 0.04em;
     }
-    .roles-bar label { display: flex; align-items: center; gap: 5px; color: var(--muted); font-family: var(--mono); }
-    .roles-bar select {
-      background: var(--bg); color: var(--text); border: 1px solid var(--border);
-      padding: 4px 7px; border-radius: 6px; font-size: 12px;
-    }
-    .warning-banner {
-      padding: 7px 12px; border-radius: 7px; background: #2c210b; border: 1px solid var(--amber);
-      color: #fde68a; font-size: 12px; font-weight: 700;
+    .drawer-close {
+      min-height: 40px;
+      padding: 0 12px;
+      border-radius: 14px;
+      font-size: 13px;
     }
 
-    .gate-banner {
-      padding: 10px 14px; border-bottom: 1px solid var(--border); background: #11161d;
+    .proj-item {
+      padding: 10px 12px;
+      border-radius: 14px;
+      border: 1px solid transparent;
+      cursor: pointer;
+      margin-bottom: 8px;
+      min-height: 44px;
     }
-    .gate-banner.passed { background: #0f1d14; border-bottom-color: #1f4d32; }
-    .gate-banner.failed { background: #1e1215; border-bottom-color: #5c1e24; }
-    .gate-head { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 8px; margin-bottom: 8px; }
-    .gate-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 10px; }
-    .gate-col {
-      background: var(--panel); border: 1px solid var(--border); border-radius: 8px; padding: 8px 10px;
-      font-size: 12px; white-space: pre-wrap; max-height: 150px; overflow-y: auto; overflow-wrap: anywhere;
+    .proj-item:hover { background: rgba(230, 238, 234, 0.07); }
+    .proj-item.active {
+      background: rgba(230, 238, 234, 0.1);
+      border-color: rgba(243, 220, 200, 0.55);
     }
-    .gate-col-head { display: flex; justify-content: space-between; font-family: var(--mono); font-weight: 700; margin-bottom: 5px; gap: 6px; }
-
-    main > :not(.feed) { flex: none; }
-    .feed { flex: 1 1 0; min-height: 0; padding: 14px; overflow-y: auto; display: flex; flex-direction: column; gap: 12px; min-width: 0; }
-    .msg {
-      background: var(--panel); border: 1px solid var(--border); border-radius: 10px; padding: 12px 14px;
-      white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.5; font-size: 14px;
-    }
-    .msg.claude { border-left: 3px solid var(--orange); }
-    .msg.gemini { border-left: 3px solid var(--violet); }
-    .msg.gpt { border-left: 3px solid var(--teal); }
-    .msg.zilla { border-left: 3px solid var(--green); background: #121a18; }
-    .msg.speaker_summary { border-left: 3px solid var(--cyan); background: #0f1a22; border-color: #1e4254; }
-    .msg.gate_verdict { border-left: 3px solid var(--amber); background: #171510; }
-    .msg.error, .msg.speaker_error { border-left: 3px solid var(--red); background: #1e1215; }
-    .msg.thinking { opacity: 0.85; border-style: dashed; color: var(--muted); font-style: italic; }
-    .msg.stopped { opacity: 0.85; border-style: dashed; color: var(--muted); }
-    .msg-head {
-      display: flex; justify-content: space-between; align-items: center; margin-bottom: 6px;
-      font-family: var(--mono); font-size: 11px; color: var(--muted); gap: 8px; flex-wrap: wrap;
-    }
-    .msg-badges { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
-
-    .round-notice {
-      padding: 8px 14px; background: #261d0e; border-top: 1px solid var(--amber);
-      color: #fde68a; font-size: 12px; font-weight: 600;
-    }
-
-    .card {
-      background: #1b1710; border: 1px solid var(--amber); border-radius: 10px; padding: 12px; margin-bottom: 10px;
-    }
-    .card.approval { background: #121c15; border-color: var(--green); }
-    .card-title { font-weight: 700; font-size: 12px; color: var(--amber); text-transform: uppercase; margin-bottom: 6px; }
-    .card.approval .card-title { color: var(--green); }
-    .card input {
-      width: 100%; margin: 8px 0; padding: 8px; border-radius: 6px;
-      border: 1px solid var(--border); background: var(--bg); color: var(--text);
-    }
-
-    .composer {
-      padding: 10px 14px; border-top: 1px solid var(--border); background: var(--panel);
-      display: flex; gap: 8px; align-items: center; flex-wrap: wrap;
-    }
-    .composer select, .composer input {
-      background: var(--bg); color: var(--text); border: 1px solid var(--border);
-      padding: 9px 10px; border-radius: 8px; font-size: 14px; min-width: 0;
-    }
-    .composer input { flex: 1 1 200px; }
+    .proj-name { font-weight: 600; font-size: 15px; overflow-wrap: anywhere; }
+    .proj-meta { font-family: var(--font-mono); font-size: 12px; color: var(--muted); margin-top: 2px; }
 
     .stat-box {
-      background: var(--panel-2); border: 1px solid var(--border); border-radius: 8px;
-      padding: 10px; margin-bottom: 10px; font-size: 13px;
+      background: rgba(6, 10, 10, 0.72);
+      border: 1px solid rgba(214, 232, 226, 0.16);
+      border-radius: 16px;
+      padding: 12px;
+      margin-bottom: 10px;
+      font-size: 13px;
     }
-    .stat-big { font-size: 22px; font-weight: 800; font-family: var(--mono); color: var(--green); }
-    .stat-row { display: flex; justify-content: space-between; gap: 8px; margin-top: 4px; font-family: var(--mono); font-size: 12px; }
+    .stat-big { font-size: 22px; font-weight: 700; font-family: var(--font-display); color: var(--gpt); }
+    .stat-row {
+      display: flex;
+      justify-content: space-between;
+      gap: 8px;
+      margin-top: 5px;
+      font-family: var(--font-mono);
+      font-size: 12px;
+    }
+    .hint { font-size: 12px; color: var(--muted); }
+    #projFolder { overflow-wrap: anywhere; margin-top: 4px; }
 
-    .usage-card {
-      border-top: 1px solid var(--border); padding-top: 8px; margin-top: 8px;
+    .roles-bar {
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      font-size: 13px;
     }
-    .usage-card:first-child { border-top: none; padding-top: 0; margin-top: 0; }
-    .usage-name { display: flex; justify-content: space-between; align-items: center; font-weight: 700; font-size: 12px; margin-bottom: 4px; }
-    .usage-note {
-      margin-top: 5px; padding: 5px 7px; border-radius: 5px; background: #261d0e; border: 1px solid #5c4314;
-      color: #fde68a; font-size: 11px; line-height: 1.35;
+    .roles-bar label {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      color: var(--muted);
+    }
+    .roles-bar select {
+      background: #060a0a;
+      color: var(--text);
+      border: 1px solid rgba(214, 232, 226, 0.25);
+      padding: 6px 10px;
+      border-radius: 10px;
+      font-size: 13px;
+      min-height: 38px;
+    }
+    .warning-banner {
+      padding: 8px 10px;
+      border-radius: 10px;
+      background: #2c210b;
+      border: 1px solid var(--amber);
+      color: #fde68a;
+      font-size: 13px;
+      font-weight: 700;
     }
 
+    /* /new Dialog */
     dialog {
-      background: var(--panel); color: var(--text); border: 1px solid var(--violet);
-      border-radius: 12px; padding: 20px; width: min(520px, 92vw);
+      color: var(--text);
+      border-radius: 28px 18px 28px 18px;
+      padding: 22px;
+      width: min(520px, 92vw);
     }
-    dialog::backdrop { background: rgba(0,0,0,0.7); }
-    dialog label { display: block; font-size: 12px; color: var(--muted); margin: 10px 0 4px; font-weight: 600; }
-    dialog input, dialog textarea {
-      width: 100%; padding: 9px; border-radius: 7px; border: 1px solid var(--border);
-      background: var(--bg); color: var(--text); font-family: var(--sans);
-    }
-    .hint { font-size: 11px; color: var(--muted); font-family: var(--mono); }
-
-    /* Narrow desktop / tablet: right panel becomes a toggleable drawer so it NEVER covers or crushes chat */
-    @media (max-width: 1079px) {
-      .layout, .layout.map-hidden {
-        grid-template-columns: 200px minmax(0, 1fr);
-      }
-      aside.right {
-        display: none;
-        position: fixed;
-        top: 54px;
-        right: 0;
-        bottom: 0;
-        width: min(340px, 92vw);
-        z-index: 40;
-        box-shadow: -8px 0 24px rgba(0, 0, 0, 0.55);
-      }
-      .layout.map-drawer-open aside.right {
-        display: block;
-      }
-      aside.right .drawer-close { display: inline-block; }
-      .keys-hint { display: none; }
+    dialog::backdrop { background: rgba(2, 4, 4, 0.78); }
+    dialog label { display: block; font-size: 13px; color: var(--muted); margin: 10px 0 4px; font-weight: 600; }
+    dialog input,
+    dialog textarea {
+      width: 100%;
+      padding: 9px 12px;
+      border-radius: 12px;
+      border: 1px solid rgba(214, 232, 226, 0.24);
+      background: #060a0a;
+      color: var(--text);
+      font-family: inherit;
+      font-size: 15px;
     }
 
-    /* Phone width: 100% chat width; both left Projects and right /map panels open as clean drawers */
     @media (max-width: 768px) {
-      #btnProjects { display: inline-block; }
-      .layout, .layout.map-hidden {
-        grid-template-columns: minmax(0, 1fr);
+      .hdr-btn, .slim-btn, .tools-label, .target-select, #btnSwapHost, .drawer-close {
+        min-height: 44px;
       }
-      aside.left {
-        display: none;
-        position: fixed;
-        top: 54px;
-        left: 0;
-        bottom: 0;
-        width: min(290px, 88vw);
-        z-index: 40;
-        box-shadow: 8px 0 24px rgba(0, 0, 0, 0.55);
+      #projTitle { font-size: 16px; }
+    }
+
+    /* ============================================================
+       WIDE LAYOUT: ONLY when width >= 900 AND width/height >= 1.2 (6/5) AND height >= 620
+       Uses exact shell.webp + panel_frame.webp border-image with NO clamp on --s!
+       ============================================================ */
+    @media (min-width: 900px) and (min-aspect-ratio: 6/5) and (min-height: 620px) {
+      #layout {
+        flex-direction: row;
       }
-      .layout.projects-drawer-open aside.left {
+      .stage {
+        flex: none;
+        width: calc(440 * var(--s));
+        height: 100dvh;
+        background: url("/static/look/shell.webp") 0 0 / calc(1280 * var(--s)) calc(860 * var(--s)) no-repeat;
+        overflow: visible;
+        z-index: 2;
+      }
+      .host-btn {
+        left: calc(20 * var(--s));
+        top: calc(330 * var(--s));
+        transform: none;
+        width: calc(420 * var(--s));
+        height: calc(530 * var(--s));
+      }
+      .wide-orbs {
         display: block;
+        position: absolute;
+        inset: 0;
+        pointer-events: none;
       }
-      aside.left .drawer-close { display: inline-block; }
-      .brand-title { font-size: 14px; }
-      .composer select { flex: 1 1 140px; }
-      .composer button[type="submit"] { flex: 0 0 auto; }
-      .gate-grid { grid-template-columns: 1fr; }
+      .wide-orbs button { pointer-events: auto; }
+      .orb-halo {
+        position: absolute;
+        pointer-events: none;
+        width: calc(210 * var(--s));
+        height: calc(210 * var(--s));
+        border-radius: 50%;
+        mix-blend-mode: screen;
+        opacity: 0.6;
+      }
+      .orb-halo[data-agent="claude"] {
+        left: calc(115 * var(--s));
+        top: calc(-13 * var(--s));
+        background: radial-gradient(circle, #ffb59455 0%, transparent 62%);
+        animation: glow 5.2s ease-in-out infinite;
+      }
+      .orb-halo[data-agent="gemini"] {
+        left: calc(7 * var(--s));
+        top: calc(157 * var(--s));
+        background: radial-gradient(circle, #a3bdff55 0%, transparent 62%);
+        animation: glow 7.1s ease-in-out infinite;
+      }
+      .orb-halo[data-agent="gpt"] {
+        left: calc(223 * var(--s));
+        top: calc(157 * var(--s));
+        background: radial-gradient(circle, #86ebc755 0%, transparent 62%);
+        animation: glow 3.6s ease-in-out infinite;
+      }
+      .orb-halo.active { opacity: 0.82; }
+      .orb-halo.answering { animation: think 0.9s ease-in-out infinite; opacity: 0.95; }
+
+      .wide-orb-btn {
+        position: absolute;
+        width: calc(124 * var(--s));
+        text-align: center;
+        z-index: 1;
+      }
+      .wide-orb-btn.active,
+      .wide-orb-btn.answering { z-index: 3; }
+      .wide-orb-btn[data-orb-target="claude"] { left: calc(158 * var(--s)); top: calc(30 * var(--s)); }
+      .wide-orb-btn[data-orb-target="gemini"] { left: calc(50 * var(--s)); top: calc(200 * var(--s)); }
+      .wide-orb-btn[data-orb-target="gpt"] { left: calc(266 * var(--s)); top: calc(200 * var(--s)); }
+
+      .wide-orb-btn .orb-ring-wrap {
+        position: relative;
+        display: block;
+        width: calc(124 * var(--s));
+        height: calc(124 * var(--s));
+      }
+      .wide-orb-btn .orb-ring {
+        display: block;
+        width: 100%;
+        height: 100%;
+      }
+      .wide-orb-btn .orb {
+        top: calc(62 * var(--s));
+        width: calc(158 * var(--s));
+        height: calc(158 * var(--s));
+        --orb-s: 0.72;
+        --orb-u: 1.14;
+        --orb-h: 1.22;
+      }
+      .wide-orb-btn.all-mode .orb { --orb-s: 0.84; }
+
+      /* Labels stay >= 13px and do NOT shrink with --s! */
+      .wide-orb-btn .orb-label {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        gap: 5px;
+        position: relative;
+        margin-top: -2px;
+        padding: 3px 12px 4px;
+        border-radius: 16px 11px 16px 11px;
+        font-size: 13px;
+        line-height: 1.35;
+        white-space: nowrap;
+      }
+      .wide-orb-btn .orb-label .orb-name { font-size: 13px; font-weight: 400; }
+      .wide-orb-btn .orb-label .orb-pct { color: #dbe6e1; font-size: 13px; }
+
+      .core-orb-btn {
+        position: absolute;
+        left: calc(188 * var(--s));
+        top: calc(190 * var(--s));
+        width: calc(64 * var(--s));
+        height: calc(64 * var(--s));
+        border-radius: 50%;
+        z-index: 4;
+      }
+      .core-orb-btn.active {
+        box-shadow: 0 0 0 2px #e6eeea, 0 0 26px rgba(230, 238, 234, 0.5);
+      }
+      .core-orb-btn .orb {
+        width: calc(88 * var(--s));
+        height: calc(88 * var(--s));
+        --orb-s: 0.72;
+        --orb-u: 1.12;
+        --orb-h: 1.25;
+      }
+
+      .host-bar {
+        left: calc(28 * var(--s));
+        right: calc(20 * var(--s));
+        bottom: 16px;
+        min-height: 48px;
+        padding: 4px 6px 4px 16px;
+      }
+      #hostLine { font-size: 14px; }
+      #btnSwapHost { min-height: 40px; }
+
+      /* Real shell border-image around chat (exact frame-example.html slices!) */
+      .panel-wrap {
+        flex: 1 1 0;
+        min-width: 0;
+        height: 100dvh;
+        margin-top: 0;
+        border-radius: 0;
+        background: transparent;
+        box-shadow: none;
+        border: 0 solid;
+        border-image: url("/static/look/panel_frame.webp") 260 260 260 200 fill / calc(130 * var(--s)) calc(130 * var(--s)) calc(130 * var(--s)) calc(100 * var(--s)) stretch;
+        padding: calc(36 * var(--s)) calc(42 * var(--s)) calc(34 * var(--s)) calc(32 * var(--s));
+      }
+
+      .deck-header {
+        position: relative;
+        top: auto;
+        left: auto;
+        right: auto;
+        z-index: 6;
+        padding: 10px 18px 8px;
+        background: transparent;
+      }
+      #projTitle { font-size: 26px; }
+      .hdr-btn { min-height: 42px; padding: 0 18px; }
+      .proj-trigger { min-height: 42px; }
+      .slim-btn, .tools-label, .target-select { min-height: 40px; }
+
+      .phone-orbs { display: none; }
+      .feed { padding: 8px 22px 0; }
+      .msg-body { font-size: 18px; }
+      .composer-wrap { padding: 6px 14px 4px; background: transparent; }
+      .energy-overlay { top: 64px; right: 20px; left: auto; width: 416px; }
     }
   </style>
 </head>
 <body>
-  <header>
-    <div class="brand">
-      <button id="btnProjects" type="button" class="small">Projects</button>
-      <div class="dot"></div>
-      <span class="brand-title">SPLITDECK · Claude + Gemini + GPT</span>
-      <span id="stageBadge" class="badge">no project</span>
-      <span id="gptModeBadge" class="badge fake">GPT: FAKE</span>
-    </div>
-    <div class="top-actions">
-      <span class="hint keys-hint">Keys: <b>F</b> fix loop · <b>/new</b> · <b>/map</b></span>
-      <button id="btnNew" class="primary">+ /new</button>
-      <button id="btnMap">/map</button>
-    </div>
-  </header>
-
   <div id="drawerBackdrop" class="drawer-backdrop"></div>
 
-  <div id="layout" class="layout">
-    <aside class="left">
+  <div id="layout" data-layout="phone">
+    <!-- Left Stage (Wide) / Top Host Header (Phone) -->
+    <section id="stage" class="stage" aria-label="Team host and seats">
+      <button id="btnHostStage" type="button" class="host-btn" aria-label="Change host">
+        <img id="hostHood" class="host-img" src="/static/look/hood_still.webp" data-still="/static/look/hood_still.webp" data-anim="/static/look/hood.webp" alt="Your radio host: a floating hooded figure with three glowing eyes and headphones" />
+        <img id="hostMask" class="host-img hidden-host" data-still="/static/look/mask_still.webp" data-anim="/static/look/mask.webp" alt="Your radio host: a robotic mask with three eyes, headphones and floating rings" />
+      </button>
+
+      <!-- Wide-layout socketed orbs locked to shell.webp -->
+      <div class="wide-orbs">
+        <div class="orb-halo" data-agent="claude" aria-hidden="true"></div>
+        <div class="orb-halo" data-agent="gemini" aria-hidden="true"></div>
+        <div class="orb-halo" data-agent="gpt" aria-hidden="true"></div>
+
+        <button type="button" class="orb-btn wide-orb-btn" data-orb-target="claude" aria-pressed="false" aria-label="Talk to Claude">
+          <span class="orb-ring-wrap">
+            <svg class="orb-ring" data-ring="claude" aria-hidden="true" viewBox="0 0 124 124" style="visibility:hidden;">
+              <circle cx="62" cy="62" r="57" fill="none" stroke="#e6eeea" stroke-opacity=".14" stroke-width="2"></circle>
+              <circle class="orb-ring-arc" cx="62" cy="62" r="57" fill="none" stroke="#ffb594" stroke-width="3" stroke-linecap="round" pathLength="100" stroke-dasharray="0 100" transform="rotate(-90 62 62)"></circle>
+            </svg>
+          </span>
+          <span class="orb" data-orb-wrap="claude" aria-hidden="true">
+            <img class="orb-img" data-agent="claude" src="/static/look/orb_claude_still.webp" data-still="/static/look/orb_claude_still.webp" data-anim="/static/look/orb_claude.webp" alt="" />
+          </span>
+          <span class="plate orb-label" style="color:#ffb594;"><span class="d orb-name">Claude</span><span class="orb-pct" data-pct="claude"></span></span>
+        </button>
+
+        <button type="button" class="orb-btn wide-orb-btn" data-orb-target="gemini" aria-pressed="false" aria-label="Talk to Gemini">
+          <span class="orb-ring-wrap">
+            <svg class="orb-ring" data-ring="gemini" aria-hidden="true" viewBox="0 0 124 124" style="visibility:hidden;">
+              <circle cx="62" cy="62" r="57" fill="none" stroke="#e6eeea" stroke-opacity=".14" stroke-width="2"></circle>
+              <circle class="orb-ring-arc" cx="62" cy="62" r="57" fill="none" stroke="#a3bdff" stroke-width="3" stroke-linecap="round" pathLength="100" stroke-dasharray="0 100" transform="rotate(-90 62 62)"></circle>
+            </svg>
+          </span>
+          <span class="orb" data-orb-wrap="gemini" aria-hidden="true">
+            <img class="orb-img" data-agent="gemini" src="/static/look/orb_gemini_still.webp" data-still="/static/look/orb_gemini_still.webp" data-anim="/static/look/orb_gemini.webp" alt="" />
+          </span>
+          <span class="plate orb-label" style="color:#a3bdff;"><span class="d orb-name">Gemini</span><span class="orb-pct" data-pct="gemini"></span></span>
+        </button>
+
+        <button type="button" class="orb-btn wide-orb-btn" data-orb-target="gpt" aria-pressed="true" aria-label="Talk to GPT">
+          <span class="orb-ring-wrap">
+            <svg class="orb-ring" data-ring="gpt" aria-hidden="true" viewBox="0 0 124 124" style="visibility:hidden;">
+              <circle cx="62" cy="62" r="57" fill="none" stroke="#e6eeea" stroke-opacity=".14" stroke-width="2"></circle>
+              <circle class="orb-ring-arc" cx="62" cy="62" r="57" fill="none" stroke="#86ebc7" stroke-width="3" stroke-linecap="round" pathLength="100" stroke-dasharray="0 100" transform="rotate(-90 62 62)"></circle>
+            </svg>
+          </span>
+          <span class="orb" data-orb-wrap="gpt" aria-hidden="true">
+            <img class="orb-img" data-agent="gpt" src="/static/look/orb_gpt_still.webp" data-still="/static/look/orb_gpt_still.webp" data-anim="/static/look/orb_gpt.webp" alt="" />
+          </span>
+          <span class="plate orb-label" style="color:#86ebc7;"><span class="d orb-name">GPT</span><span class="orb-pct" data-pct="gpt"></span></span>
+        </button>
+
+        <button type="button" class="orb-btn core-orb-btn" data-orb-target="all" aria-pressed="false" aria-label="Talk to all three">
+          <span class="orb" data-orb-wrap="all" aria-hidden="true">
+            <img class="orb-img" data-agent="all" src="/static/look/orb_all_still.webp" data-still="/static/look/orb_all_still.webp" data-anim="/static/look/orb_all.webp" alt="" />
+          </span>
+        </button>
+      </div>
+
+      <div class="plate host-bar">
+        <span id="hostLine">Listening to GPT</span>
+        <button id="btnSwapHost" class="d plate" type="button">Change host</button>
+      </div>
+    </section>
+
+    <!-- Chat Screen Panel (panel_frame.webp border-image on wide; organic sheet on phone) -->
+    <div class="panel-wrap">
+      <main>
+        <header class="deck-header">
+          <div class="header-left">
+            <button id="btnProjects" type="button" class="proj-trigger" aria-label="Open projects">
+              <span id="projTitle" class="d metaltext">Select a project</span>
+              <span class="proj-caret" aria-hidden="true">▾</span>
+            </button>
+            <span id="gptModeBadge" class="badge fake" style="display:none;">GPT: FAKE</span>
+          </div>
+          <div class="header-actions">
+            <button id="btnCalm" class="d plate hdr-btn" type="button" aria-pressed="false">Calm mode</button>
+            <button id="btnEnergy" class="d pearl hdr-btn" type="button" aria-expanded="false">Energy</button>
+            <button id="btnMap" class="d plate hdr-btn" type="button" aria-expanded="false">
+              <span>Control room</span>
+              <span id="controlCount" class="count-pill" style="display:none;">0</span>
+            </button>
+          </div>
+        </header>
+
+        <!-- Phone-layout 4-orb bar -->
+        <div class="phone-orbs" role="group" aria-label="Choose AI target">
+          <button type="button" class="orb-btn phone-orb-btn" data-orb-target="claude" aria-pressed="false" style="--orb-c:#ffb594; --orb-glow:rgba(255,181,148,.55);">
+            <span class="org" aria-hidden="true">
+              <span class="orb" data-orb-wrap="claude">
+                <img class="orb-img" data-agent="claude" src="/static/look/orb_claude_still.webp" data-still="/static/look/orb_claude_still.webp" data-anim="/static/look/orb_claude.webp" alt="" />
+              </span>
+            </span>
+            <span class="d orb-name" style="color:#ffb594;">Claude</span>
+            <span class="orb-pct" data-pct="claude"></span>
+          </button>
+
+          <button type="button" class="orb-btn phone-orb-btn" data-orb-target="gemini" aria-pressed="false" style="--orb-c:#a3bdff; --orb-glow:rgba(163,189,255,.55);">
+            <span class="org" aria-hidden="true">
+              <span class="orb" data-orb-wrap="gemini">
+                <img class="orb-img" data-agent="gemini" src="/static/look/orb_gemini_still.webp" data-still="/static/look/orb_gemini_still.webp" data-anim="/static/look/orb_gemini.webp" alt="" />
+              </span>
+            </span>
+            <span class="d orb-name" style="color:#a3bdff;">Gemini</span>
+            <span class="orb-pct" data-pct="gemini"></span>
+          </button>
+
+          <button type="button" class="orb-btn phone-orb-btn" data-orb-target="gpt" aria-pressed="true" style="--orb-c:#86ebc7; --orb-glow:rgba(134,235,199,.55);">
+            <span class="org" aria-hidden="true">
+              <span class="orb" data-orb-wrap="gpt">
+                <img class="orb-img" data-agent="gpt" src="/static/look/orb_gpt_still.webp" data-still="/static/look/orb_gpt_still.webp" data-anim="/static/look/orb_gpt.webp" alt="" />
+              </span>
+            </span>
+            <span class="d orb-name" style="color:#86ebc7;">GPT</span>
+            <span class="orb-pct" data-pct="gpt"></span>
+          </button>
+
+          <button type="button" class="orb-btn phone-orb-btn" data-orb-target="all" aria-pressed="false" style="--orb-c:#e6eeea; --orb-glow:rgba(230,238,234,.55);">
+            <span class="org" aria-hidden="true">
+              <span class="orb" data-orb-wrap="all">
+                <img class="orb-img" data-agent="all" src="/static/look/orb_all_still.webp" data-still="/static/look/orb_all_still.webp" data-anim="/static/look/orb_all.webp" alt="" />
+              </span>
+            </span>
+            <span class="d orb-name" style="color:#e6eeea;">All</span>
+            <span class="orb-pct">three</span>
+          </button>
+        </div>
+
+        <!-- 1-line Expandable Merge Gate -->
+        <div id="gateBanner" class="gate-banner" style="display:none;"></div>
+
+        <!-- Energy / Usage Overlay -->
+        <section id="energyPanel" class="grown energy-overlay" aria-hidden="true" aria-label="Energy and usage limits">
+          <div class="energy-head">
+            <h2 class="d metaltext" style="margin:0; font-size:19px;">Energy left</h2>
+            <div style="display:flex; gap:8px;">
+              <button id="btnRefreshUsage" type="button" class="d plate drawer-close">Refresh</button>
+              <button id="btnCloseEnergy" type="button" class="d plate drawer-close">Close</button>
+            </div>
+          </div>
+          <div id="energyVials" class="energy-vials"></div>
+          <div id="usagePanel" class="hint">Loading usage...</div>
+        </section>
+
+        <!-- Chat Feed + Sticky Inline Approvals / MISSING Dock -->
+        <div id="feed" class="feed">
+          <div id="messagesList" class="messages-list">
+            <div class="msg">
+              <div class="msg-body">Welcome to <b>SplitDeck</b>. Open the project title above (or type <code>/new</code>) to start a project with zero setup tokens.</div>
+            </div>
+          </div>
+          <div id="inlineDock" class="inline-dock" aria-label="Pending approvals and missing facts">
+            <div class="dock-scroll">
+              <div id="approvalList"></div>
+              <div id="missingList"></div>
+            </div>
+          </div>
+        </div>
+
+        <div id="roundNotice" class="round-notice" style="display:none;" role="status"></div>
+
+        <!-- Slim Workflow Strip + Metallic Pill Composer (flush with main.bottom) -->
+        <form id="chatForm" class="composer-wrap">
+          <div class="action-strip">
+            <div class="action-group">
+              <button id="btnPlan" type="button" class="d plate slim-btn" disabled>1. Plan + Check</button>
+              <button id="btnFix" type="button" class="d plate slim-btn" disabled>Fix Loop (F)</button>
+              <button id="btnSummarise" type="button" class="d plate slim-btn" disabled>Summarise</button>
+            </div>
+            <div class="action-group">
+              <label class="tools-label" title="Use slower read-only tools (files/web) for this message">
+                <input id="chkUseTools" type="checkbox" />
+                Use tools
+              </label>
+              <select id="chatTarget" class="target-select" title="Who should respond?" aria-label="Chat target">
+                <option value="gpt" selected>@gpt</option>
+                <option value="claude">@claude</option>
+                <option value="gemini">@gemini</option>
+                <option value="all">@all</option>
+                <option value="note">@note (0t)</option>
+              </select>
+            </div>
+          </div>
+
+          <div class="composer-pill">
+            <span id="targetDot" class="sender-dot" aria-hidden="true" style="--dot-c:#86ebc7;"></span>
+            <label class="composer-input-wrap">
+              <input id="chatInput" type="text" placeholder="Message GPT" aria-label="Your message" autocomplete="off" />
+            </label>
+            <button id="btnStop" type="button" class="d danger" style="display:none;">Stop</button>
+            <button id="btnSend" type="submit" aria-label="Send">
+              <svg aria-hidden="true" viewBox="0 0 58 58">
+                <g fill="none" stroke="#0a100e" stroke-width="2.8" stroke-linecap="round">
+                  <path d="M29 11 C40 16 43 27 37 36"></path>
+                  <path d="M44.6 38 C34.8 45.1 23.7 42.2 19 32.4"></path>
+                  <path d="M13.4 38 C12.2 26 20.2 17.7 31 18.6"></path>
+                </g>
+                <circle cx="29" cy="29" r="4.5" fill="#0a100e"></circle>
+              </svg>
+            </button>
+          </div>
+        </form>
+      </main>
+    </div>
+
+    <!-- Projects Side Drawer (opened from Project title button) -->
+    <aside class="drawer left grown" aria-label="Projects">
       <div class="aside-head">
-        <h3>Projects</h3>
-        <button id="btnCloseProjects" type="button" class="small drawer-close">Close</button>
+        <h3 class="d metaltext">Projects</h3>
+        <div style="display:flex; gap:6px;">
+          <button id="btnNew" type="button" class="d pearl drawer-close">+ /new</button>
+          <button id="btnCloseProjects" type="button" class="d plate drawer-close">Close</button>
+        </div>
       </div>
       <div id="projectList"></div>
     </aside>
 
-    <main>
-      <div class="toolbar">
-        <div>
-          <strong id="projTitle">Select or create a project (/new)</strong>
-          <div id="projFolder" class="hint"></div>
-        </div>
-        <div style="display:flex; gap:8px; flex-wrap:wrap;">
-          <button id="btnPlan" disabled>1. Plan + Check</button>
-          <button id="btnFix" disabled>Fix Loop (F)</button>
-          <button id="btnSummarise" disabled>Summarise</button>
-        </div>
-      </div>
-
-      <div id="rolesBar" class="roles-bar" style="display:none;">
-        <label>Planner
-          <select id="rolePlanner">
-            <option value="claude">Claude</option>
-            <option value="gemini">Gemini</option>
-            <option value="gpt">GPT</option>
-          </select>
-        </label>
-        <label>Builder
-          <select id="roleBuilder">
-            <option value="claude">Claude</option>
-            <option value="gemini">Gemini</option>
-            <option value="gpt">GPT</option>
-          </select>
-        </label>
-        <label>Checker 1
-          <select id="roleChecker1">
-            <option value="claude">Claude</option>
-            <option value="gemini">Gemini</option>
-            <option value="gpt">GPT</option>
-            <option value="none">None</option>
-          </select>
-        </label>
-        <label>Checker 2
-          <select id="roleChecker2">
-            <option value="claude">Claude</option>
-            <option value="gemini">Gemini</option>
-            <option value="gpt">GPT</option>
-            <option value="none">None</option>
-          </select>
-        </label>
-        <label>Speaker
-          <select id="roleSpeaker">
-            <option value="claude">Claude</option>
-            <option value="gemini">Gemini</option>
-            <option value="gpt">GPT</option>
-          </select>
-        </label>
-        <label title="Automatically run Speaker summary after @all turns">
-          <input id="chkAutoSummary" type="checkbox" checked />
-          Auto-summary
-        </label>
-        <div id="roleWarningBox" class="warning-banner" style="display:none;"></div>
-      </div>
-
-      <div id="gateBanner" class="gate-banner" style="display:none;"></div>
-
-      <div id="feed" class="feed">
-        <div class="msg">Welcome to <b>SplitDeck (Claude + Gemini + GPT)</b>. Click <b>+ /new</b> (or type <code>/new</code>) to start a project with zero setup tokens. Quick mode chats with one AI at a time (starting with GPT); pick <code>@all</code> anytime for all three AIs.</div>
-      </div>
-
-      <div id="roundNotice" class="round-notice" style="display:none;"></div>
-
-      <form id="chatForm" class="composer">
-        <select id="chatTarget" title="Who should respond?">
-          <option value="gpt" selected>@gpt</option>
-          <option value="claude">@claude</option>
-          <option value="gemini">@gemini</option>
-          <option value="all">@all (all 3)</option>
-          <option value="note">@note (0 tokens)</option>
-        </select>
-        <input id="chatInput" type="text" placeholder="Quick chat with chosen AI, or start with @gpt / @claude / @gemini / @all / @note, or /new /map..." autocomplete="off" />
-        <label class="hint" style="display:flex; align-items:center; gap:4px; white-space:nowrap;" title="Use slower read-only tools (files/web) for this message">
-          <input id="chkUseTools" type="checkbox" />
-          Use tools
-        </label>
-        <button id="btnSend" type="submit" class="primary">Send</button>
-        <button id="btnStop" type="button" class="danger" style="display:none;">Stop</button>
-      </form>
-    </main>
-
-    <aside class="right">
+    <!-- Control Room Side Drawer (Roles, Badges, Active Worker, Savings, Models, Cache) -->
+    <aside class="drawer right grown" aria-label="Control room">
       <div class="aside-head">
-        <h3>Live /map &amp; Usage</h3>
-        <button id="btnCloseMap" type="button" class="small drawer-close">Close</button>
+        <h3 class="d metaltext">Control room</h3>
+        <button id="btnCloseMap" type="button" class="d plate drawer-close">Close</button>
+      </div>
+
+      <div class="stat-box">
+        <div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap;">
+          <span id="stageBadge" class="badge">no project</span>
+          <span id="gptModeDetail" class="badge">GPT: FAKE</span>
+        </div>
+        <div id="projFolder" class="hint"></div>
       </div>
 
       <div id="liveWorker" class="stat-box">
@@ -381,11 +1502,51 @@
       </div>
 
       <div class="stat-box">
-        <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:6px;">
-          <span class="hint">USAGE &amp; LIMITS (3 SEATS)</span>
-          <button id="btnRefreshUsage" type="button" class="small">Refresh</button>
+        <div class="hint" style="margin-bottom:8px;">TEAM ROLES &amp; SPEAKER</div>
+        <div id="rolesBar" class="roles-bar" style="display:none;">
+          <label>Planner
+            <select id="rolePlanner">
+              <option value="claude">Claude</option>
+              <option value="gemini">Gemini</option>
+              <option value="gpt">GPT</option>
+            </select>
+          </label>
+          <label>Builder
+            <select id="roleBuilder">
+              <option value="claude">Claude</option>
+              <option value="gemini">Gemini</option>
+              <option value="gpt">GPT</option>
+            </select>
+          </label>
+          <label>Checker 1
+            <select id="roleChecker1">
+              <option value="claude">Claude</option>
+              <option value="gemini">Gemini</option>
+              <option value="gpt">GPT</option>
+              <option value="none">None</option>
+            </select>
+          </label>
+          <label>Checker 2
+            <select id="roleChecker2">
+              <option value="claude">Claude</option>
+              <option value="gemini">Gemini</option>
+              <option value="gpt">GPT</option>
+              <option value="none">None</option>
+            </select>
+          </label>
+          <label>Speaker
+            <select id="roleSpeaker">
+              <option value="claude">Claude</option>
+              <option value="gemini">Gemini</option>
+              <option value="gpt">GPT</option>
+            </select>
+          </label>
+          <label title="Automatically run Speaker summary after @all turns">
+            <span>Auto-summary (@all)</span>
+            <input id="chkAutoSummary" type="checkbox" checked />
+          </label>
+          <div id="roleWarningBox" class="warning-banner" style="display:none;"></div>
         </div>
-        <div id="usagePanel" class="hint">Loading usage...</div>
       </div>
 
       <div class="stat-box">
@@ -406,34 +1567,29 @@
         <div class="hint">PROMPT CACHE + TOKENS</div>
         <div id="cacheStats" style="margin-top:6px;" class="hint">Runs on subscriptions (no API bill).</div>
       </div>
-
-      <h3>MISSING Cards (No Guessing)</h3>
-      <div id="missingList"></div>
-
-      <h3>Pending Approvals</h3>
-      <div id="approvalList"></div>
     </aside>
   </div>
 
-  <dialog id="newModal">
+  <dialog id="newModal" class="grown">
     <form id="newForm" method="dialog">
-      <h2 style="margin:0 0 6px;">/new Project (0 tokens)</h2>
+      <h2 class="d metaltext" style="margin:0 0 6px; font-size:20px;">/new Project (0 tokens)</h2>
       <div class="hint">Scripted setup: name, project folder, optional extra folders, and brief.</div>
-      <label>1. Project Name</label>
+      <label for="newName">1. Project Name</label>
       <input id="newName" required placeholder="e.g. Lotus Lane Bakery" />
-      <label>2. Project Folder (agents stay strictly inside)</label>
+      <label for="newFolder">2. Project Folder (agents stay strictly inside)</label>
       <input id="newFolder" required placeholder="e.g. C:\ai-stack\splitdeck-demo\lotus-lane-bakery" />
-      <label>3. Extra Read-Only Folders (optional, comma-separated)</label>
+      <label for="newExtras">3. Extra Read-Only Folders (optional, comma-separated)</label>
       <input id="newExtras" placeholder="Leave blank if none" />
-      <label>Project Brief</label>
+      <label for="newBrief">Project Brief</label>
       <textarea id="newBrief" rows="4" required placeholder="What should Claude, Gemini, and GPT work on together?"></textarea>
       <div style="display:flex; gap:8px; justify-content:flex-end; margin-top:14px;">
-        <button type="button" id="cancelNew">Cancel</button>
-        <button type="submit" class="primary">Create Project</button>
+        <button type="button" id="cancelNew" class="d plate drawer-close">Cancel</button>
+        <button type="submit" class="d pearl drawer-close">Create Project</button>
       </div>
     </form>
   </dialog>
 
+  <script src="/static/format.js"></script>
   <script src="/static/app.js"></script>
 </body>
 </html>
