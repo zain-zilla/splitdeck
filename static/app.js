@@ -12,7 +12,8 @@ let lastUsageData = null;
 let modelCatalog = { claude: [], gemini: [], gpt: [], loading: false, loaded: false };
 let pickerAgent = null;
 let voiceEnabled = readStorage("splitdeck.voice.enabled", "0") === "1";
-let voiceVolume = Math.max(0, Math.min(1, parseFloat(readStorage("splitdeck.voice.volume", "0.85")) || 0.85));
+const storedVoiceVolume = parseFloat(readStorage("splitdeck.voice.volume", "0.85"));
+let voiceVolume = Number.isFinite(storedVoiceVolume) ? Math.max(0, Math.min(1, storedVoiceVolume)) : 0.85;
 let voiceSpeaking = false;
 let voicePlaySeq = 0;
 let activeVoiceAbort = null;
@@ -714,7 +715,9 @@ function pickLocalSpeechVoice() {
   return locals.find((v) => /^en\b/i.test(v.lang || "")) || locals[0];
 }
 
-function speakWithLocalBrowserVoice(cleanedText, seq) {
+async function speakWithLocalBrowserVoice(cleanedText, seq) {
+  cleanedText = cleanedText.replace(/\[(calm|serious|upbeat)\]/gi, " ").replace(/\s+/g, " ").trim();
+  if (!cleanedText) return stopSpeaking();
   if (seq !== voicePlaySeq) return;
   const whatBox = el("voiceWhatRead");
   if (whatBox) whatBox.textContent = cleanedText || "Nothing to read.";
@@ -726,21 +729,35 @@ function speakWithLocalBrowserVoice(cleanedText, seq) {
     setVoiceNote("Free test voice is not available in this browser.", { once: true });
     return;
   }
-  const localVoice = pickLocalSpeechVoice();
+  const synth = window.speechSynthesis;
+  let localVoice = pickLocalSpeechVoice();
+  if (!localVoice && !synth.getVoices?.().length) {
+    const signal = activeVoiceAbort?.signal;
+    await new Promise(resolve => {
+      const finish = () => {
+        clearTimeout(timer);
+        synth.removeEventListener?.("voiceschanged", changed);
+        signal?.removeEventListener("abort", finish);
+        resolve();
+      };
+      const changed = () => { if (pickLocalSpeechVoice()) finish(); };
+      const timer = setTimeout(finish, 2000);
+      synth.addEventListener?.("voiceschanged", changed);
+      signal?.addEventListener("abort", finish);
+      changed();
+    });
+    if (seq !== voicePlaySeq) return;
+    localVoice = pickLocalSpeechVoice();
+  }
   if (!localVoice) {
-    // Some browsers populate voices asynchronously; check if any voices exist at all
-    const allVoices = window.speechSynthesis.getVoices ? window.speechSynthesis.getVoices() : [];
-    if (allVoices.length > 0) {
-      voiceSpeaking = false;
-      syncVoiceUI();
-      setVoiceNote("No local Windows voice found (cloud browser voices are disabled).", { once: true });
-      return;
-    }
+    stopSpeaking();
+    setVoiceNote("No local Windows voice found (cloud browser voices are disabled).");
+    return;
   }
   try {
     window.speechSynthesis.cancel();
     const utt = new SpeechSynthesisUtterance(cleanedText);
-    if (localVoice) utt.voice = localVoice;
+    utt.voice = localVoice;
     utt.volume = voiceVolume;
     utt.onend = () => {
       if (seq === voicePlaySeq) {
@@ -760,6 +777,40 @@ function speakWithLocalBrowserVoice(cleanedText, seq) {
   } catch {
     voiceSpeaking = false;
     syncVoiceUI();
+  }
+}
+
+function mediaEvent(target, event, signal) {
+  return new Promise((resolve, reject) => {
+    const done = (e) => {
+      target.removeEventListener(event, done);
+      target.removeEventListener("error", done);
+      signal.removeEventListener("abort", done);
+      if (e.type === event) resolve();
+      else reject(signal.reason || Error("Audio decoding failed"));
+    };
+    target.addEventListener(event, done);
+    target.addEventListener("error", done);
+    signal.addEventListener("abort", done);
+  });
+}
+
+async function streamMp3(res, media, audio, signal) {
+  await mediaEvent(media, "sourceopen", signal);
+  const buffer = media.addSourceBuffer("audio/mpeg");
+  const reader = res.body.getReader();
+  signal.addEventListener("abort", () => reader.cancel().catch(() => {}), {once:true});
+  // Playback can wait for multiple frames. Do not block the next append on play().
+  audio.play().catch(() => { if (!signal.aborted) audio.onerror(); });
+  while (!signal.aborted) {
+    const {done, value} = await reader.read();
+    if (signal.aborted) return;
+    if (done) {
+      media.endOfStream();
+      return;
+    }
+    buffer.appendBuffer(value);
+    await mediaEvent(buffer, "updateend", signal);
   }
 }
 
@@ -794,9 +845,10 @@ async function speakText(rawText, { manual = false } = {}) {
       setVoiceModeBadge("ElevenLabs", true);
       setVoiceNote("");
 
-      const blob = await res.blob();
+      const media = res.body && window.MediaSource?.isTypeSupported("audio/mpeg") ? new MediaSource() : null;
+      const source = media || await res.blob();
       if (seq !== voicePlaySeq) return;
-      const objUrl = URL.createObjectURL(blob);
+      const objUrl = URL.createObjectURL(source);
       activeVoiceUrl = objUrl;
       const audio = new Audio(objUrl);
       audio.volume = voiceVolume;
@@ -810,7 +862,8 @@ async function speakText(rawText, { manual = false } = {}) {
           setVoiceNote("Could not play audio in this browser.", { once: true });
         }
       };
-      await audio.play();
+      if (media) await streamMp3(res, media, audio, ctrl.signal);
+      else await audio.play();
       return;
     }
 
@@ -827,12 +880,11 @@ async function speakText(rawText, { manual = false } = {}) {
       return;
     }
     if (data.reason) setVoiceNote(data.reason, { once: !manual });
-    speakWithLocalBrowserVoice(data.spoken_text, seq);
+    await speakWithLocalBrowserVoice(data.spoken_text, seq);
   } catch (err) {
     if (err && err.name === "AbortError") return;
     if (seq === voicePlaySeq) {
-      voiceSpeaking = false;
-      syncVoiceUI();
+      stopSpeaking();
       setVoiceNote("Voice request failed. Text is still on screen.", { once: true });
     }
   } finally {

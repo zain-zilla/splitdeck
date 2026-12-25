@@ -351,7 +351,7 @@ async function rounds() {
 
   // 11. Model & strength picker under orb: opens, shows warning, saves, updates orb label, Back to Auto works
   const claudePickerBtn = document.querySelector('[data-model-picker="claude"]');
-  check(Boolean(claudePickerBtn) && claudePickerBtn.textContent.trim() === "Auto", "Claude orb starts Auto");
+  check(Boolean(claudePickerBtn) && claudePickerBtn.textContent.startsWith("Auto · "), "Claude orb starts Auto");
   claudePickerBtn.click();
   await wait(50);
   check(el("modelPickerPanel").classList.contains("open"), "model picker opens");
@@ -377,7 +377,40 @@ async function rounds() {
   await wait(40);
   el("btnPickerResetAuto").click();
   await wait(120);
-  check(document.querySelector('[data-model-picker="claude"]').textContent.trim() === "Auto", "Back to Auto restores Auto");
+  check(claudePickerBtn.textContent.startsWith("Auto · "), "Back to Auto restores Auto");
+
+  const auto = {model:"auto", strength:"auto"};
+  const savedMessages = currentState.messages;
+  currentState.messages = [];
+  check(formatModelPrefPill("claude", auto) === "Auto · Haiku/Sonnet" &&
+        formatModelPrefPill("gemini", auto) === "Auto · not reported" &&
+        formatModelPrefPill("gpt", auto) === "Auto · low", "honest Auto defaults");
+  currentState.messages = [
+    {sender:"gpt", model:"gpt-6.3-astra", strength:"low", kind:"chat"},
+    {sender:"gpt", model:"FAKE GPT", kind:"chat"},
+    {sender:"claude", model:"claude-sonnet-5-6", kind:"chat"},
+    {sender:"claude", model:"haiku", kind:"speaker_summary"}
+  ];
+  check(formatModelPrefPill("gpt", auto) === "Auto · GPT-6.3 Astra · low", "project Auto report");
+  check(formatReportedModelLabel("claude", "claude-sonnet-5-6") === "Sonnet 5.6" &&
+        formatModelPrefPill("claude", auto) === "Auto · Sonnet 5.6", "Claude version");
+  currentState.messages = savedMessages;
+  const originalGPT = modelCatalog.gpt;
+  modelCatalog.gpt = [{id:"test", strengths:["low","persistent","other","max","ultra"]}];
+  populateStrengthSelect("gpt", "test", "auto");
+  const choices = [...el("pickerStrengthSelect").options];
+  check(choices.map(o => o.value).join() === "auto,low,max,ultra" &&
+        choices.slice(-2).every(o => o.text.includes("Can use a lot of your limit.")), "safe effort options");
+  modelCatalog.gpt = originalGPT;
+
+  const answer = sendLiveChat("SLOW_STREAM_TEST", "gpt");
+  for (let i=0; i<60 && !el("think-gpt")?.dataset.rawText; i++) await wait(15);
+  const partial = el("think-gpt");
+  await saveAgentModelPref("claude", "sonnet", "high");
+  check(partial && el("think-gpt") === partial && !el("roundNotice").offsetHeight,
+        "model save preserves live reply");
+  await answer;
+  await saveAgentModelPref("claude", "auto", "auto");
 
   // 12. Unified Sound panel (Voice starts OFF, Sounds starts ON at 0.25) + persistence
   check(el("chkVoiceEnabled").checked === false, "voice starts OFF");
@@ -420,7 +453,8 @@ async function rounds() {
     await speakText("Hello [calm] [badtag] world! Check https://example.com", { manual: true });
     check(synthSpoken.length === 1 && synthSpoken[0].local === true, "fallback uses localService Windows voice only");
     check(synthSpoken.length === 1 && !synthSpoken[0].text.includes("badtag") && !synthSpoken[0].text.includes("https://"), "voice text cleaned before speaking");
-    check(el("voiceWhatRead").textContent.includes("Hello [calm]"), "What I read shows exact cleaned text");
+    check(!synthSpoken[0].text.includes("[calm]") && el("voiceWhatRead").textContent === synthSpoken[0].text,
+          "free voice omits allowed tags");
     check(el("btnStopSpeaking").style.display !== "none", "Stop speaking button visible while speaking");
     // Second play cancels first (never two voices at once)
     const cancelsBefore = synthCancels;
@@ -429,6 +463,28 @@ async function rounds() {
     // Escape stops speaking
     document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }));
     check(el("btnStopSpeaking").style.display === "none", "Escape stops speaking");
+    const synth = window.speechSynthesis;
+    const events = new EventTarget();
+    synth.addEventListener = events.addEventListener.bind(events);
+    synth.removeEventListener = events.removeEventListener.bind(events);
+    const before = synthSpoken.length;
+    synth.getVoices = () => [];
+    const pending = speakWithLocalBrowserVoice("Delayed", voicePlaySeq);
+    check(synthSpoken.length === before, "never speak with browser default");
+    synth.getVoices = () => [{name:"Local", localService:true, lang:"en"}];
+    events.dispatchEvent(new Event("voiceschanged"));
+    await pending;
+    check(synthSpoken.at(-1)?.voice === "Local", "wait for local voice");
+    synth.getVoices = () => [];
+    await speakWithLocalBrowserVoice("Unavailable", voicePlaySeq);
+    check(synthSpoken.length === before + 1 && el("voiceStatusNote").textContent.includes("No local"),
+          "empty voice list stays silent");
+    const late = speakWithLocalBrowserVoice("Cancelled", voicePlaySeq);
+    stopSpeaking();
+    synth.getVoices = () => [{name:"Late", localService:true}];
+    events.dispatchEvent(new Event("voiceschanged"));
+    await late;
+    check(synthSpoken.length === before + 1, "cancel delayed voice");
   } finally {
     window.SpeechSynthesisUtterance = origUtt;
     Object.defineProperty(window, "speechSynthesis", { configurable: true, value: origSynth });
@@ -441,9 +497,48 @@ async function rounds() {
   await selectProject(2);
   check(window.SplitDeckSounds.getHistory().length === 0, "zero sounds played when switching projects");
   await sendLiveChat("sound check live", "gpt");
+  el("voiceVolume").value = "0";
+  el("voiceVolume").dispatchEvent(new Event("input"));
   const cues = window.SplitDeckSounds.getHistory().map((h) => h.name);
   check(cues.includes("sent") && cues.includes("reply_gpt"), "live chat plays sent and reply_gpt cues");
 
+  // Feed silent MPEG-1 Layer III frames to real Chrome, keeping the response open.
+  const mp3 = new Uint8Array(417 * 100);
+  for (let i = 0; i < mp3.length; i += 417) mp3.set([0xff, 0xfb, 0x90, 0x64], i);
+  const OriginalAudio = window.Audio;
+  window.Audio = function(url) {
+    const audio = new OriginalAudio(url);
+    audio.muted = true;
+    return audio;
+  };
+  try {
+    for (const cancel of ["stop", "escape", "send"]) {
+      let source, signal;
+      window.fetch = (path, opts) => {
+        signal = opts.signal;
+        return Promise.resolve(new Response(new ReadableStream({
+          start(c) { source = c; c.enqueue(mp3); }
+        }), {headers: {"Content-Type":"audio/mpeg"}}));
+      };
+      const playback = speakText("Stream me");
+      for (let i = 0; i < 60 && !activeVoiceAudio?.currentTime; i++) await wait(50);
+      const audio = activeVoiceAudio;
+      check(audio?.currentTime > 0, "MP3 plays before EOF " + cancel);
+      if (cancel === "stop") el("btnStopSpeaking").click();
+      if (cancel === "escape") document.dispatchEvent(new KeyboardEvent("keydown", {key:"Escape"}));
+      if (cancel === "send") {
+        window.fetch = real;
+        el("chatInput").value = "@note next";
+        await el("chatForm").onsubmit({preventDefault(){}});
+      }
+      check(signal.aborted && audio?.paused && !activeVoiceAudio, "stream cancelled on " + cancel);
+      try { source.close(); } catch { /* cancelled reader */ }
+      await playback;
+    }
+  } finally {
+    window.fetch = real;
+    window.Audio = OriginalAudio;
+  }
   return failures;
 }
 
@@ -452,6 +547,20 @@ async function checkViewportRules(width, height) {
   const wideExpected = width >= 900 && width >= height * 1.2 && height >= 620;
   syncLayoutMode();
   const actual = el("layout").dataset.layout;
+  const picker = document.querySelector(wideExpected ? ".wide-orb-slot [data-model-picker=claude]" :
+    ".phone-orb-slot [data-model-picker=gemini]");
+  const saved = modelCatalog.gemini;
+  modelCatalog.gemini = [{id:"gemini-4-neon",label:"Gemini Neon"}];
+  picker.textContent = wideExpected ? "Auto · Sonnet 5.6 · high" :
+    formatModelPrefPill("gemini", {model:"gemini-4-neon",strength:"high"});
+  const bounds = picker.getBoundingClientRect();
+  const core = document.querySelector(".core-orb-btn").getBoundingClientRect();
+  if (bounds.height < 32 || picker.scrollWidth > picker.clientWidth ||
+      (!wideExpected && picker.textContent !== "Neon · high") ||
+      (wideExpected && bounds.right > core.left && bounds.left < core.right &&
+       bounds.bottom > core.top && bounds.top < core.bottom)) issues.push("model picker overlap or clipping " + width);
+  modelCatalog.gemini = saved;
+  syncModelTriggers();
   if (!el("btnCalm").closest(wideExpected ? ".header-actions" : ".drawer.right"))
     issues.push("Calm placement " + width);
   el("chatInput").focus();
@@ -591,7 +700,7 @@ async function main() {
   const persisted = await evaluate(() => ({
     calm: document.body.classList.contains("calm"),
     maskVisible: !el("hostMask").classList.contains("hidden-host"),
-    voiceOn: el("chkVoiceEnabled").checked === true,
+    voiceOn: el("chkVoiceEnabled").checked === true && Number(el("voiceVolume").value) === 0,
     soundsVol: Number(el("soundsVolume").value),
   }));
   if (!persisted.calm || !persisted.maskVisible || !persisted.voiceOn || Math.abs(persisted.soundsVol - 0.4) > 0.01) {
