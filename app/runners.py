@@ -1,11 +1,22 @@
 from __future__ import annotations
 
-from dataclasses import dataclass
+import hashlib
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Protocol
 
 from app.adapters import AdapterRegistry, AdapterResult, ModelAdapter
 from app.protocol import is_secret_path
+
+SKIP_DIRS = {".git", ".venv", "node_modules", "__pycache__", ".pytest_cache"}
+BINARY_EXTS = {
+    ".png", ".jpg", ".jpeg", ".gif", ".webp", ".ico", ".bmp", ".svgz",
+    ".pdf", ".zip", ".tar", ".gz", ".7z", ".rar",
+    ".exe", ".dll", ".so", ".dylib", ".bin", ".obj", ".o", ".a", ".lib",
+    ".woff", ".woff2", ".ttf", ".otf", ".eot",
+    ".mp3", ".wav", ".ogg", ".flac", ".mp4", ".mov", ".avi", ".mkv",
+    ".db", ".db-wal", ".db-shm", ".sqlite", ".sqlite3", ".pyc", ".pyd",
+}
 
 
 @dataclass
@@ -36,6 +47,16 @@ class RunResult:
             error=res.error,
             is_fake=res.is_fake,
         )
+
+
+@dataclass
+class ReviewSnapshot:
+    text: str
+    shown_files: list[str] = field(default_factory=list)
+    not_shown_files: list[str] = field(default_factory=list)
+    cut_or_omitted_changed_files: list[str] = field(default_factory=list)
+    incomplete: bool = False
+    incomplete_reason: str = ""
 
 
 class AgentRunner(Protocol):
@@ -97,29 +118,172 @@ class CliAgentRunner:
         return RunResult.from_adapter_result(res)
 
 
-def read_project_snapshot(folder: str, max_files: int = 12, max_chars_per_file: int = 3500) -> str:
-    """Reads small non-secret text files inside the project folder so reviewers can check builds in read-only mode."""
-    root = Path(folder)
+def _iter_project_files(root: Path) -> list[Path]:
     if not root.is_dir():
-        return "(Project folder does not exist yet.)"
-    skip_dirs = {".git", ".venv", "node_modules", "__pycache__", ".pytest_cache"}
-    text_exts = {".html", ".css", ".js", ".ts", ".py", ".md", ".json", ".txt", ".ps1", ".yml", ".yaml"}
-    parts: list[str] = []
-    count = 0
+        return []
+    files: list[Path] = []
     for p in sorted(root.rglob("*")):
-        if count >= max_files:
-            break
-        if p.is_dir() or any(part in skip_dirs for part in p.parts):
+        if p.is_dir():
             continue
-        if p.suffix.lower() not in text_exts:
+        rel_parts = p.relative_to(root).parts
+        if any(part in SKIP_DIRS for part in rel_parts):
             continue
+        files.append(p)
+    return files
+
+
+def capture_folder_manifest(folder: str) -> dict[str, str]:
+    """Captures a relative-path -> sha256 manifest of non-secret files before/after a build or fix."""
+    root = Path(folder)
+    manifest: dict[str, str] = {}
+    for p in _iter_project_files(root):
         if is_secret_path(str(p)):
             continue
+        rel = p.relative_to(root).as_posix()
         try:
-            content = p.read_text(encoding="utf-8", errors="replace")[:max_chars_per_file]
+            digest = hashlib.sha256(p.read_bytes()).hexdigest()
         except OSError:
             continue
-        rel = p.relative_to(root)
-        parts.append(f"--- FILE: {rel} ---\n{content}")
-        count += 1
-    return "\n\n".join(parts) if parts else "(No readable text files found yet in project folder.)"
+        manifest[rel] = digest
+    return manifest
+
+
+def diff_folder_manifests(before: dict[str, str], after: dict[str, str]) -> list[str]:
+    """Returns sorted relative paths created or modified between two folder manifests."""
+    return sorted(rel for rel, digest in after.items() if before.get(rel) != digest)
+
+
+def _read_text_safely(path: Path) -> tuple[bool, str, str]:
+    if path.suffix.lower() in BINARY_EXTS:
+        return False, "", "binary file type"
+    try:
+        raw = path.read_bytes()
+    except OSError as exc:
+        return False, "", f"unreadable ({exc})"
+    if b"\x00" in raw:
+        return False, "", "binary content"
+    try:
+        return True, raw.decode("utf-8"), ""
+    except UnicodeDecodeError:
+        return True, raw.decode("utf-8", errors="replace"), ""
+
+
+def build_review_snapshot(
+    folder: str,
+    *,
+    changed_files: list[str] | None = None,
+    max_unchanged_files: int = 12,
+    max_chars_per_unchanged_file: int = 3500,
+    max_changed_file_chars: int | None = None,
+) -> ReviewSnapshot:
+    """
+    Builds a review snapshot for checkers:
+    - Includes the FULL content of every text file the build changed (any text/code type: .cs, .tsx, .py, etc.).
+    - Lists any files not shown in full under `--- FILES NOT SHOWN ---`.
+    - Marks `incomplete=True` if ANY changed file was cut (truncated) or left out (binary/unreadable/secret),
+      so the merge gate stays closed and says 'review incomplete'.
+    """
+    root = Path(folder)
+    if not root.is_dir():
+        return ReviewSnapshot(text="(Project folder does not exist yet.)")
+
+    all_files = _iter_project_files(root)
+    changed_set = {Path(f).as_posix() for f in (changed_files or [])}
+
+    changed_paths: list[tuple[str, Path]] = []
+    unchanged_paths: list[tuple[str, Path]] = []
+    secret_skipped: list[str] = []
+
+    for p in all_files:
+        rel = p.relative_to(root).as_posix()
+        if is_secret_path(str(p)):
+            secret_skipped.append(rel)
+            continue
+        if rel in changed_set:
+            changed_paths.append((rel, p))
+        else:
+            unchanged_paths.append((rel, p))
+
+    parts: list[str] = []
+    shown_files: list[str] = []
+    not_shown_files: list[str] = []
+    cut_or_omitted_changed: list[str] = []
+
+    # 1. Every changed file gets FULL content (unless cut by explicit cap or unreadable/binary).
+    for rel, p in changed_paths:
+        is_text, content, reason = _read_text_safely(p)
+        if not is_text:
+            cut_or_omitted_changed.append(f"{rel} ({reason})")
+            not_shown_files.append(f"{rel} (changed; left out: {reason})")
+            continue
+        if max_changed_file_chars is not None and len(content) > max_changed_file_chars:
+            cut_content = content[:max_changed_file_chars]
+            parts.append(
+                f"--- CHANGED FILE: {rel} [TRUNCATED at {max_changed_file_chars}/{len(content)} chars] ---\n{cut_content}"
+            )
+            cut_or_omitted_changed.append(f"{rel} (truncated at {max_changed_file_chars}/{len(content)} chars)")
+            not_shown_files.append(f"{rel} (changed; cut at {max_changed_file_chars}/{len(content)} chars)")
+            continue
+        parts.append(f"--- CHANGED FILE: {rel} ---\n{content}")
+        shown_files.append(rel)
+
+    # Check if any requested changed file was a secret path or missing on disk
+    seen_changed_rels = {rel for rel, _ in changed_paths}
+    for rel in sorted(changed_set - seen_changed_rels):
+        if rel in secret_skipped:
+            cut_or_omitted_changed.append(f"{rel} (secret path redacted)")
+            not_shown_files.append(f"{rel} (changed; redacted secret path)")
+        else:
+            cut_or_omitted_changed.append(f"{rel} (missing on disk)")
+            not_shown_files.append(f"{rel} (changed; missing on disk)")
+
+    # 2. Unchanged files up to budget; any remaining or truncated unchanged files are listed under FILES NOT SHOWN.
+    unchanged_shown_count = 0
+    for rel, p in unchanged_paths:
+        if unchanged_shown_count >= max_unchanged_files:
+            not_shown_files.append(f"{rel} (unchanged; omitted beyond {max_unchanged_files}-file budget)")
+            continue
+        is_text, content, reason = _read_text_safely(p)
+        if not is_text:
+            not_shown_files.append(f"{rel} (unchanged; {reason})")
+            continue
+        if len(content) > max_chars_per_unchanged_file:
+            parts.append(
+                f"--- FILE: {rel} [unchanged; truncated at {max_chars_per_unchanged_file}/{len(content)} chars] ---\n"
+                f"{content[:max_chars_per_unchanged_file]}"
+            )
+            not_shown_files.append(f"{rel} (unchanged; truncated at {max_chars_per_unchanged_file}/{len(content)} chars)")
+        else:
+            parts.append(f"--- FILE: {rel} ---\n{content}")
+            shown_files.append(rel)
+        unchanged_shown_count += 1
+
+    if not_shown_files:
+        listing = "\n".join(f"- {item}" for item in not_shown_files)
+        parts.append(f"--- FILES NOT SHOWN ---\n{listing}")
+
+    text = "\n\n".join(parts) if parts else "(No readable text files found yet in project folder.)"
+    incomplete = len(cut_or_omitted_changed) > 0
+    incomplete_reason = (
+        "changed file(s) cut or left out: " + ", ".join(cut_or_omitted_changed)
+        if incomplete
+        else ""
+    )
+    return ReviewSnapshot(
+        text=text,
+        shown_files=shown_files,
+        not_shown_files=not_shown_files,
+        cut_or_omitted_changed_files=cut_or_omitted_changed,
+        incomplete=incomplete,
+        incomplete_reason=incomplete_reason,
+    )
+
+
+def read_project_snapshot(folder: str, max_files: int = 12, max_chars_per_file: int = 3500) -> str:
+    """Backwards-compatible helper returning the formatted snapshot text for all text/code file types."""
+    return build_review_snapshot(
+        folder,
+        changed_files=None,
+        max_unchanged_files=max_files,
+        max_chars_per_unchanged_file=max_chars_per_file,
+    ).text

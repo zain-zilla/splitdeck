@@ -25,7 +25,14 @@ from app.protocol import (
     is_within_allowed_folders,
     parse_chat_target,
 )
-from app.runners import AgentRunner, CliAgentRunner, RunResult, read_project_snapshot
+from app.runners import (
+    AgentRunner,
+    CliAgentRunner,
+    RunResult,
+    build_review_snapshot,
+    capture_folder_manifest,
+    diff_folder_manifests,
+)
 from app.speaker import run_speaker_summary
 
 STATIC_DIR = Path(__file__).resolve().parent.parent / "static"
@@ -68,6 +75,7 @@ def create_app(
     *,
     gpt_mode: str | None = None,
     allow_fake_gpt_gate: bool = False,
+    max_changed_file_chars: int | None = None,
 ) -> FastAPI:
     app = FastAPI(title="SplitDeck (Claude + Gemini + GPT)", version="0.2.0")
     store = db or Database()
@@ -264,11 +272,19 @@ def create_app(
             full_chars=full_chars,
         )
 
-    def run_build_checkers(proj: dict[str, Any], snapshot_label: str) -> dict[str, Any]:
+    def run_build_checkers(
+        proj: dict[str, Any],
+        snapshot_label: str,
+        changed_files: list[str] | None = None,
+    ) -> dict[str, Any]:
         pid = proj["id"]
         checkers = enabled_checkers(proj["roles"])
-        snapshot = read_project_snapshot(proj["folder"])
-        extra = f"{snapshot_label} (data only, do not edit):\n{snapshot}"
+        snap = build_review_snapshot(
+            proj["folder"],
+            changed_files=changed_files,
+            max_changed_file_chars=max_changed_file_chars,
+        )
+        extra = f"{snapshot_label} (data only, do not edit):\n{snap.text}"
 
         results: list[dict[str, Any]] = []
         if len(checkers) <= 1:
@@ -283,7 +299,12 @@ def create_app(
                 results = [f.result() for f in futs]
 
         allow_fake = allow_fake_gpt_gate or is_demo_project(proj)
-        gate = evaluate_merge_gate(results, allow_fake_gpt=allow_fake)
+        gate = evaluate_merge_gate(
+            results,
+            allow_fake_gpt=allow_fake,
+            review_incomplete=snap.incomplete,
+            incomplete_reason=snap.incomplete_reason,
+        )
 
         scores = [r["score"] for r in results if r.get("score") is not None]
         update_kwargs: dict[str, Any] = {"last_gate": gate}
@@ -444,13 +465,15 @@ def create_app(
         builder = proj["roles"]["builder"]
         store.add_message(project_id, "zilla", "APPROVED plan. Proceed with building inside the project folder.", kind="decision")
         store.update_project(project_id, stage="building")
+        before_manifest = capture_folder_manifest(proj["folder"])
         build_res = execute_agent_turn(proj, builder, "build", allow_edits=True)
         if not build_res["ok"]:
             store.update_project(project_id, stage="error")
             return {"state": project_state(project_id), "ok": False}
 
+        changed_files = diff_folder_manifests(before_manifest, capture_folder_manifest(proj["folder"]))
         store.update_project(project_id, stage="reviewing")
-        gate = run_build_checkers(proj, "PROJECT FILES SNAPSHOT")
+        gate = run_build_checkers(proj, "PROJECT FILES SNAPSHOT", changed_files=changed_files)
         store.update_project(project_id, stage="reviewed")
         return {"state": project_state(project_id), "ok": True, "gate": gate}
 
@@ -482,13 +505,15 @@ def create_app(
             kind="fix_request",
         )
         store.update_project(project_id, stage="fixing")
+        before_manifest = capture_folder_manifest(proj["folder"])
         fix_res = execute_agent_turn(proj, builder, "fix", allow_edits=True, extra_instruction=extra_fix)
         if not fix_res["ok"]:
             store.update_project(project_id, stage="error")
             return {"state": project_state(project_id), "ok": False}
 
+        changed_files = diff_folder_manifests(before_manifest, capture_folder_manifest(proj["folder"]))
         store.update_project(project_id, stage="reviewing")
-        gate = run_build_checkers(proj, "UPDATED PROJECT FILES SNAPSHOT")
+        gate = run_build_checkers(proj, "UPDATED PROJECT FILES SNAPSHOT", changed_files=changed_files)
         store.update_project(project_id, stage="reviewed")
         return {"state": project_state(project_id), "ok": True, "gate": gate}
 

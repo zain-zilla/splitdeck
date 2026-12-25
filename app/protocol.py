@@ -174,11 +174,14 @@ def evaluate_merge_gate(
     reviews: list[dict[str, Any]],
     *,
     allow_fake_gpt: bool = False,
+    review_incomplete: bool = False,
+    incomplete_reason: str = "",
 ) -> dict[str, Any]:
     """
     Evaluates the N-of-N (2-of-2) merge gate across all enabled checkers.
     - Passes ONLY if EVERY enabled checker ran ok and emitted the exact `SAFE TO MERGE` line.
     - FakeGPT NEVER counts towards SAFE TO MERGE unless `allow_fake_gpt=True` (tests / Lotus Lane Bakery demo).
+    - If ANY changed file was cut or left out of the review snapshot, gate stays closed with 'review incomplete'.
     - Missing verdict line or checker error fails closed.
     """
     if not reviews:
@@ -187,7 +190,8 @@ def evaluate_merge_gate(
             "passed": False,
             "disagreed": False,
             "fake_gpt_blocked": False,
-            "summary": "No checkers enabled or ran.",
+            "review_incomplete": review_incomplete,
+            "summary": "NOT SAFE — review incomplete." if review_incomplete else "No checkers enabled or ran.",
             "reviews": [],
         }
 
@@ -233,11 +237,15 @@ def evaluate_merge_gate(
             }
         )
 
-    passed = all(r["counts_for_gate"] for r in evaluated)
+    all_checkers_passed = all(r["counts_for_gate"] for r in evaluated)
+    passed = all_checkers_passed and not review_incomplete
     safe_count = sum(1 for r in evaluated if r["verdict"] == "SAFE TO MERGE" and r["counts_for_gate"])
-    disagreed = len(evaluated) >= 2 and safe_count > 0 and not passed
+    disagreed = len(evaluated) >= 2 and safe_count > 0 and not all_checkers_passed
 
-    if passed:
+    if review_incomplete:
+        detail = f" ({incomplete_reason})" if incomplete_reason else ""
+        summary = f"NOT SAFE — review incomplete{detail}."
+    elif passed:
         summary = f"SAFE TO MERGE ({len(evaluated)}/{len(evaluated)} checkers agreed)."
     elif fake_gpt_blocked:
         summary = "GPT check not done — gate stays closed until a real GPT check passes."
@@ -255,6 +263,7 @@ def evaluate_merge_gate(
         "passed": passed,
         "disagreed": disagreed,
         "fake_gpt_blocked": fake_gpt_blocked,
+        "review_incomplete": review_incomplete,
         "summary": summary,
         "reviews": evaluated,
     }
