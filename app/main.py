@@ -133,6 +133,7 @@ class BoundaryCheckInput(BaseModel):
 
 class VoiceSpeakInput(BaseModel):
     text: str = Field(..., min_length=1)
+    tone: str = Field(default="professional", pattern="^(professional|friendly)$")
 
 
 class VoiceSettingsUpdate(BaseModel):
@@ -263,6 +264,11 @@ def create_app(
     def _has_model_override(proj: dict[str, Any], agent: str) -> bool:
         prefs = normalize_model_prefs(proj.get("model_prefs")).get(agent, {})
         return prefs.get("model", "auto") != "auto" or prefs.get("strength", "auto") != "auto"
+
+    def _used_auto(proj: dict[str, Any], agent: str, hint: str) -> bool:
+        # Use the request snapshot, even if the picker changed during the reply.
+        opus_override = agent == "claude" and "@opus" in (hint or proj["brief"] or "").lower()
+        return not opus_override and not _has_model_override(proj, agent)
 
     def _invoke_runner(
         agent: str,
@@ -454,6 +460,7 @@ def create_app(
             agent,
             formatted,
             kind=phase,
+            used_auto=_used_auto(proj, agent, hint_text),
             model=effective_model,
             strength=effective_strength,
             first_word_ms=total_ms,
@@ -716,6 +723,7 @@ def create_app(
                 agent,
                 formatted,
                 kind="chat",
+                used_auto=_used_auto(proj, agent, hint_text),
                 model=effective_model,
                 strength=effective_strength,
                 first_word_ms=cres.first_word_ms,
@@ -867,6 +875,7 @@ def create_app(
             agent,
             formatted,
             kind="chat",
+            used_auto=_used_auto(proj, agent, hint_text),
             model=effective_model,
             strength=effective_strength,
             first_word_ms=total_ms,
@@ -1010,7 +1019,7 @@ def create_app(
 
     @app.post("/api/voice/speak")
     def speak_text(body: VoiceSpeakInput):
-        cleaned, blocked, block_reason = clean_text_for_speech(body.text)
+        cleaned, blocked, block_reason = clean_text_for_speech(body.text, tone=body.tone)
         if blocked:
             return JSONResponse(
                 status_code=400,
@@ -1043,7 +1052,7 @@ def create_app(
                 }
             )
 
-        cache_key = (cfg.voice_id, cfg.model_id, cleaned)
+        cache_key = (cfg.voice_id, cfg.model_id, body.tone, cleaned)
         cached_bytes = voice_cache.get(cache_key)
         if cached_bytes is not None:
             return StreamingResponse(

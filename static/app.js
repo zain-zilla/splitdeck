@@ -14,6 +14,8 @@ let pickerAgent = null;
 let voiceEnabled = readStorage("splitdeck.voice.enabled", "0") === "1";
 const storedVoiceVolume = parseFloat(readStorage("splitdeck.voice.volume", "0.85"));
 let voiceVolume = Number.isFinite(storedVoiceVolume) ? Math.max(0, Math.min(1, storedVoiceVolume)) : 0.85;
+const hostVoice = createHostVoice(voiceVolume);
+let voiceTailTimer = null;
 let voiceSpeaking = false;
 let voicePlaySeq = 0;
 let activeVoiceAbort = null;
@@ -671,8 +673,10 @@ async function loadVoiceStatus() {
   }
 }
 
-function stopSpeaking() {
+function stopSpeaking(drained = false) {
   voicePlaySeq += 1;
+  clearTimeout(voiceTailTimer);
+  hostVoice.stop(drained === true);
   if (activeVoiceAbort) {
     try { activeVoiceAbort.abort(); } catch { /* ignore */ }
     activeVoiceAbort = null;
@@ -715,8 +719,12 @@ function pickLocalSpeechVoice() {
   return locals.find((v) => /^en\b/i.test(v.lang || "")) || locals[0];
 }
 
+function withoutVoiceTags(text) {
+  return text.replace(/\[(calm|serious|upbeat)\]/gi, " ").replace(/\s+/g, " ").trim();
+}
+
 async function speakWithLocalBrowserVoice(cleanedText, seq) {
-  cleanedText = cleanedText.replace(/\[(calm|serious|upbeat)\]/gi, " ").replace(/\s+/g, " ").trim();
+  cleanedText = withoutVoiceTags(cleanedText);
   if (!cleanedText) return stopSpeaking();
   if (seq !== voicePlaySeq) return;
   const whatBox = el("voiceWhatRead");
@@ -829,7 +837,7 @@ async function speakText(rawText, { manual = false } = {}) {
     const res = await fetch("/api/voice/speak", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ text: txt }),
+      body: JSON.stringify({ text: txt, tone: el("voiceTone").value }),
       signal: ctrl.signal,
     });
     if (seq !== voicePlaySeq) return;
@@ -841,7 +849,7 @@ async function speakText(rawText, { manual = false } = {}) {
       const used = res.headers.get("X-Voice-Chars-Used");
       const limit = res.headers.get("X-Voice-Monthly-Limit");
       if (used != null && limit != null) updateVoiceUsageDisplay(used, limit);
-      if (spoken && el("voiceWhatRead")) el("voiceWhatRead").textContent = spoken;
+      if (spoken && el("voiceWhatRead")) el("voiceWhatRead").textContent = withoutVoiceTags(spoken);
       setVoiceModeBadge("ElevenLabs", true);
       setVoiceNote("");
 
@@ -850,11 +858,16 @@ async function speakText(rawText, { manual = false } = {}) {
       if (seq !== voicePlaySeq) return;
       const objUrl = URL.createObjectURL(source);
       activeVoiceUrl = objUrl;
-      const audio = new Audio(objUrl);
-      audio.volume = voiceVolume;
+      const audio = new Audio();
       activeVoiceAudio = audio;
+      await hostVoice.start(audio, ctrl.signal);
+      if (seq !== voicePlaySeq) return;
       audio.onended = () => {
-        if (seq === voicePlaySeq) stopSpeaking();
+        if (seq !== voicePlaySeq) return;
+        if (!hostVoice.tailMs) return stopSpeaking();
+        voiceTailTimer = setTimeout(() => {
+          if (seq === voicePlaySeq) stopSpeaking(true);
+        }, hostVoice.tailMs);
       };
       audio.onerror = () => {
         if (seq === voicePlaySeq) {
@@ -862,6 +875,7 @@ async function speakText(rawText, { manual = false } = {}) {
           setVoiceNote("Could not play audio in this browser.", { once: true });
         }
       };
+      audio.src = objUrl;
       if (media) await streamMp3(res, media, audio, ctrl.signal);
       else await audio.play();
       return;
@@ -1000,14 +1014,13 @@ function formatModelPrefPill(agent, pref) {
   let strength = s;
   if (m === "auto") {
     const last = currentState?.messages?.findLast(msg =>
-      msg.sender === agent && !["error", "speaker_summary", "speaker_error"].includes(msg.kind) &&
-      !PLACEHOLDER_MODELS.has((msg.model || "").trim().toLowerCase()) &&
+      msg.sender === agent && msg.used_auto && !["error", "speaker_summary", "speaker_error"].includes(msg.kind) &&
       !/^fake/i.test(msg.model) && !msg.content?.includes("[FAKE GPT]"));
     const defaults = {claude:"Haiku/Sonnet", gemini:"not reported", gpt:"low"};
     const reported = last && formatReportedModelLabel(agent, last.model, last.strength);
     if (reported) label += " · " + reported;
     else if (s === "auto" || agent !== "gpt") label += " · " + defaults[agent];
-    if (s === "auto" && last?.strength) strength = last.strength;
+    if (s === "auto" && last?.strength && reported !== "not reported") strength = last.strength;
   }
   if (agent === "gemini") {
     label = label.replace(/\bGemini(?:-(?:\d+-)?|\s+)(\w)/i, (_, first) => first.toUpperCase());
@@ -1798,7 +1811,9 @@ async function sendLiveChat(txt, target, draft = txt, useTools = false) {
 
     if (!res.ok || !res.body) {
       const errTxt = await res.text();
-      throw new Error(errTxt || `HTTP ${res.status}`);
+      let detail;
+      try { detail = JSON.parse(errTxt).detail; } catch { /* plain text response */ }
+      throw new Error(typeof detail === "string" ? detail : errTxt || `HTTP ${res.status}`);
     }
 
     streaming = true;
@@ -1979,13 +1994,15 @@ if (el("chkVoiceEnabled")) {
     if (!voiceEnabled) stopSpeaking();
   };
 }
+el("voiceTone").value = readStorage("splitdeck.voice.tone", "professional") === "friendly" ? "friendly" : "professional";
+el("voiceTone").onchange = () => writeStorage("splitdeck.voice.tone", el("voiceTone").value);
 if (el("voiceVolume")) {
   el("voiceVolume").oninput = () => {
     const v = parseFloat(el("voiceVolume").value);
     if (!Number.isNaN(v)) {
       voiceVolume = Math.max(0, Math.min(1, v));
       writeStorage("splitdeck.voice.volume", String(voiceVolume));
-      if (activeVoiceAudio) activeVoiceAudio.volume = voiceVolume;
+      hostVoice.setVolume(voiceVolume);
     }
   };
 }
@@ -2000,8 +2017,21 @@ if (el("soundsVolume")) {
     if (window.SplitDeckSounds) window.SplitDeckSounds.setVolume(el("soundsVolume").value);
   };
 }
-if (el("btnTestSound")) {
-  el("btnTestSound").onclick = () => playCue("all_done");
+for (const [cue, label] of Object.entries({
+  sent: "Message sent", reply_claude: "Claude answered", reply_gemini: "Gemini answered",
+  reply_gpt: "GPT answered", all_done: "All finished", approve: "Needs your OK", error: "Problem",
+})) {
+  const row = document.createElement("div");
+  row.className = "sound-row";
+  row.textContent = label;
+  const play = document.createElement("button");
+  play.type = "button";
+  play.className = "msg-play-btn";
+  play.textContent = "▶ Play";
+  play.setAttribute("aria-label", "Play " + label);
+  play.onclick = () => playCue(cue);
+  row.appendChild(play);
+  el("soundPreviews").appendChild(row);
 }
 el("btnCalm").onclick = toggleCalm;
 el("btnSwapHost").onclick = swapHost;

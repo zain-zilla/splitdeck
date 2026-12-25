@@ -521,6 +521,7 @@
       border-color: rgba(243, 220, 200, 0.65);
       background: rgba(28, 42, 40, 0.95);
     }
+    #soundPreviews button { min-height: 32px; }
     .sound-section {
       border-top: 1px solid rgba(214, 232, 226, 0.14);
       padding-top: 12px;
@@ -539,7 +540,7 @@
       flex: 1 1 130px;
       accent-color: #86ebc7;
     }
-    .sound-row input[type="number"] {
+    .sound-row input[type="number"], #hostVoiceSettings, #voiceTone {
       width: 110px;
       min-height: 36px;
       padding: 4px 8px;
@@ -549,6 +550,14 @@
       color: var(--text);
       font-family: var(--font-mono);
       font-size: 13px;
+    }
+    #voiceTone { width: auto; }
+    #hostVoiceSettings {
+      display: block;
+      width: 100%;
+      margin: 5px 0;
+      resize: vertical;
+      line-height: 1.45;
     }
     .what-read-box {
       margin-top: 8px;
@@ -1032,9 +1041,11 @@
     }
     #btnSend svg { display: block; width: 52px; height: 52px; }
     #btnSend:hover:not(:disabled) { filter: brightness(1.08); }
-    #btnStop {
+    #btnStopSpeaking, #btnStop {
       align-items: center;
       justify-content: center;
+    }
+    #btnStop {
       flex: none;
       min-height: 44px;
       border-radius: 22px;
@@ -1719,9 +1730,24 @@
               <input id="chkVoiceEnabled" type="checkbox" />
             </label>
             <label class="sound-row">
+              <span>Voice tone</span>
+              <select id="voiceTone">
+                <option value="professional">Professional</option>
+                <option value="friendly">Friendly</option>
+              </select>
+            </label>
+            <label class="sound-row">
               <span>Voice volume</span>
               <input id="voiceVolume" type="range" min="0" max="1" step="0.05" value="0.85" aria-label="Voice volume" />
             </label>
+            <label class="sound-row">
+              <span>Host character</span>
+              <input id="hostCharacter" type="checkbox" checked />
+            </label>
+            <div class="hint">The free Windows voice cannot use this effect.</div>
+            <label class="sound-row" for="hostVoiceSettings">Voice settings</label>
+            <textarea id="hostVoiceSettings" rows="3" spellcheck="false" aria-describedby="hostVoiceError"></textarea>
+            <div id="hostVoiceError" role="status" class="usage-note" hidden></div>
             <div class="sound-row">
               <span>Month usage</span>
               <span id="voiceUsageText" class="hint">0 / 20,000 chars</span>
@@ -1744,7 +1770,6 @@
           <div class="sound-section" id="soundsSection">
             <div class="usage-name">
               <span>Sounds</span>
-              <button id="btnTestSound" type="button" class="d plate drawer-close" style="min-height:32px; padding:0 10px; font-size:12px;">Test tone</button>
             </div>
             <label class="sound-row" style="cursor:pointer;">
               <span>Gentle alien sound cues</span>
@@ -1754,6 +1779,7 @@
               <span>Sounds volume</span>
               <input id="soundsVolume" type="range" min="0" max="1" step="0.05" value="0.25" aria-label="Sounds volume" />
             </label>
+            <div id="soundPreviews"></div>
           </div>
         </section>
 
@@ -1942,6 +1968,8 @@
 
   <script src="/static/format.js"></script>
   <script src="/static/sounds.js"></script>
+  <script src="/static/voice-fx.js"></script>
+  <script src="/static/host-voice.js"></script>
   <script src="/static/app.js"></script>
 </body>
 </html>

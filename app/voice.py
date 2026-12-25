@@ -81,7 +81,16 @@ def current_month_key() -> str:
     return datetime.now().strftime("%Y-%m")
 
 
-def clean_text_for_speech(text: str, *, max_chars: int = MAX_SPEECH_CHARS) -> tuple[str, bool, str]:
+# Keycaps, pictographs, flags, skin tones, joined emoji and presentation selectors.
+_SPEECH_EMOJI = re.compile(
+    r"[#*0-9]\ufe0f?\u20e3|[^\s]\ufe0f|"
+    r"[\U0001f000-\U0001faff\u2600-\u27bf\u231a\u231b\u23e9-\u23f3\u23f8-\u23fa"
+    r"\u200d\ufe0e\ufe0f\U000e0020-\U000e007f]"
+)
+
+
+def clean_text_for_speech(text: str, *, max_chars: int = MAX_SPEECH_CHARS,
+                          tone: str = "friendly") -> tuple[str, bool, str]:
     """
     Cleans AI text before sending to ElevenLabs or local speech.
     Returns `(cleaned_text, blocked_secret, block_reason)`.
@@ -134,6 +143,15 @@ def clean_text_for_speech(text: str, *, max_chars: int = MAX_SPEECH_CHARS) -> tu
     s = s.replace("**", "").replace("__", "").replace("~~", "").replace("`", "")
     s = re.sub(r"(?<!\w)[*_](?!\s)|(?<!\s)[*_](?!\w)", "", s)
 
+    # Apply the tone only to speech, before the safety recheck and length cap.
+    if tone == "professional":
+        s = _SPEECH_EMOJI.sub(" ", s.replace("[upbeat]", " "))
+        s = re.sub(r"[!?]+", lambda m: m[0] if "!" not in m[0] else ("?" if "?" in m[0] else "."), s)
+        s = re.sub(r"\s+", " ", s)
+        s = re.sub(r" ([.,?])", r"\1", s)
+        if s.strip() and "[calm]" not in s and "[serious]" not in s:
+            s = "[calm] " + s
+
     # 6. Collapse whitespace cleanly into readable sentences
     s = re.sub(r"\s+", " ", s).strip()
     if not s:
@@ -168,16 +186,16 @@ class VoiceAudioCache:
     def __init__(self, max_items: int = 24) -> None:
         self.max_items = max(1, int(max_items))
         self._lock = threading.Lock()
-        self._items: OrderedDict[tuple[str, str, str], bytes] = OrderedDict()
+        self._items: OrderedDict[tuple[str, str, str, str], bytes] = OrderedDict()
 
-    def get(self, key: tuple[str, str, str]) -> bytes | None:
+    def get(self, key: tuple[str, str, str, str]) -> bytes | None:
         with self._lock:
             val = self._items.get(key)
             if val is not None:
                 self._items.move_to_end(key)
             return val
 
-    def put(self, key: tuple[str, str, str], data: bytes) -> None:
+    def put(self, key: tuple[str, str, str, str], data: bytes) -> None:
         if not data:
             return
         with self._lock:

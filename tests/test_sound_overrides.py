@@ -45,3 +45,44 @@ setImmediate(() => {
   setImmediate(() => assert.deepEqual(calls, ["/api/sounds", "/static/sounds/sent.wav"]));
 });
 """], cwd=Path(__file__).resolve().parents[1], check=True)
+
+
+def test_speech_discards_ordinary_sounds_and_lowers_both_alerts():
+    subprocess.run(["node", "-e", """
+const assert = require("node:assert/strict");
+const gains = [];
+let click, finish;
+global.window = {
+  addEventListener: (name, fn) => { if (name === "click") click = fn; },
+  async fetch() {
+    return {ok:true, json:async()=>["sent","approve","error"], arrayBuffer:async()=>new ArrayBuffer(1)};
+  },
+  AudioContext: class {
+    createGain() { return {gain:{setValueAtTime(v){gains.push(v);}}, connect(){}}; }
+    decodeAudioData() { return new Promise(resolve => finish = resolve); }
+    createBufferSource() { return {connect(){},start(){}}; }
+  }
+};
+require("./static/sounds.js");
+const sounds = window.SplitDeckSounds;
+const tick = () => new Promise(resolve => setImmediate(resolve));
+(async () => {
+  click();
+  sounds.play("sent");
+  await tick();
+  sounds.setDucked(true);
+  assert.equal(sounds.play("all_done"), false);
+  sounds.setDucked(false);
+  finish("late sent");
+  await tick();
+  assert.deepEqual(gains, []);
+  for (const alert of ["approve","error"]) {
+    sounds.setDucked(true);
+    sounds.play(alert);
+    await tick();
+    finish(alert);
+    await tick();
+  }
+  assert.deepEqual(gains, [0.075, 0.075]);
+})();
+"""], cwd=Path(__file__).resolve().parents[1], check=True)
