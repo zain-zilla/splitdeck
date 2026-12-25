@@ -3,7 +3,7 @@ const {spawn} = require("node:child_process");
 const fs = require("node:fs");
 const path = require("node:path");
 const [, , browser, profile, url, shotDir] = process.argv;
-const chrome = spawn(browser, ["--remote-debugging-pipe", "--no-first-run",
+const chrome = spawn(browser, ["--headless=new", "--remote-debugging-pipe", "--no-first-run",
   "--no-default-browser-check", "--disable-background-networking", "--disable-extensions",
   "--user-data-dir=" + profile, "about:blank"], {stdio: ["ignore","ignore","ignore","pipe","pipe"]});
 const pending = new Map();
@@ -29,7 +29,7 @@ chrome.stdio[4].setEncoding("utf8").on("data", chunk => {
 });
 async function evaluate(fn) {
   const r = await command("Runtime.evaluate", {
-    expression: "(" + fn.toString() + ")()", awaitPromise: true, returnByValue: true
+    expression: "(" + fn.toString() + ")()", awaitPromise: true, returnByValue: true, userGesture: true
   });
   if (r.exceptionDetails) throw Error(r.exceptionDetails.exception?.description || r.exceptionDetails.text);
   return r.result.value;
@@ -401,7 +401,19 @@ async function rounds() {
   const choices = [...el("pickerStrengthSelect").options];
   check(choices.map(o => o.value).join() === "auto,low,max,ultra" &&
         choices.slice(-2).every(o => o.text.includes("Can use a lot of your limit.")), "safe effort options");
+  check(!allowedStrengthsForSelection("gpt", "auto").length, "no guessed default effort list");
   modelCatalog.gpt = originalGPT;
+
+  const originalCatalog = modelCatalog;
+  modelCatalog = {...modelCatalog, loaded:true, loading:false, gemini:[]};
+  window.fetch = (path, opts) => path === "/api/models?retry=true"
+    ? Promise.resolve(Response.json({...modelCatalog, gemini:[{id:"neon",label:"Neon"}]})) : real(path, opts);
+  openModelPicker("gemini");
+  await wait(0);
+  check(Boolean(el("pickerModelSelect").querySelector('option[value="neon"]')), "empty catalog retries on open");
+  closeModelPicker();
+  modelCatalog = originalCatalog;
+  window.fetch = real;
 
   const answer = sendLiveChat("SLOW_STREAM_TEST", "gpt");
   for (let i=0; i<60 && !el("think-gpt")?.dataset.rawText; i++) await wait(15);
@@ -497,24 +509,17 @@ async function rounds() {
   await selectProject(2);
   check(window.SplitDeckSounds.getHistory().length === 0, "zero sounds played when switching projects");
   await sendLiveChat("sound check live", "gpt");
-  el("voiceVolume").value = "0";
-  el("voiceVolume").dispatchEvent(new Event("input"));
   const cues = window.SplitDeckSounds.getHistory().map((h) => h.name);
   check(cues.includes("sent") && cues.includes("reply_gpt"), "live chat plays sent and reply_gpt cues");
 
   // Feed silent MPEG-1 Layer III frames to real Chrome, keeping the response open.
   const mp3 = new Uint8Array(417 * 100);
   for (let i = 0; i < mp3.length; i += 417) mp3.set([0xff, 0xfb, 0x90, 0x64], i);
-  const OriginalAudio = window.Audio;
-  window.Audio = function(url) {
-    const audio = new OriginalAudio(url);
-    audio.muted = true;
-    return audio;
-  };
   try {
     for (const cancel of ["stop", "escape", "send"]) {
       let source, signal;
       window.fetch = (path, opts) => {
+        if (path !== "/api/voice/speak") return real(path, opts);
         signal = opts.signal;
         return Promise.resolve(new Response(new ReadableStream({
           start(c) { source = c; c.enqueue(mp3); }
@@ -523,7 +528,7 @@ async function rounds() {
       const playback = speakText("Stream me");
       for (let i = 0; i < 60 && !activeVoiceAudio?.currentTime; i++) await wait(50);
       const audio = activeVoiceAudio;
-      check(audio?.currentTime > 0, "MP3 plays before EOF " + cancel);
+      check(audio?.currentTime > 0, "MP3 plays before EOF " + [cancel, audio?.readyState, el("voiceStatusNote").textContent]);
       if (cancel === "stop") el("btnStopSpeaking").click();
       if (cancel === "escape") document.dispatchEvent(new KeyboardEvent("keydown", {key:"Escape"}));
       if (cancel === "send") {
@@ -533,11 +538,13 @@ async function rounds() {
       }
       check(signal.aborted && audio?.paused && !activeVoiceAudio, "stream cancelled on " + cancel);
       try { source.close(); } catch { /* cancelled reader */ }
-      await playback;
+      await Promise.race([playback, wait(2000).then(() => { throw Error("voice did not stop on " + cancel); })]);
     }
   } finally {
     window.fetch = real;
-    window.Audio = OriginalAudio;
+    stopSpeaking();
+    el("voiceVolume").value = "0";
+    el("voiceVolume").dispatchEvent(new Event("input"));
   }
   return failures;
 }
@@ -555,7 +562,8 @@ async function checkViewportRules(width, height) {
     formatModelPrefPill("gemini", {model:"gemini-4-neon",strength:"high"});
   const bounds = picker.getBoundingClientRect();
   const core = document.querySelector(".core-orb-btn").getBoundingClientRect();
-  if (bounds.height < 32 || picker.scrollWidth > picker.clientWidth ||
+  if (bounds.height < 32 || picker.scrollWidth > picker.clientWidth || picker.scrollHeight > picker.clientHeight ||
+      document.elementFromPoint(bounds.x + bounds.width/2, bounds.y + bounds.height/2) !== picker ||
       (!wideExpected && picker.textContent !== "Neon · high") ||
       (wideExpected && bounds.right > core.left && bounds.left < core.right &&
        bounds.bottom > core.top && bounds.top < core.bottom)) issues.push("model picker overlap or clipping " + width);
@@ -700,10 +708,11 @@ async function main() {
   const persisted = await evaluate(() => ({
     calm: document.body.classList.contains("calm"),
     maskVisible: !el("hostMask").classList.contains("hidden-host"),
-    voiceOn: el("chkVoiceEnabled").checked === true && Number(el("voiceVolume").value) === 0,
+    voiceOn: el("chkVoiceEnabled").checked === true,
+    voiceVol: Number(el("voiceVolume").value),
     soundsVol: Number(el("soundsVolume").value),
   }));
-  if (!persisted.calm || !persisted.maskVisible || !persisted.voiceOn || Math.abs(persisted.soundsVol - 0.4) > 0.01) {
+  if (!persisted.calm || !persisted.maskVisible || !persisted.voiceOn || persisted.voiceVol !== 0 || Math.abs(persisted.soundsVol - 0.4) > 0.01) {
     errors.push("host/calm/voice/sounds not remembered after reload: " + JSON.stringify(persisted));
   }
 
@@ -785,7 +794,7 @@ async function main() {
   }
 
   if (errors.length) throw Error(errors.join("; "));
-  console.log("Chrome: 14 viewports, long 1+1 and 2+2 cards, approval clicks, Stop states, Energy, orbs, host/calm persistence, safe Markdown/XSS and streaming passed");
+  console.log("Chrome: 16 viewports, picker, early MP3 playback, cancellation, local voices, long 1+1 and 2+2 cards, approval clicks, Stop states, Energy, orbs, host/calm persistence, safe Markdown/XSS and streaming passed");
 }
 process.exitCode = 1;
 main().then(()=>process.exitCode=0).catch(console.error).finally(()=>{
