@@ -79,6 +79,9 @@ async function checkSize(width, height) {
   const issues = [];
   await document.fonts.ready;
   syncLayoutMode();
+  // ResizeObserver draws after layout. Check the painted frame, even on a
+  // slow resize or a simultaneous usage refresh.
+  await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
   if (document.documentElement.scrollWidth > window.innerWidth + 1) {
     issues.push(`horizontal overflow ${width}x${height}: ${document.documentElement.scrollWidth} > ${window.innerWidth}`);
   }
@@ -133,12 +136,12 @@ async function checkSize(width, height) {
   const outline = c.querySelector(".comic-outline")?.points;
   if (!outline || outline[2].y === outline[3].y ||
       (width >= 907 ? outline[1].x === outline[2].x : outline[1].x !== outline[2].x)) {
-    issues.push("Fix 8 - missing slanted panel outline");
+    issues.push("Fix 8 - missing slanted panel outline at " + width + "x" + height);
   }
   const orb = c.querySelector("img");
   const host = document.querySelector(".comic-host-img");
   if (orb.width < (width < 500 ? 80 : 125) || host.height < (width < 500 ? 175 : 290)) issues.push("Fix 9 - small cast");
-  if (!c.querySelector(".comic-bubble path[d*='Q']") || document.querySelector('[data-seat="gpt"] .comic-say').clientWidth > 680) issues.push("Fix 10 - tail or reading width");
+  if (!c.querySelector(".comic-bubble path[d*='Q']") || document.querySelector('[data-seat="gpt"] .comic-say').clientWidth > 680) issues.push("Fix 10 - tail or reading width at " + width + "x" + height);
   if (width === 390) {
     const cap = el("comicCaptionText");
     cap.textContent = "What did the team decide? ".repeat(12);
