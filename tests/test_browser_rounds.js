@@ -141,6 +141,55 @@ async function rounds() {
   syncActiveRoundBanner({action:"chat"});
   await wait(3600);
   check(attempts >= 2 && !el("btnSend").disabled, "poll retry");
+
+  // --- v0.3 Speed tests in real Chromium/Edge ---
+  await selectProject(2);
+  // 1. Default Quick target is @gpt, Use tools is off, Auto-summary is on
+  check(el("chatTarget").value === "gpt", "default target gpt");
+  check(el("chkUseTools") && el("chkUseTools").checked === false, "use tools default off");
+  check(el("chkAutoSummary") && el("chkAutoSummary").checked === true, "auto summary default on");
+
+  // 2. Slow streaming: observe partial words appearing BEFORE final reply + timing badge on completion
+  let sawPartial = false;
+  const streamObs = new MutationObserver(() => {
+    const txt = el("feed").innerText;
+    if (txt.includes("Streamed ") && !txt.includes("word!")) sawPartial = true;
+  });
+  streamObs.observe(el("feed"), {childList: true, subtree: true, characterData: true});
+  await sendLiveChat("SLOW_STREAM_TEST", "gpt");
+  streamObs.disconnect();
+  check(sawPartial, "saw partial streamed words");
+  check(el("feed").innerText.includes("Streamed word by word!"), "final streamed text");
+  check(el("feed").innerText.includes("first word") && el("feed").innerText.includes("total"), "timing label shown");
+
+  // 3. Stop button mid-stream: shows Stopped, never saves stopped answer to DB, unlocks project!
+  const beforeStopMsgs = currentState.messages.length;
+  const stopPromise = sendLiveChat("SLOW_STOP_TEST", "gpt");
+  for (let i = 0; i < 40; i++) {
+    await wait(50);
+    if (el("btnStop").style.display !== "none" && el("feed").innerText.includes("Alpha ")) break;
+  }
+  check(el("btnStop").style.display !== "none", "stop button visible during stream");
+  el("btnStop").click();
+  await stopPromise;
+  check(el("feed").innerText.includes("Stopped"), "stopped label shown");
+  check(!el("btnSend").disabled, "unlocked after stop");
+  const reloaded = await api("/api/projects/2");
+  const savedAlpha = reloaded.messages.filter(m => m.sender === "gpt" && m.content.includes("Alpha"));
+  check(savedAlpha.length === 0, "stopped answer never saved to DB");
+  check(reloaded.messages.length === beforeStopMsgs + 1, "only user message saved on stop");
+
+  // 4. Smart scroll: when scrolled to top, sending ALWAYS scrolls to user's message!
+  for (let i = 0; i < 12; i++) {
+    await post("/chat", "@note filler line " + i + " " + "x".repeat(120));
+  }
+  await selectProject(1);
+  const feed2 = el("feed");
+  feed2.scrollTop = 0;
+  check(feed2.scrollTop === 0 && feed2.scrollHeight > feed2.clientHeight + 80, "feed scrollable");
+  await sendLiveChat("scroll to me now", "claude");
+  check(nearBottom(feed2), "send scrolls to user message from top");
+
   return failures;
 }
 

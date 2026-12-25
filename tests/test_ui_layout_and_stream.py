@@ -43,3 +43,27 @@ def test_ui_layout_responsive_for_narrow_window_and_phone_width():
     assert "btnProjects" in html and "btnProjects" in js
     assert "drawerBackdrop" in html and "drawerBackdrop" in js
     assert "btnCloseMap" in html and "btnCloseProjects" in html
+
+
+def test_ui_wires_v03_speed_streaming_stop_summarise_use_tools_and_timings():
+    root = Path(__file__).resolve().parent.parent
+    html = (root / "static" / "index.html").read_text(encoding="utf-8")
+    js = (root / "static" / "app.js").read_text(encoding="utf-8")
+
+    # Controls in HTML
+    assert 'id="btnStop"' in html
+    assert 'id="btnSummarise"' in html
+    assert 'id="chkAutoSummary"' in html
+    assert 'id="chkUseTools"' in html
+    assert '<option value="gpt" selected>' in html
+
+    # Streaming, Stop, Summarise, Warm, Timings, and Scroll rule in JS
+    assert "agent_delta" in js
+    assert "agent_stopped" in js
+    assert "/stop" in js
+    assert 'runRound("summarise"' in js
+    assert "/warm" in js
+    assert "use_tools" in js
+    assert "auto_summary" in js
+    assert "first word" in js
+    assert "Stopped" in js

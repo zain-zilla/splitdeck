@@ -25,12 +25,15 @@ class ControlledAdapter:
         delay_sec: float = 0.0,
         gate: threading.Event | None = None,
         started: threading.Event | None = None,
+        on_done: threading.Event | None = None,
         fail: bool = False,
     ) -> None:
         self.name = name
         self.delay_sec = delay_sec
         self.gate = gate
+        self.fail_on_timeout = False
         self.started = started
+        self.on_done = on_done
         self.fail = fail
         self.is_fake = False
 
@@ -38,9 +41,12 @@ class ControlledAdapter:
         if self.started:
             self.started.set()
         if self.gate:
-            self.gate.wait(timeout=5)
+            if not self.gate.wait(timeout=5) and self.fail_on_timeout:
+                raise TimeoutError("Reply gate timed out")
         if self.delay_sec > 0:
             time.sleep(self.delay_sec)
+        if self.on_done and role == "chat":
+            self.on_done.set()
         if self.fail:
             raise RuntimeError(f"{self.name} boom")
         if role == "speaker_summary":
@@ -63,31 +69,57 @@ class ControlledAdapter:
 
 
 def test_live_chat_stream_emits_user_thinking_arrival_order_and_speaker(tmp_path: Path):
-    # GPT finishes fastest (0.01s), Gemini second (0.08s), Claude last (0.16s).
+    allow_gemini = threading.Event()
+    allow_claude = threading.Event()
     adapters = {
-        "claude": ControlledAdapter("claude", delay_sec=0.16),
-        "gemini": ControlledAdapter("gemini", delay_sec=0.08),
-        "gpt": ControlledAdapter("gpt", delay_sec=0.01),
+        "gpt": ControlledAdapter("gpt"),
+        "gemini": ControlledAdapter("gemini", gate=allow_gemini),
+        "claude": ControlledAdapter("claude", gate=allow_claude),
     }
     runner = CliAgentRunner(registry=AdapterRegistry(adapters=adapters, gpt_mode="codex"))
-    client = TestClient(create_app(db=Database(tmp_path / "stream.db"), runner=runner, gpt_mode="codex"))
+    for adapter in adapters.values():
+        adapter.fail_on_timeout = True
+    app = create_app(db=Database(tmp_path / "stream.db"), runner=runner, gpt_mode="codex")
+    released = []
+
+    async def gated_app(scope, receive, send):
+        # TestClient can buffer the entire response. Advance at the ASGI send
+        # boundary, once the preceding NDJSON reply has actually been sent.
+        async def forward(message):
+            await send(message)
+            if message["type"] != "http.response.body" or not message.get("body"):
+                return
+            for line in message["body"].splitlines():
+                event = json.loads(line)
+                if event.get("type") == "agent_reply":
+                    agent = event["agent"]
+                    if agent in gates:
+                        released.append(agent)
+                        gates[agent].set()
+
+        await app(scope, receive, forward if scope["path"].endswith("/chat/stream") else send)
+
+    gates = {"gpt": allow_gemini, "gemini": allow_claude}
+    client = TestClient(gated_app)
 
     pid = client.post("/api/projects", json={"name": "Live Chat", "folder": str(tmp_path / "p1"), "brief": "Brief"}).json()["id"]
 
     events = []
-    with client.stream("POST", f"/api/projects/{pid}/chat/stream", json={"text": "Hello team"}) as resp:
+    with client.stream("POST", f"/api/projects/{pid}/chat/stream", json={"text": "Hello team", "target": "all"}) as resp:
         assert resp.status_code == 200
         for line in resp.iter_lines():
             if line.strip():
-                events.append(json.loads(line))
-
+                ev = json.loads(line)
+                events.append(ev)
+    assert released == ["gpt", "gemini"]
+    assert all(e.get("ok") for e in events if e["type"] == "agent_reply")
     types = [e["type"] for e in events]
     assert types[0] == "user_message"
     assert events[0]["message"]["content"] == "Hello team"
     assert types[1] == "thinking"
     assert events[1]["agents"] == ["claude", "gemini", "gpt"]
 
-    # Answers MUST arrive as soon as each finishes: gpt -> gemini -> claude!
+    # Answers MUST arrive in deterministic order: gpt -> gemini -> claude!
     reply_agents = [e["agent"] for e in events if e["type"] == "agent_reply"]
     assert reply_agents == ["gpt", "gemini", "claude"]
 
@@ -181,7 +213,7 @@ def test_closing_window_mid_round_lets_round_finish_saves_answers_and_unlocks(tm
 
     # Client opens stream, reads ONLY the first event (user_message), then closes the window immediately!
     got_first = False
-    with client.stream("POST", f"/api/projects/{pid}/chat/stream", json={"text": "Answer while I close tab"}) as resp:
+    with client.stream("POST", f"/api/projects/{pid}/chat/stream", json={"text": "Answer while I close tab", "target": "all"}) as resp:
         assert resp.status_code == 200
         for line in resp.iter_lines():
             if line.strip():

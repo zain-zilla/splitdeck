@@ -1,5 +1,8 @@
 from __future__ import annotations
 
+import threading
+from contextvars import ContextVar
+from app.win_job import TurnTree, reap_process_tree
 import json
 import os
 import shutil
@@ -11,6 +14,56 @@ from pathlib import Path
 from typing import Any, Protocol
 
 from app.protocol import contains_secret_material, is_secret_path, is_within_allowed_folders
+
+work_cancel: ContextVar[threading.Event | None] = ContextVar("work_cancel", default=None)
+
+
+def _run_cli(cmd, *, input, timeout, capture_output, **kwargs):
+    event = work_cancel.get()
+    if event is None:
+        return subprocess.run(cmd, input=input, timeout=timeout, capture_output=capture_output, **kwargs)
+    if event.is_set():
+        raise InterruptedError("Stopped")
+    if os.name == "nt":
+        kwargs["creationflags"] = 0x00000004  # CREATE_SUSPENDED
+    with subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                          stderr=subprocess.PIPE, **kwargs) as proc:
+        tree = TurnTree() if os.name == "nt" else None
+        finished = threading.Event()
+
+        def stop():
+            if tree:
+                tree.stop()
+            else:
+                reap_process_tree(proc)
+
+        def watch():
+            while not finished.wait(.025):
+                if event.is_set():
+                    stop()
+                    return
+
+        try:
+            if tree:
+                tree.join_and_resume(proc)
+            if event.is_set():
+                stop()
+                raise InterruptedError("Stopped")
+            watcher = threading.Thread(target=watch, daemon=True)
+            watcher.start()
+            try:
+                out, err = proc.communicate(input=input, timeout=timeout)
+                return subprocess.CompletedProcess(cmd, proc.returncode, out, err)
+            finally:
+                finished.set()
+                watcher.join()
+        except subprocess.TimeoutExpired:
+            stop()
+            raise
+        finally:
+            if tree:
+                tree.finish()
+
 
 BLOCKED_ENV_KEYS = {
     "OPENAI_API_KEY",
@@ -220,7 +273,7 @@ class ClaudeAdapter:
         cwd = work_dir if (allow_edits and work_dir and Path(work_dir).is_dir()) else tempfile.mkdtemp(prefix="splitdeck-ro-")
         started = time.perf_counter()
         try:
-            proc = subprocess.run(
+            proc = _run_cli(
                 cmd,
                 input=prompt,
                 text=True,
@@ -380,7 +433,7 @@ class GeminiAdapter:
         cwd = work_dir if (allow_edits and work_dir and Path(work_dir).is_dir()) else tempfile.mkdtemp(prefix="splitdeck-agy-ro-")
         started = time.perf_counter()
         try:
-            proc = subprocess.run(
+            proc = _run_cli(
                 cmd,
                 input=prompt,
                 text=True,
@@ -517,10 +570,14 @@ class CodexAdapter:
                 error="GPT not connected — Codex CLI not found on PATH. Install Codex and sign in with ChatGPT (`codex login`).",
             )
 
+        project_tools = role == "chat_tools" and mode == "read-only"
+        if project_tools and (not work_dir or not Path(work_dir).is_dir()):
+            return AdapterResult(ok=False, text="", model=model,
+                                 error="GPT could not read the project folder.")
         allow_edits = mode == "write"
         cwd = (
             work_dir
-            if (allow_edits and work_dir and Path(work_dir).is_dir())
+            if project_tools or (allow_edits and work_dir and Path(work_dir).is_dir())
             else tempfile.mkdtemp(prefix="splitdeck-codex-ro-")
         )
         cmd = self.build_command(
@@ -532,9 +589,14 @@ class CodexAdapter:
             extra_dirs=extra_dirs,
         )
 
+        if project_tools:
+            # Explicit file data is already guarded and in the prompt.
+            # Do not let a file cause additional shell reads.
+            cmd[2:2] = ["-c", "project_doc_max_bytes=0", "--disable", "shell_tool", "--disable", "unified_exec"]
+
         started = time.perf_counter()
         try:
-            proc = subprocess.run(
+            proc = _run_cli(
                 cmd,
                 input=prompt,
                 text=True,
@@ -574,6 +636,19 @@ class CodexAdapter:
             )
 
         text, new_thread_id, usage = parse_codex_jsonl(proc.stdout, fallback_session_id=session_id)
+        if project_tools:
+            # The CLI can exit successfully even when Windows never launched the command.
+            for line in proc.stdout.splitlines():
+                try:
+                    event = json.loads(line)
+                except json.JSONDecodeError:
+                    continue
+                if not isinstance(event, dict) or event.get("type") != "item.completed":
+                    continue
+                item = event.get("item") or {}
+                if item.get("type") == "command_execution" and item.get("status") in ("failed", "declined"):
+                    return AdapterResult(ok=False, text="", model=model, usage=usage, duration_ms=ms,
+                        error="GPT could not read or verify the requested data. A read-only command failed.")
         if not text:
             raw_fallback = proc.stdout.strip()
             if raw_fallback and not raw_fallback.startswith("{"):

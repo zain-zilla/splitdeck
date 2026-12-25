@@ -284,3 +284,20 @@ def test_parse_verdict_requires_last_non_empty_line():
     )
     assert g["passed"] is False
     assert g["reviews"][1]["verdict"] == "MISSING_VERDICT"
+
+
+def test_codex_tools_open_project_read_only_and_report_failed_reads(tmp_path):
+    events = [
+        {"type": "item.completed", "item": {"type": "command_execution", "status": "failed", "exit_code": None}},
+        {"type": "item.completed", "item": {"type": "agent_message", "text": "invented answer"}},
+    ]
+    proc = MagicMock(returncode=0, stdout="\n".join(map(json.dumps, events)), stderr="")
+    with patch("app.adapters.shutil.which", return_value="codex.cmd"), patch(
+        "app.adapters.subprocess.run", return_value=proc
+    ) as run:
+        result = CodexAdapter().send("Read sample.txt", "chat_tools", "read-only", work_dir=str(tmp_path))
+    cmd = run.call_args.args[0]
+    assert run.call_args.kwargs["cwd"] == cmd[cmd.index("--cd")+1] == str(tmp_path)
+    assert cmd[cmd.index("--sandbox")+1] == "read-only"
+    assert not result.ok and "could not read" in result.error.lower()
+    assert "invented" not in result.text

@@ -3,6 +3,7 @@ let currentState = null;
 let selection = 0;
 let busy = false;
 let activeRoundPollTimer = null;
+let stoppedAgentsNotice = [];
 
 const el = (id) => document.getElementById(id);
 
@@ -81,7 +82,14 @@ function setBusy(flag, label = "") {
   busy = flag;
   el("btnPlan").disabled = flag || !currentProjectId;
   el("btnFix").disabled = flag || !currentProjectId;
+  el("btnSummarise").disabled = flag || !currentProjectId;
   el("btnSend").disabled = flag;
+  const stopBtn = el("btnStop");
+  if (stopBtn) {
+    stopBtn.style.display = flag && currentProjectId && label !== "Loading..." ? "inline-block" : "none";
+    stopBtn.disabled = false;
+    stopBtn.textContent = "Stop";
+  }
   el("activeWorkerText").textContent = flag ? label || "Working..." : "Idle";
 }
 
@@ -94,15 +102,25 @@ function stopActiveRoundPoll() {
 
 function syncActiveRoundBanner(activeRound) {
   stopActiveRoundPoll();
+  const stopBtn = el("btnStop");
   if (!activeRound) {
-    if (!busy) showRoundNotice("");
+    if (!busy) {
+      showRoundNotice("");
+      if (stopBtn) stopBtn.style.display = "none";
+    }
     return;
   }
   const who = (activeRound.waiting_on || []).join(", ") || activeRound.action || "AI";
-  showRoundNotice(`A ${activeRound.action} round is still running for this project (waiting on: ${who}). Answers will appear automatically when it finishes.`);
+  showRoundNotice(activeRound.stopping ? "Waiting for shutdown confirmation. Project remains locked." : activeRound.finishing ? "Finishing. This step cannot be stopped safely." : `A ${activeRound.action} round is still running for this project (waiting on: ${who}). Answers will appear automatically when it finishes.`);
   el("btnSend").disabled = true;
   el("btnPlan").disabled = true;
   el("btnFix").disabled = true;
+  el("btnSummarise").disabled = true;
+  if (stopBtn) {
+    stopBtn.style.display = activeRound.finishing || activeRound.stopping ? "none" : "inline-block";
+    stopBtn.disabled = false;
+    stopBtn.textContent = "Stop";
+  }
   const view = selection;
   const id = currentProjectId;
   const poll = async () => {
@@ -240,6 +258,7 @@ async function selectProject(id) {
   stopActiveRoundPoll();
   currentProjectId = id;
   currentState = null;
+  stoppedAgentsNotice = [];
   setBusy(true, "Loading...");
   showRoundNotice("");
   el("feed").replaceChildren();
@@ -255,7 +274,16 @@ async function selectProject(id) {
   }
   setBusy(false);
   renderState();
+  if (view === selection && currentState && !currentState.active_round) {
+    fetch(`/api/projects/${id}/warm`, { method: "POST" }).catch(() => {});
+  }
   await loadProjects();
+}
+
+function fmtDuration(ms) {
+  if (ms == null || Number.isNaN(Number(ms))) return "";
+  const sec = Number(ms) / 1000;
+  return sec < 1 ? `${sec.toFixed(2)}s` : `${sec.toFixed(1)}s`;
 }
 
 function createMessageElement(m) {
@@ -266,7 +294,13 @@ function createMessageElement(m) {
   const meta = `${m.sender.toUpperCase()}${m.kind !== "chat" ? " · " + m.kind : ""}${m.model && !isFake ? " · " + m.model : ""}`;
   const fakeBadge = isFake ? `<span class="badge fake">FAKE GPT</span>` : "";
   const speakerBadge = m.kind === "speaker_summary" ? `<span class="badge live">SPEAKER SUMMARY</span>` : "";
-  div.innerHTML = `<div class="msg-head"><span class="msg-badges"><span>${escapeHtml(meta)}</span>${fakeBadge}${speakerBadge}</span><span>#${m.id}</span></div><div>${escapeHtml(m.content)}</div>`;
+  let timingBadge = "";
+  if (m.total_ms != null || m.first_word_ms != null) {
+    const fw = fmtDuration(m.first_word_ms != null ? m.first_word_ms : m.total_ms);
+    const tot = fmtDuration(m.total_ms != null ? m.total_ms : m.first_word_ms);
+    timingBadge = `<span class="badge">first word ${escapeHtml(fw)} · total ${escapeHtml(tot)}</span>`;
+  }
+  div.innerHTML = `<div class="msg-head"><span class="msg-badges"><span>${escapeHtml(meta)}</span>${fakeBadge}${speakerBadge}${timingBadge}</span><span>#${m.id}</span></div><div class="msg-body">${escapeHtml(m.content)}</div>`;
   return div;
 }
 
@@ -274,7 +308,15 @@ function createThinkingElement(id, agent, labelText) {
   const div = document.createElement("div");
   div.id = id;
   div.className = `msg ${agent} thinking`;
-  div.innerHTML = `<div class="msg-head"><span>${escapeHtml(agent.toUpperCase())}</span><span>working…</span></div><div>${escapeHtml(labelText)}</div>`;
+  div.dataset.streaming = "0";
+  div.innerHTML = `<div class="msg-head"><span>${escapeHtml(agent.toUpperCase())}</span><span class="think-status">working…</span></div><div class="msg-body">${escapeHtml(labelText)}</div>`;
+  return div;
+}
+
+function createStoppedElement(agent) {
+  const div = document.createElement("div");
+  div.className = `msg ${agent} stopped`;
+  div.innerHTML = `<div class="msg-head"><span>${escapeHtml(agent.toUpperCase())}</span><span class="badge">STOPPED</span></div><div class="msg-body">Stopped — partial answer was not saved.</div>`;
   return div;
 }
 
@@ -336,9 +378,17 @@ function renderState() {
   const locked = busy || Boolean(active_round);
   el("btnPlan").disabled = locked;
   el("btnFix").disabled = locked || !["reviewed", "building", "fixing"].includes(project.stage);
+  el("btnSummarise").disabled = locked;
   el("btnSend").disabled = locked;
 
   syncActiveRoundBanner(active_round);
+
+  // Sync Quick-mode chat target + Auto-summary preference per project
+  const savedTarget = project.last_chat_target || "gpt";
+  if (["gpt", "claude", "gemini", "all", "note"].includes(savedTarget)) {
+    el("chatTarget").value = savedTarget;
+  }
+  el("chkAutoSummary").checked = project.auto_summary !== 0 && project.auto_summary !== false;
 
   // Roles + Speaker bar
   el("rolesBar").style.display = "flex";
@@ -347,7 +397,7 @@ function renderState() {
   el("roleBuilder").value = roles.builder || "gemini";
   el("roleChecker1").value = roles.checker_1 || "claude";
   el("roleChecker2").value = roles.checker_2 || "gpt";
-  el("roleSpeaker").value = project.speaker || "gemini";
+  el("roleSpeaker").value = project.speaker || "claude";
 
   const warnBox = el("roleWarningBox");
   const warnings = project.role_warnings || [];
@@ -366,6 +416,9 @@ function renderState() {
   feed.innerHTML = "";
   for (const m of messages) {
     feed.appendChild(createMessageElement(m));
+  }
+  for (const ag of stoppedAgentsNotice) {
+    feed.appendChild(createStoppedElement(ag));
   }
   feed.scrollTop = follow ? feed.scrollHeight : oldTop;
 
@@ -462,6 +515,7 @@ async function saveRoles() {
         checker_1: el("roleChecker1").value,
         checker_2: el("roleChecker2").value,
         speaker: el("roleSpeaker").value,
+        auto_summary: el("chkAutoSummary").checked,
       }),
     });
     if (view !== selection) return;
@@ -485,9 +539,29 @@ function triggerFix() {
   return runRound("fix", "Fix Loop (F): sending all reviews to builder → re-checking...");
 }
 
+function triggerSummarise() {
+  return runRound("summarise", "Writing speaker summary...");
+}
+
+async function triggerStop() {
+  const view = selection;
+  if (!currentProjectId) return;
+  const stopBtn = el("btnStop");
+  if (stopBtn) {
+    stopBtn.disabled = true;
+    stopBtn.textContent = "Stopping...";
+  }
+  try {
+    await api(`/api/projects/${currentProjectId}/stop`, { method: "POST" });
+  } catch (e) {
+    if (view === selection) showRoundNotice(e.message);
+  }
+}
+
 async function runRound(path, label) {
   if (!currentProjectId || busy) return;
   const view = selection;
+  stoppedAgentsNotice = [];
   setBusy(true, label);
   showRoundNotice("");
   try {
@@ -495,6 +569,7 @@ async function runRound(path, label) {
     if (view !== selection) return;
     currentState = r.state;
     renderState();
+    if (r.stopped) showRoundNotice("Stopped. Some files may already have changed.");
     await loadProjects();
     loadUsage();
   } catch (e) {
@@ -504,21 +579,22 @@ async function runRound(path, label) {
   }
 }
 
-async function sendLiveChat(txt, target, draft = txt) {
+async function sendLiveChat(txt, target, draft = txt, useTools = false) {
   const view = selection;
   const id = currentProjectId;
   let completed = false;
   let streaming = false;
   let notice = "";
   const feed = el("feed");
-  setBusy(true, target === "all" ? "Asking Claude, Gemini & GPT + Speaker summary..." : `${target} thinking...`);
+  stoppedAgentsNotice = [];
+  setBusy(true, target === "all" ? "Asking Claude, Gemini & GPT..." : `${target} thinking...`);
   showRoundNotice("");
 
   try {
     const res = await fetch(`/api/projects/${currentProjectId}/chat/stream`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ text: txt, target }),
+      body: JSON.stringify({ text: txt, target, use_tools: Boolean(useTools) }),
     });
 
     if (res.status === 409) {
@@ -545,12 +621,39 @@ async function sendLiveChat(txt, target, draft = txt) {
     const handleEvent = (ev) => {
       if (view !== selection) return;
       const follow = nearBottom(feed);
+      let forceScroll = false;
       if (ev.type === "user_message" && ev.message) {
         feed.appendChild(createMessageElement(ev.message));
+        // Always scroll to the user's own message right after Send; after that follow only if near bottom!
+        forceScroll = true;
       } else if (ev.type === "thinking" && Array.isArray(ev.agents)) {
         for (const ag of ev.agents) {
           const pretty = ag === "gpt" ? "GPT" : ag.charAt(0).toUpperCase() + ag.slice(1);
           feed.appendChild(createThinkingElement(`think-${ag}`, ag, `${pretty} is thinking...`));
+        }
+      } else if (ev.type === "agent_delta" && ev.agent && ev.delta) {
+        let placeholder = el(`think-${ev.agent}`);
+        if (!placeholder) {
+          placeholder = createThinkingElement(`think-${ev.agent}`, ev.agent, "");
+          feed.appendChild(placeholder);
+        }
+        const bodyEl = placeholder.querySelector(".msg-body");
+        if (placeholder.dataset.streaming !== "1") {
+          placeholder.dataset.streaming = "1";
+          placeholder.classList.remove("thinking");
+          const st = placeholder.querySelector(".think-status");
+          if (st) st.textContent = "streaming…";
+          if (bodyEl) bodyEl.textContent = "";
+        }
+        if (bodyEl) bodyEl.textContent += ev.delta;
+      } else if (ev.type === "agent_stopped" && ev.agent) {
+        if (!stoppedAgentsNotice.includes(ev.agent)) stoppedAgentsNotice.push(ev.agent);
+        const placeholder = el(`think-${ev.agent}`);
+        const stoppedEl = createStoppedElement(ev.agent);
+        if (placeholder) {
+          placeholder.replaceWith(stoppedEl);
+        } else {
+          feed.appendChild(stoppedEl);
         }
       } else if (ev.type === "agent_reply") {
         const placeholder = el(`think-${ev.agent}`);
@@ -565,7 +668,7 @@ async function sendLiveChat(txt, target, draft = txt) {
       } else if (ev.type === "notice" && ev.message) {
         feed.appendChild(createMessageElement(ev.message));
       } else if (ev.type === "thinking_speaker") {
-        const sp = ev.speaker || "gemini";
+        const sp = ev.speaker || "claude";
         const pretty = sp === "gpt" ? "GPT" : sp.charAt(0).toUpperCase() + sp.slice(1);
         feed.appendChild(createThinkingElement("think-speaker", sp, `${pretty} (Speaker) is writing the summary...`));
       } else if (ev.type === "speaker_summary") {
@@ -583,7 +686,7 @@ async function sendLiveChat(txt, target, draft = txt) {
         currentState = ev.state;
         loadUsage();
       }
-      if (follow) feed.scrollTop = feed.scrollHeight;
+      if (forceScroll || follow) feed.scrollTop = feed.scrollHeight;
     };
 
     while (true) {
@@ -651,14 +754,36 @@ el("drawerBackdrop").onclick = closeDrawers;
 el("btnRefreshUsage").onclick = loadUsage;
 el("btnPlan").onclick = triggerPlan;
 el("btnFix").onclick = triggerFix;
+el("btnSummarise").onclick = triggerSummarise;
+el("btnStop").onclick = triggerStop;
 
 window.addEventListener("resize", () => {
   if (!isNarrowLayout()) closeDrawers();
 });
 
-for (const id of ["rolePlanner", "roleBuilder", "roleChecker1", "roleChecker2", "roleSpeaker"]) {
+for (const id of ["rolePlanner", "roleBuilder", "roleChecker1", "roleChecker2", "roleSpeaker", "chkAutoSummary"]) {
   el(id).onchange = saveRoles;
 }
+
+el("chatTarget").onchange = async () => {
+  const val = el("chatTarget").value;
+  if (!currentProjectId || !["gpt", "claude", "gemini", "all"].includes(val)) return;
+  const view = selection;
+  try {
+    const r = await api(`/api/projects/${currentProjectId}/settings`, {
+      method: "PATCH",
+      body: JSON.stringify({ last_chat_target: val }),
+    });
+    if (view === selection && r.state) {
+      currentState = r.state;
+      if (val !== "all" && !currentState.active_round) {
+        fetch(`/api/projects/${currentProjectId}/warm`, { method: "POST" }).catch(() => {});
+      }
+    }
+  } catch {
+    // non-fatal
+  }
+};
 
 el("newForm").onsubmit = async (ev) => {
   ev.preventDefault();
@@ -700,7 +825,8 @@ el("chatForm").onsubmit = async (ev) => {
 
   el("chatInput").value = "";
   const target = el("chatTarget").value;
-  await sendLiveChat(txt, target, draft);
+  const useTools = Boolean(el("chkUseTools") && el("chkUseTools").checked);
+  await sendLiveChat(txt, target, draft, useTools);
 };
 
 // 1-key F shortcut for Fix Loop when not typing in an input

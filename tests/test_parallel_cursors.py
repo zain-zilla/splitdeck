@@ -43,23 +43,24 @@ class StaggeredAdapter:
         if role == "build":
             Path(work_dir).mkdir(parents=True, exist_ok=True)
             (Path(work_dir) / "app.py").write_text("x = 1\n", encoding="utf-8")
-            return AdapterResult(ok=True, text="Built app.py", model=model or self.name)
+            return AdapterResult(ok=True, text="Built app.py", model=model or self.name, session_id=f"{self.name}-sess-1")
         if role == "fix":
             (Path(work_dir) / "app.py").write_text("x = 2\n", encoding="utf-8")
-            return AdapterResult(ok=True, text="Fixed app.py", model=model or self.name)
+            return AdapterResult(ok=True, text="Fixed app.py", model=model or self.name, session_id=f"{self.name}-sess-1")
         if role == "review_build":
             tag = f"{self.reply_prefix}_REVIEW_{n}"
             verdict = "NOT SAFE" if n == 1 else "SAFE TO MERGE"
-            return AdapterResult(ok=True, text=f"{tag}\nSCORE: 7/10\n{verdict}", model=model or self.name)
+            return AdapterResult(ok=True, text=f"{tag}\nSCORE: 7/10\n{verdict}", model=model or self.name, session_id=f"{self.name}-sess-1")
         if role == "plan":
-            return AdapterResult(ok=True, text="Plan: create app.py", model=model or self.name)
+            return AdapterResult(ok=True, text="Plan: create app.py", model=model or self.name, session_id=f"{self.name}-sess-1")
         if role == "review_plan":
-            return AdapterResult(ok=True, text="Plan ok\nSCORE: 8/10\nREADY TO APPROVE", model=model or self.name)
+            return AdapterResult(ok=True, text="Plan ok\nSCORE: 8/10\nREADY TO APPROVE", model=model or self.name, session_id=f"{self.name}-sess-1")
 
         return AdapterResult(
             ok=True,
             text=f"{self.reply_prefix}_TURN_{n}",
             model=model or self.name,
+            session_id=f"{self.name}-sess-1",
         )
 
 
@@ -80,11 +81,11 @@ def test_parallel_all_turns_each_ai_sees_both_other_ais_first_answers(tmp_path: 
     ).json()["id"]
 
     # Turn 1 (@all)
-    r1 = client.post(f"/api/projects/{pid}/chat", json={"text": "First question for everyone"})
+    r1 = client.post(f"/api/projects/{pid}/chat", json={"text": "First question for everyone", "target": "all"})
     assert r1.status_code == 200
 
     # Turn 2 (@all)
-    r2 = client.post(f"/api/projects/{pid}/chat", json={"text": "Second question based on everyone's replies"})
+    r2 = client.post(f"/api/projects/{pid}/chat", json={"text": "Second question based on everyone's replies", "target": "all"})
     assert r2.status_code == 200
 
     claude_chat_calls = [c for c in adapters["claude"].calls if c["role"] == "chat"]

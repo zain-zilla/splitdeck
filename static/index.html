@@ -147,6 +147,7 @@
     .msg.gate_verdict { border-left: 3px solid var(--amber); background: #171510; }
     .msg.error, .msg.speaker_error { border-left: 3px solid var(--red); background: #1e1215; }
     .msg.thinking { opacity: 0.85; border-style: dashed; color: var(--muted); font-style: italic; }
+    .msg.stopped { opacity: 0.85; border-style: dashed; color: var(--muted); }
     .msg-head {
       display: flex; justify-content: space-between; align-items: center; margin-bottom: 6px;
       font-family: var(--mono); font-size: 11px; color: var(--muted); gap: 8px; flex-wrap: wrap;
@@ -293,6 +294,7 @@
         <div style="display:flex; gap:8px; flex-wrap:wrap;">
           <button id="btnPlan" disabled>1. Plan + Check</button>
           <button id="btnFix" disabled>Fix Loop (F)</button>
+          <button id="btnSummarise" disabled>Summarise</button>
         </div>
       </div>
 
@@ -334,27 +336,36 @@
             <option value="gpt">GPT</option>
           </select>
         </label>
+        <label title="Automatically run Speaker summary after @all turns">
+          <input id="chkAutoSummary" type="checkbox" checked />
+          Auto-summary
+        </label>
         <div id="roleWarningBox" class="warning-banner" style="display:none;"></div>
       </div>
 
       <div id="gateBanner" class="gate-banner" style="display:none;"></div>
 
       <div id="feed" class="feed">
-        <div class="msg">Welcome to <b>SplitDeck (Claude + Gemini + GPT)</b>. Click <b>+ /new</b> (or type <code>/new</code>) to start a project with zero setup tokens. Messages with no <code>@name</code> go to all three AIs, then your Speaker writes a short summary.</div>
+        <div class="msg">Welcome to <b>SplitDeck (Claude + Gemini + GPT)</b>. Click <b>+ /new</b> (or type <code>/new</code>) to start a project with zero setup tokens. Quick mode chats with one AI at a time (starting with GPT); pick <code>@all</code> anytime for all three AIs.</div>
       </div>
 
       <div id="roundNotice" class="round-notice" style="display:none;"></div>
 
       <form id="chatForm" class="composer">
         <select id="chatTarget" title="Who should respond?">
-          <option value="all" selected>@all (all 3 + speaker)</option>
+          <option value="gpt" selected>@gpt</option>
           <option value="claude">@claude</option>
           <option value="gemini">@gemini</option>
-          <option value="gpt">@gpt</option>
+          <option value="all">@all (all 3)</option>
           <option value="note">@note (0 tokens)</option>
         </select>
-        <input id="chatInput" type="text" placeholder="Message all 3 AIs, or start with @claude / @gemini / @gpt / @note, or /new /map..." autocomplete="off" />
+        <input id="chatInput" type="text" placeholder="Quick chat with chosen AI, or start with @gpt / @claude / @gemini / @all / @note, or /new /map..." autocomplete="off" />
+        <label class="hint" style="display:flex; align-items:center; gap:4px; white-space:nowrap;" title="Use slower read-only tools (files/web) for this message">
+          <input id="chkUseTools" type="checkbox" />
+          Use tools
+        </label>
         <button id="btnSend" type="submit" class="primary">Send</button>
+        <button id="btnStop" type="button" class="danger" style="display:none;">Stop</button>
       </form>
     </main>
 

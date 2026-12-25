@@ -4,17 +4,23 @@ from typing import Any, Callable
 
 from app.db import Database
 from app.protocol import DEFAULT_SPEAKER, VALID_AGENTS
+from app.usage import is_claude_limit_exhausted, is_rate_limit_error
+
+CLAUDE_LIMIT_FALLBACK_PREFIX = "Claude's limit is out — Gemini summarised instead.\n\n"
 
 
 def build_speaker_prompt(
     project: dict[str, Any],
     user_question: str,
     replies: list[dict[str, Any]],
+    *,
+    speaker_name: str | None = None,
 ) -> str:
     """
     Builds the standalone speaker summary prompt after an @all turn.
     Kept as its own step so a future voice module can read this exact text aloud.
     """
+    effective = (speaker_name or project.get("speaker") or DEFAULT_SPEAKER).strip().upper()
     lines: list[str] = []
     for r in replies:
         agent = str(r.get("agent") or "unknown").upper()
@@ -27,7 +33,7 @@ def build_speaker_prompt(
 
     joined = "\n\n".join(lines) if lines else "(No replies recorded.)"
     return (
-        f"You are the TEAM SPEAKER ({(project.get('speaker') or DEFAULT_SPEAKER).upper()}) in SplitDeck for project '{project['name']}'.\n"
+        f"You are the TEAM SPEAKER ({effective}) in SplitDeck for project '{project['name']}'.\n"
         "A voice narrator will read your exact reply aloud later, so write clean, short plain English.\n"
         "RULES:\n"
         "1. Summarize briefly in 4 short sections:\n"
@@ -50,32 +56,47 @@ def run_speaker_summary(
     replies: list[dict[str, Any]],
 ) -> dict[str, Any]:
     """
-    Runs the speaker summary as an independent, non-fatal step after an @all turn.
+    Runs the speaker summary in its own clean isolated conversation (never reusing the chat session).
+    If the speaker is Claude and Claude's limit is out (either known from the last rate_limit_event
+    or returned as a rate-limit error), automatically falls back to Gemini and says so clearly.
     If the speaker fails or times out, the individual AI answers remain intact in the feed.
     """
-    speaker = (project.get("speaker") or DEFAULT_SPEAKER).strip().lower()
-    if speaker not in VALID_AGENTS:
-        speaker = DEFAULT_SPEAKER
+    configured_speaker = (project.get("speaker") or DEFAULT_SPEAKER).strip().lower()
+    if configured_speaker not in VALID_AGENTS:
+        configured_speaker = DEFAULT_SPEAKER
 
-    prompt = build_speaker_prompt(project, user_question, replies)
-    try:
-        res = execute_custom_turn(
+    speaker = configured_speaker
+    fallback_prefix = ""
+    if speaker == "claude" and is_claude_limit_exhausted(store.get_provider_limit("claude")):
+        speaker = "gemini"
+        fallback_prefix = CLAUDE_LIMIT_FALLBACK_PREFIX
+
+    def _invoke_speaker(agent_name: str, prefix: str) -> dict[str, Any]:
+        prompt = build_speaker_prompt(project, user_question, replies, speaker_name=agent_name)
+        return execute_custom_turn(
             proj=project,
-            agent=speaker,
+            agent=agent_name,
             phase="speaker_summary",
             prompt=prompt,
             allow_edits=False,
             hint_text=user_question,
             advance_cursor=False,
+            content_prefix=prefix,
         )
+
+    try:
+        res = _invoke_speaker(speaker, fallback_prefix)
     except Exception as exc:  # pragma: no cover - defensive fallback
-        msg = store.add_message(
-            project["id"],
-            "system",
-            f"Speaker summary ({speaker.upper()}) failed: {exc}. Individual AI answers above are still shown.",
-            kind="speaker_error",
-        )
-        return {"ok": False, "speaker": speaker, "message": msg, "error": str(exc)}
+        res = {"ok": False, "error": str(exc)}
+
+    # Runtime rate-limit fallback: if Claude failed due to rate/credit limits, retry cleanly with Gemini.
+    if not res.get("ok") and speaker == "claude" and is_rate_limit_error(str(res.get("error") or "")):
+        speaker = "gemini"
+        fallback_prefix = CLAUDE_LIMIT_FALLBACK_PREFIX
+        try:
+            res = _invoke_speaker(speaker, fallback_prefix)
+        except Exception as exc:  # pragma: no cover - defensive fallback
+            res = {"ok": False, "error": str(exc)}
 
     if not res.get("ok"):
         err = res.get("error") or "speaker did not respond"
@@ -93,4 +114,5 @@ def run_speaker_summary(
         "message": res["message"],
         "text": res["message"]["content"],
         "is_fake": bool(res.get("is_fake")),
+        "fell_back_from_claude": bool(fallback_prefix),
     }
