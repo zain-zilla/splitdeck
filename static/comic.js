@@ -121,7 +121,7 @@
     if (preview.length > maxChars) {
       const slice = text.slice(0, maxChars - 1);
       const space = slice.lastIndexOf(" ");
-      preview = (space > 0 ? slice.slice(0, space) : slice).trimEnd() + "?";
+      preview = (space > 0 ? slice.slice(0, space) : slice).trimEnd() + "…";
     }
     const cut = preview !== text;
     const lead = first <= preview.length && first <= 120 ? preview.slice(0, first) : "";
@@ -258,7 +258,7 @@
           reply = targetRound.errors[ag] = liveTurn.errorByAgent[ag];
         } else if (liveTurn.stopped.has(ag)) {
           targetRound.stopped[ag] = true;
-          reply = { kind: "stopped", content: "Stopped ? partial answer was not saved." };
+          reply = { kind: "stopped", content: "Stopped — partial answer was not saved." };
         } else if (typeof liveTurn.textByAgent[ag] === "string" && liveTurn.textByAgent[ag].length > 0) {
           reply = targetRound.agents[ag] = {
             id: `live-${ag}`,
@@ -318,7 +318,7 @@
         const phase = PHASE[msg.kind];
         return [{
           seat, order, solo,
-          title: phase ? SEAT_NAMES[seat] + " ? " + phase : SEAT_NAMES[seat],
+          title: phase ? SEAT_NAMES[seat] + " · " + phase : SEAT_NAMES[seat],
           kind: msg.kind || "chat",
           fullText: String(msg.content || ""),
           model: msg.model || "",
@@ -336,12 +336,12 @@
 
     const done = panels.filter(p => !p.thinking && !p.streaming && !["error","stopped"].includes(p.kind)).length;
     const parts = [];
-    if (gate) parts.push(gate.split(" ? ")[0].split("\n")[0]);
+    if (gate) parts.push(gate.split(" — ")[0].split("\n")[0]);
     if (summary) parts.push(summary.content);
-    if (round.speakerThinking) parts.push("Writing the summary?");
+    if (round.speakerThinking) parts.push("Writing the summary…");
     if (round.speakerError) parts.push(round.speakerError.content || "Speaker summary failed.");
     parts.push(...notices);
-    if (gate && gate !== parts[0]) parts.push(gate.slice(parts[0].length).replace(/^ ? /, "").trim());
+    if (gate && gate !== parts[0]) parts.push(gate.slice(parts[0].length).replace(/^ — /, "").trim());
     let kind = gate ? "gate_verdict" : summary ? "speaker_summary" : round.speakerError ? "error" : "notice";
     if (!parts.length && seats.length) {
       kind = "host_prompt";
@@ -399,6 +399,81 @@
   }
 
   // ---------------------------------------------------------------------------
+  // Adapt the Alien mockup's panel(), burst() and bubble() to measured DOM
+  // bounds. Only the artwork is clipped. Text and controls stay in normal flow.
+  function svgNode(tag, attrs = {}) {
+    const node = document.createElementNS("http://www.w3.org/2000/svg", tag);
+    for (const [name, value] of Object.entries(attrs)) node.setAttribute(name, value);
+    return node;
+  }
+
+  function drawPanel(article) {
+    const w = article.clientWidth, h = article.clientHeight;
+    if (!w || !h) return;
+    const seat = article.dataset.seat;
+    const phone = matchMedia("(max-width:720px)").matches;
+    const pair = article.parentElement.classList.contains("paired") &&
+      getComputedStyle(article.parentElement).gridTemplateColumns.split(" ").length === 2;
+    const left = pair && seat === "claude", right = pair && seat === "gemini";
+    const dx = left || right ? 18 : 0;
+    const tilt = phone ? 7 : 15;
+    const top = article.previousElementSibling && !right ? tilt : 0;
+    const bottom = article.nextElementSibling || left ? tilt : 0;
+    const points = [
+      [right ? dx : 2, top],
+      [left ? w+dx : w-2, -top],
+      [left ? w-dx : w-2, h-(left ? 0 : bottom)],
+      [right ? -dx : 2, h+(right ? 0 : bottom)],
+    ].map(p => p.join(",")).join(" ");
+    const svg = svgNode("svg", {class:"comic-art", "aria-hidden":true});
+    const id = "comic-cut-" + seat;
+    const clip = svgNode("clipPath", {id});
+    clip.append(svgNode("polygon", {points}));
+    const group = svgNode("g", {"clip-path":"url(#" + id + ")"});
+    const page = article.parentElement.clientWidth;
+    const width = Math.max(page * (phone ? 2.86 : 2.2), h * 3.2);
+    const [ox,oy] = phone ? [60, {claude:300,gemini:420,gpt:500,host:520}[seat]]
+      : {claude:[90,560],gemini:[300,640],gpt:[40,760],host:[120,860]}[seat];
+    const scale = width / (phone ? 1115 : 1995);
+    const shell = getComputedStyle(article).getPropertyValue("--comic-shell").trim();
+    group.append(svgNode("image", {href:shell, x:-ox*scale, y:-Math.min(oy*scale,width*1720/2560-h-tilt),
+      width, height:width*1720/2560, preserveAspectRatio:"none"}));
+    group.append(svgNode("polygon", {points, class:"comic-tint"}));
+    if (article.classList.contains("is-big")) {
+      const box = article.getBoundingClientRect();
+      const orb = article.querySelector(".comic-orb-img").getBoundingClientRect();
+      for (let k=0; k<5; k++) {
+        group.append(svgNode("circle", {cx:orb.left-box.left+orb.width/2, cy:orb.top-box.top+orb.height/2,
+          r:orb.width*.65*(.62+k*.2), fill:"none", stroke:"var(--panel-accent)",
+          "stroke-width":3-k*.5, opacity:.6-k*.1}));
+      }
+    }
+    svg.append(clip,group,svgNode("polygon",{points, class:"comic-outline"}));
+    article.querySelector(".comic-art")?.remove();
+    article.prepend(svg);
+  }
+
+  function drawBubble(bubble) {
+    const w = bubble.offsetWidth, h = bubble.offsetHeight;
+    if (!w || !h) return;
+    const r = Math.min(46,h/2.4,w/4);
+    const d = 'M' + r + ' 0' +
+      ' H' + (w-r*1.3) + ' Q' + w + ' 0 ' + w + ' ' + r*1.1 +
+      ' V' + (h-r) + ' Q' + w + ' ' + h + ' ' + (w-r) + ' ' + h +
+      ' H' + r*1.4 + ' Q0 ' + h + ' 0 ' + (h-r*1.2) + ' V' + r + ' Q0 0 ' + r + ' 0Z';
+    const right = bubble.closest('[data-seat="host"],[data-seat="gemini"]');
+    const mid = h*.45, g = Math.min(16,h*.15);
+    const tx = -Math.min(55,bubble.previousElementSibling.offsetWidth*.24);
+    const tail = "M8 "+(mid-g)+" Q"+tx/2+" "+(mid-2)+" "+tx+" "+(mid+g+8)+
+      " Q"+tx/2+" "+(mid+g)+" 8 "+(mid+g)+"Z";
+    const svg = svgNode("svg", {class:"comic-paper", "aria-hidden":true});
+    const transform = right ? "translate("+w+" 0) scale(-1 1)" : "";
+    svg.append(svgNode("path",{d:tail,transform}),svgNode("path",{d}),
+      svgNode("path",{d:tail,transform,stroke:"none"}));
+    bubble.querySelector(".comic-paper")?.remove();
+    bubble.prepend(svg);
+  }
+
   // Live Comic View Controller
   // ---------------------------------------------------------------------------
   function createComicController(ctx) {
@@ -684,10 +759,6 @@
       article.setAttribute("role", "button");
       article.setAttribute("aria-label", `Open ${panel.title} full answer`);
 
-      if (FIXED_AI_ORDER.includes(panel.seat)) {
-        article.appendChild(createRingsSvg("comic-rings"));
-      }
-
       const head = document.createElement("div");
       head.className = "comic-panel-head";
       head.appendChild(buildNameTag(panel));
@@ -785,12 +856,13 @@
         btnPlay.className = "comic-btn secondary";
         btnPlay.dataset.comicPlay = panel.seat;
         btnPlay.setAttribute("aria-label", `Play ${panel.title} answer aloud`);
-        btnPlay.textContent = "▶ Play";
         btnPlay.onclick = (ev) => {
           ev.stopPropagation();
           ctx.speakText(refs.panel.fullText, { manual: true });
         };
-        actions.appendChild(btnPlay);
+        btnPlay.textContent = "▶";
+        btnPlay.classList.add("comic-panel-play");
+        head.appendChild(btnPlay);
       }
 
       if (actions.childElementCount > 0) {
@@ -879,7 +951,16 @@
         state.panelNodesBySeat[panel.seat] = refs;
         frag.appendChild(refs.article);
       });
+      grid.classList.toggle("paired", Boolean(state.panelNodesBySeat.claude && state.panelNodesBySeat.gemini));
+      state.artObserver ??= new ResizeObserver(entries => {
+        for (const {target} of entries) {
+          if (target.classList.contains("comic-panel")) drawPanel(target);
+          else drawBubble(target);
+        }
+      });
+      state.artObserver.disconnect();
       grid.replaceChildren(frag);
+      for (const node of grid.querySelectorAll(".comic-panel,.comic-bubble")) state.artObserver.observe(node);
 
       if (state.readerOpen) {
         renderReaderContent(readerEntries(panels));
