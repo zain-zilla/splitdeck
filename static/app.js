@@ -1436,9 +1436,10 @@ function createMessageElement(m) {
   const rightMeta = document.createElement("span");
   rightMeta.style.display = "inline-flex";
   rightMeta.style.alignItems = "center";
+  rightMeta.style.flexWrap = "wrap";
   rightMeta.style.gap = "6px";
 
-  if (isAiSender && m.content) {
+  if ((isAiSender || isSummary) && m.content) {
     const playBtn = document.createElement("button");
     playBtn.type = "button";
     playBtn.className = "msg-play-btn";
@@ -1447,6 +1448,21 @@ function createMessageElement(m) {
     playBtn.textContent = "▶ Play";
     playBtn.onclick = () => speakText(m.content, { manual: true });
     rightMeta.appendChild(playBtn);
+
+    if (typeof m.id === "number" && !["error", "stopped", "thinking"].includes(m.kind || "")) {
+      const explainBtn = document.createElement("button");
+      explainBtn.type = "button";
+      explainBtn.className = "msg-play-btn msg-explain-btn";
+      explainBtn.dataset.explainMsg = String(m.id);
+      explainBtn.setAttribute("aria-label", `Explain ${metaInfo.name} answer simply`);
+      explainBtn.textContent = "Explain it to me";
+      explainBtn.onclick = () => {
+        if (comicView && typeof comicView.openCoachExplainForMessage === "function") {
+          comicView.openCoachExplainForMessage(m, explainBtn);
+        }
+      };
+      rightMeta.appendChild(explainBtn);
+    }
   }
 
   const idSpan = document.createElement("span");
@@ -2303,6 +2319,24 @@ if (window.SplitDeckComic && typeof window.SplitDeckComic.createComicController 
     renderSafeBody: (container, text, streaming) => renderSafeBody(container, text, streaming),
     speakText: (text, opts) => speakText(text, opts),
     stopSpeaking: () => stopSpeaking(),
+    resolveCoachStyle: (kind) => resolveCoachStyle(kind),
+    shouldCoachAutoSpeak: () => Boolean(coachAutoSpeak),
+    explainMessage: async (messageId, style, level, signal) => {
+      if (!currentProjectId) return { ok: false, error: "Select a project first." };
+      const res = await fetch(`/api/projects/${currentProjectId}/coach/explain`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ message_id: messageId, style, level }),
+        signal,
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) return { ok: false, error: data.detail || data.error || "Coach could not explain this right now." };
+      return data;
+    },
+    cancelCoach: () => {
+      if (!currentProjectId) return;
+      fetch(`/api/projects/${currentProjectId}/coach/stop`, { method: "POST" }).catch(() => {});
+    },
     decideApproval: (id, decision) => decideApproval(id, decision),
     resolveMissing: async (cardId, answer) => {
       if (!currentProjectId) return;

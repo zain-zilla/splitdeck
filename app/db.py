@@ -217,6 +217,18 @@ class Database:
                     value TEXT NOT NULL,
                     updated_at TEXT NOT NULL
                 );
+
+                CREATE TABLE IF NOT EXISTS coach_notes (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    project_id INTEGER NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+                    message_id INTEGER NOT NULL,
+                    style TEXT NOT NULL,
+                    level TEXT NOT NULL,
+                    content TEXT NOT NULL,
+                    speaker TEXT NOT NULL DEFAULT '',
+                    created_at TEXT NOT NULL,
+                    UNIQUE(message_id, style, level)
+                );
                 """
             )
 
@@ -783,3 +795,67 @@ class Database:
             )
             row = conn.execute("SELECT chars_sent FROM voice_usage WHERE month = ?", (month,)).fetchone()
         return int(row["chars_sent"]) if row else delta
+
+    def get_message_by_id(self, project_id: int, message_id: int) -> dict[str, Any] | None:
+        with self.connect() as conn:
+            row = conn.execute(
+                "SELECT * FROM messages WHERE project_id = ? AND id = ?",
+                (project_id, message_id),
+            ).fetchone()
+        return dict(row) if row else None
+
+    def get_coach_note(
+        self,
+        project_id: int,
+        message_id: int,
+        style: str,
+        level: str,
+    ) -> dict[str, Any] | None:
+        with self.connect() as conn:
+            row = conn.execute(
+                """
+                SELECT * FROM coach_notes
+                WHERE project_id = ? AND message_id = ? AND style = ? AND level = ?
+                """,
+                (project_id, message_id, style, level),
+            ).fetchone()
+        return dict(row) if row else None
+
+    def save_coach_note(
+        self,
+        project_id: int,
+        message_id: int,
+        style: str,
+        level: str,
+        content: str,
+        speaker: str = "",
+    ) -> dict[str, Any]:
+        now = utc_now()
+        with self.connect() as conn:
+            conn.execute(
+                """
+                INSERT INTO coach_notes (project_id, message_id, style, level, content, speaker, created_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?)
+                ON CONFLICT(message_id, style, level) DO UPDATE SET
+                    content = excluded.content,
+                    speaker = excluded.speaker,
+                    created_at = excluded.created_at
+                """,
+                (project_id, message_id, style, level, content, speaker, now),
+            )
+            row = conn.execute(
+                """
+                SELECT * FROM coach_notes
+                WHERE project_id = ? AND message_id = ? AND style = ? AND level = ?
+                """,
+                (project_id, message_id, style, level),
+            ).fetchone()
+        return dict(row) if row else {
+            "project_id": project_id,
+            "message_id": message_id,
+            "style": style,
+            "level": level,
+            "content": content,
+            "speaker": speaker,
+            "created_at": now,
+        }

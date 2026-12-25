@@ -21,6 +21,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from app.adapters import AdapterResult, check_adapter_guards, get_gpt_mode, work_cancel
 from app.chat_files import collect_files
 from app.chat_sessions import ChatSessionPool
+from app.coach import build_coach_explain_prompt, run_coach_call
 from app.db import Database
 from app.models_catalog import (
     STRENGTH_ORDER,
@@ -149,6 +150,12 @@ class VoiceSettingsUpdate(BaseModel):
     monthly_limit: int = Field(..., ge=0, le=5_000_000)
 
 
+class CoachExplainInput(BaseModel):
+    message_id: int = Field(..., ge=1)
+    style: Literal["big_brother", "dry_calm"] = "dry_calm"
+    level: Literal["normal", "simpler"] = "normal"
+
+
 def create_app(
     db: Database | None = None,
     runner: AgentRunner | None = None,
@@ -175,6 +182,8 @@ def create_app(
     voice_env_path = env_path or (APP_ROOT / ".env")
     voice_cache = VoiceAudioCache(max_items=24)
     voice_lock = threading.Lock()
+    coach_lock = threading.Lock()
+    coach_cancels: dict[int, set[threading.Event]] = {}
 
     # Keep persistent chat processes only when real runner is active or caller explicitly passes a chat_pool.
     persistent_pool: ChatSessionPool | None = (
@@ -342,6 +351,113 @@ def create_app(
             if final:
                 # Approval/gate persistence cannot be interrupted halfway.
                 current["finishing"] = True
+
+    def cancel_coach_calls(project_id: int) -> bool:
+        with coach_lock:
+            events = list(coach_cancels.get(project_id) or ())
+        for ev in events:
+            ev.set()
+        return bool(events)
+
+    def execute_coach_turn(
+        proj: dict[str, Any],
+        agent: str,
+        phase: str,
+        prompt: str,
+        cancel_event: threading.Event,
+    ) -> dict[str, Any]:
+        """
+        Isolated read-only Coach call (lowest strength, no file edits, never writes to messages,
+        never advances agent cursors, never seen by Claude/Gemini/GPT).
+        """
+        pid = proj["id"]
+        if cancel_event.is_set():
+            return {"ok": False, "stopped": True, "text": "", "error": "Stopped."}
+
+        guard_err = check_adapter_guards(
+            prompt=prompt,
+            work_dir=proj["folder"],
+            extra_dirs=proj["extra_folders"],
+            project_folder=proj["folder"],
+        )
+        if guard_err:
+            return {"ok": False, "stopped": False, "text": "", "error": guard_err}
+
+        use_pool_coach = (
+            persistent_pool is not None
+            and (agent != "gpt" or effective_gpt_mode == "codex" or custom_chat_pool_injected)
+        )
+        model, effort = resolve_model_and_effort(
+            agent,
+            phase,
+            "",
+            proj.get("model_prefs"),
+            catalog_cache.get_catalog(),
+            is_persistent_chat=use_pool_coach,
+        )
+
+        t0 = time.perf_counter()
+        if use_pool_coach and persistent_pool is not None:
+            result = persistent_pool.summarise(agent, model, prompt, cancel_event, effort=effort)
+            if cancel_event.is_set() or result.stopped:
+                return {"ok": False, "stopped": True, "text": "", "error": "Stopped."}
+            res = RunResult(
+                ok=result.ok,
+                text=result.text,
+                model=result.model,
+                strength=result.strength,
+                error=result.error,
+                input_tokens=result.usage.get("input_tokens", 0),
+                cache_read_tokens=result.usage.get("cache_read_tokens", 0),
+                output_tokens=result.usage.get("output_tokens", 0),
+                rate_limit_info=result.rate_limit_info,
+                is_fake=result.is_fake,
+            )
+        else:
+            token = work_cancel.set(cancel_event)
+            try:
+                res = _invoke_runner(
+                    agent=agent,
+                    prompt=prompt,
+                    model=model,
+                    proj=proj,
+                    allow_edits=False,
+                    session_id="",
+                    phase=phase,
+                    effort=effort,
+                )
+            finally:
+                work_cancel.reset(token)
+            if cancel_event.is_set():
+                return {"ok": False, "stopped": True, "text": "", "error": "Stopped."}
+
+        elapsed_ms = max(1, int((time.perf_counter() - t0) * 1000))
+        total_ms = res.duration_ms or elapsed_ms
+        is_fake = bool(getattr(res, "is_fake", False))
+        effective_model, effective_strength = _effective_model_and_strength(res, model, effort, is_fake)
+
+        rl_info = getattr(res, "rate_limit_info", None)
+        if agent == "claude" and isinstance(rl_info, dict) and not is_fake:
+            store.save_provider_limit("claude", rl_info)
+
+        store.log_turn(
+            project_id=pid,
+            agent=agent,
+            model=effective_model,
+            strength=effective_strength,
+            phase=phase,
+            delta_chars=len(prompt),
+            full_chars=len(prompt),
+            input_tokens=res.input_tokens,
+            cache_read_tokens=res.cache_read_tokens,
+            output_tokens=res.output_tokens,
+            duration_ms=total_ms,
+            ok=res.ok,
+            error=res.error,
+        )
+        if not res.ok:
+            return {"ok": False, "stopped": False, "text": "", "error": res.error or "Coach call failed."}
+        return {"ok": True, "stopped": False, "text": res.text, "error": ""}
 
     def round_event(pid: int) -> threading.Event:
         with round_lock:
@@ -1284,12 +1400,13 @@ def create_app(
     def stop_project_round(project_id: int) -> dict[str, Any]:
         """Request cancellation. The round stays locked until its workers exit."""
         require_project(project_id)
+        stopped_coach = cancel_coach_calls(project_id)
         with round_lock:
             cur = active_rounds.get(project_id)
             if cur and cur.get("finishing"):
                 raise HTTPException(status_code=409, detail="Already finishing. This step cannot be stopped safely.")
             if cur is None:
-                return {"ok": True, "stopped": False}
+                return {"ok": True, "stopped": stopped_coach}
             cur["cancel_event"].set()
             cur["stopping"] = True
         # Wait for this exact round, never the next one or a different project.
@@ -1299,6 +1416,92 @@ def create_app(
                 "Some files may already have changed."
             ))
         return {"ok": True, "stopped": True}
+
+    @app.post("/api/projects/{project_id}/coach/stop")
+    def stop_project_coach(project_id: int) -> dict[str, Any]:
+        require_project(project_id)
+        return {"ok": True, "stopped": cancel_coach_calls(project_id)}
+
+    @app.post("/api/projects/{project_id}/coach/explain")
+    def coach_explain_message(project_id: int, body: CoachExplainInput) -> dict[str, Any]:
+        proj = require_project(project_id)
+        msg = store.get_message_by_id(project_id, body.message_id)
+        if not msg:
+            raise HTTPException(status_code=404, detail="Message not found in this project.")
+        sender = str(msg.get("sender") or "").lower()
+        kind = str(msg.get("kind") or "")
+        if kind in ("error", "stopped", "thinking") or (sender not in VALID_AGENTS and kind != "speaker_summary"):
+            raise HTTPException(
+                status_code=400,
+                detail="Coach can only explain answers from Claude, Gemini, GPT, or the host summary.",
+            )
+
+        cached = store.get_coach_note(project_id, body.message_id, body.style, body.level)
+        if cached:
+            return {
+                "ok": True,
+                "cached": True,
+                "text": cached["content"],
+                "style": body.style,
+                "level": body.level,
+                "speaker": cached.get("speaker") or "",
+                "message_id": body.message_id,
+                "fell_back_from_claude": False,
+            }
+
+        prompt = build_coach_explain_prompt(proj, msg, style=body.style, level=body.level)
+        cancel_ev = threading.Event()
+        with coach_lock:
+            coach_cancels.setdefault(project_id, set()).add(cancel_ev)
+        try:
+            res = run_coach_call(
+                store=store,
+                execute_coach_turn=execute_coach_turn,
+                project=proj,
+                phase="coach_explain",
+                prompt=prompt,
+                cancel_event=cancel_ev,
+            )
+        finally:
+            with coach_lock:
+                ev_set = coach_cancels.get(project_id)
+                if ev_set is not None:
+                    ev_set.discard(cancel_ev)
+                    if not ev_set:
+                        coach_cancels.pop(project_id, None)
+
+        if not res.get("ok"):
+            return {
+                "ok": False,
+                "cached": False,
+                "stopped": bool(res.get("stopped")),
+                "text": "",
+                "style": body.style,
+                "level": body.level,
+                "speaker": res.get("speaker") or "",
+                "message_id": body.message_id,
+                "error": str(res.get("error") or "Coach could not explain this right now."),
+            }
+
+        saved = store.save_coach_note(
+            project_id=project_id,
+            message_id=body.message_id,
+            style=body.style,
+            level=body.level,
+            content=res["text"],
+            speaker=res.get("speaker") or "",
+        )
+        return {
+            "ok": True,
+            "cached": False,
+            "stopped": False,
+            "text": saved["content"],
+            "style": body.style,
+            "level": body.level,
+            "speaker": saved.get("speaker") or "",
+            "message_id": body.message_id,
+            "fell_back_from_claude": bool(res.get("fell_back_from_claude")),
+        }
 
     @app.post("/api/projects/{project_id}/summarise")
     def summarise_project_chat(project_id: int) -> dict[str, Any]:

@@ -53,6 +53,8 @@ def choose_model(agent: str, phase: str, text: str = "") -> str:
     """Auto model sizing to stretch subscription rate limits (Sonnet/Haiku/Flash first, Opus only on request)."""
     low = text.lower()
     if agent == "claude":
+        if phase in ("coach_explain", "coach_where"):
+            return "haiku"
         if "@opus" in low:
             return "opus"
         if phase in ("quick", "summary", "speaker_summary", "check_small") or (phase == "chat" and len(text) < 160):

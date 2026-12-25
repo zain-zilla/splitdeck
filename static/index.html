@@ -1825,25 +1825,27 @@
           <div id="comicStopVoiceBar" class="comic-stop-voice-bar">
             <button id="btnComicStopSpeaking" type="button" class="comic-stop-voice-btn">Stop speaking</button>
           </div>
+        </section>
 
-          <!-- One at a time full reader overlay (Rule 6) -->
-          <div id="comicReader" class="comic-reader" role="dialog" aria-modal="true" aria-hidden="true" aria-label="Full answer reader">
-            <div id="comicReaderFrame" class="comic-reader-frame" data-seat="gpt">
-              <div id="comicReaderOthers" class="comic-reader-others"></div>
-              <div id="comicReaderSpeaker" class="comic-reader-speaker"></div>
-              <div class="comic-reader-host-col" aria-hidden="true">
-                <img class="comic-reader-host-img" src="/static/look/alien_host.webp" alt="" />
-              </div>
-              <div class="comic-reader-bubble">
-                <div id="comicReaderBody" class="comic-reader-body"></div>
-              </div>
-              <div class="comic-reader-foot">
-                <div id="comicReaderNav" class="comic-reader-nav"></div>
-                <div id="comicReaderProgress" class="comic-progress"></div>
-              </div>
+        <!-- One at a time full reader & Coach overlay (shared by Comic and List views) -->
+        <div id="comicReader" class="comic-reader" role="dialog" aria-modal="true" aria-hidden="true" aria-label="Full answer reader">
+          <div id="comicReaderFrame" class="comic-reader-frame" data-seat="gpt">
+            <div id="comicReaderOthers" class="comic-reader-others"></div>
+            <div id="comicReaderSpeaker" class="comic-reader-speaker"></div>
+            <div class="comic-reader-host-col" aria-hidden="true">
+              <img class="comic-reader-host-img" src="/static/look/alien_host.webp" alt="" />
+            </div>
+            <div class="comic-reader-bubble">
+              <div id="comicCoachError" class="comic-coach-error" role="status" hidden></div>
+              <div id="comicCoachView" class="comic-coach-view" hidden></div>
+              <div id="comicReaderBody" class="comic-reader-body"></div>
+            </div>
+            <div class="comic-reader-foot">
+              <div id="comicReaderNav" class="comic-reader-nav"></div>
+              <div id="comicReaderProgress" class="comic-progress"></div>
             </div>
           </div>
-        </section>
+        </div>
 
         <!-- Comic View More Actions Menu (Rule 10) -->
         <section id="comicMorePanel" class="grown comic-more-overlay" aria-hidden="true" role="dialog" aria-label="More actions">
