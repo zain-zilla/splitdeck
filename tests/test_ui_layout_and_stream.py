@@ -67,3 +67,103 @@ def test_ui_wires_v03_speed_streaming_stop_summarise_use_tools_and_timings():
     assert "auto_summary" in js
     assert "first word" in js
     assert "Stopped" in js
+
+
+def test_safe_markdown_formatter_bold_lists_code_streaming_and_xss():
+    import shutil
+    import subprocess
+    import pytest
+
+    node = shutil.which("node")
+    if not node:
+        pytest.skip("Node is required to unit-test static/format.js")
+
+    root = Path(__file__).resolve().parent.parent
+    fmt_path = root / "static" / "format.js"
+    assert fmt_path.is_file(), "static/format.js must exist"
+    src = fmt_path.read_text(encoding="utf-8")
+    assert "innerHTML" not in src
+    assert "insertAdjacentHTML" not in src
+
+    js_test = f"""
+    const fmt = require({str(fmt_path)!r});
+    class FakeNode {{
+      constructor(tag, text = null) {{
+        this.tagName = tag;
+        this.textContent = text;
+        this.className = "";
+        this.children = [];
+      }}
+      appendChild(c) {{
+        if (c.tagName === "#fragment") {{
+          for (const ch of c.children) this.children.push(ch);
+        }} else {{
+          this.children.push(c);
+        }}
+        return c;
+      }}
+      replaceChildren(...nodes) {{
+        this.children = [];
+        for (const n of nodes) this.appendChild(n);
+      }}
+    }}
+    const doc = {{
+      createElement: (t) => new FakeNode(t.toUpperCase()),
+      createTextNode: (s) => new FakeNode("#text", String(s)),
+      createDocumentFragment: () => new FakeNode("#fragment"),
+    }};
+    function walk(node, out = []) {{
+      out.push(node.tagName === "#text" ? ["TEXT", node.textContent] : [node.tagName, node.children.map(c => walk(c))]);
+      return out.length === 1 ? out[0] : out;
+    }}
+    function allTags(node, set = new Set()) {{
+      if (node.tagName !== "#text") set.add(node.tagName);
+      for (const c of node.children) allTags(c, set);
+      return set;
+    }}
+    function allText(node) {{
+      if (node.tagName === "#text") return node.textContent;
+      return node.children.map(allText).join("");
+    }}
+
+    // 1. Bold, inline code, bullet list, numbered list, fenced code block
+    const box1 = doc.createElement("div");
+    const sample = [
+      "Here is **bold** and `inline()` text.",
+      "",
+      "- first item",
+      "- **second** item",
+      "",
+      "1. step one",
+      "2. step two",
+      "",
+      "```js",
+      "const x = 1 < 2;",
+      "```",
+    ].join("\\n");
+    fmt.renderFormattedText(box1, sample, {{ doc }});
+    const tags1 = allTags(box1);
+    if (!tags1.has("STRONG")) throw Error("missing STRONG");
+    if (!tags1.has("CODE")) throw Error("missing CODE");
+    if (!tags1.has("UL") || !tags1.has("OL") || !tags1.has("LI")) throw Error("missing lists");
+    if (!tags1.has("PRE")) throw Error("missing PRE code block");
+    if (allText(box1).includes("**bold**")) throw Error("raw stars remained");
+
+    // 2. XSS payloads (<script> and <img onerror>) MUST remain literal text nodes, NEVER elements!
+    const box2 = doc.createElement("div");
+    const xss = "Hello <script>window.__xss=1</script> and <img src=x onerror=alert(1)> **<img src=y onerror=2>**";
+    fmt.renderFormattedText(box2, xss, {{ doc }});
+    const tags2 = allTags(box2);
+    if (tags2.has("SCRIPT") || tags2.has("IMG")) throw Error("XSS element created!");
+    if (!allText(box2).includes("<script>window.__xss=1</script>")) throw Error("script text lost");
+    if (!allText(box2).includes("<img src=x onerror=alert(1)>")) throw Error("img text lost");
+
+    // 3. Half-finished streaming markers must not throw or corrupt DOM
+    const box3 = doc.createElement("div");
+    fmt.renderFormattedText(box3, "Working on **unclosed bold and ```py\\nprint(1)", {{ doc, streaming: true }});
+    if (!allText(box3).includes("Working on")) throw Error("streaming text lost");
+
+    console.log("OK");
+    """
+    res = subprocess.run([node, "-e", js_test], capture_output=True, text=True, check=True)
+    assert res.stdout.strip() == "OK"
