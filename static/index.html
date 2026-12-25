@@ -475,6 +475,7 @@
     }
     .orb-model-trigger {
       display: inline-block;
+      min-height: 32px;
       max-width: 100%;
       margin-top: 1px;
       padding: 2px 7px;
@@ -485,9 +486,8 @@
       color: var(--muted);
       background: rgba(12, 18, 18, 0.72);
       border: 1px solid rgba(214, 232, 226, 0.18);
-      overflow: hidden;
-      text-overflow: ellipsis;
-      white-space: nowrap;
+      overflow-wrap: anywhere;
+      white-space: normal;
     }
     .orb-model-trigger:hover {
       color: var(--text);
@@ -1393,6 +1393,13 @@
         pointer-events: auto;
         margin-top: 2px;
         max-width: calc(144 * var(--s));
+      }
+      .wide-orb-slot[data-slot="claude"] .orb-model-trigger {
+        position: absolute;
+        left: calc(100% + 8px);
+        top: 35%;
+        width: calc(134 * var(--s));
+        border-radius: 14px;
       }
 
       .wide-orb-btn .orb-ring-wrap {

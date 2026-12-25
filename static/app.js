@@ -928,9 +928,9 @@ const PLACEHOLDER_MODELS = new Set(["", "gemini-default", "gpt-default", "codex-
 const CLAUDE_AUTO_STRENGTHS = ["low", "medium", "high", "xhigh", "max"];
 const GEMINI_AUTO_STRENGTHS = ["low", "medium", "high", "xhigh", "max"];
 
-async function loadModels() {
+async function loadModels(retry = false) {
   try {
-    const data = await api("/api/models");
+    const data = await api(retry ? "/api/models?retry=true" : "/api/models");
     if (data && typeof data === "object") {
       modelCatalog = {
         claude: Array.isArray(data.claude) ? data.claude : [],
@@ -946,7 +946,7 @@ async function loadModels() {
       }
     }
   } catch {
-    // non-fatal; picker still works with Auto + Claude aliases
+    modelCatalog.loading = false;
   }
 }
 
@@ -967,6 +967,10 @@ function findCatalogModel(agent, modelId) {
 
 function shortModelName(agent, modelId) {
   if (!modelId || modelId === "auto") return "Auto";
+  const version = /^claude-(haiku|sonnet|opus|fable)-(\d+)(?:-(\d{1,2})\b)?/i.exec(modelId);
+  if (version) return shortModelName("claude", version[1]) + " " + version.slice(2).filter(Boolean).join(".");
+  const gpt = /^gpt-([\d.]+)-([a-z]+)$/i.exec(modelId);
+  if (gpt) return `GPT-${gpt[1]} ${gpt[2][0].toUpperCase() + gpt[2].slice(1)}`;
   const found = findCatalogModel(agent, modelId);
   if (found && found.label) return found.label;
   if (agent === "claude") {
@@ -986,17 +990,29 @@ function formatReportedModelLabel(agent, rawModel, rawStrength) {
   if (rawStrength && base.toLowerCase().endsWith("-" + rawStrength.toLowerCase())) {
     base = base.slice(0, -(rawStrength.length + 1));
   }
-  const found = findCatalogModel(agent, base);
-  if (found && found.label) return found.label;
-  return base;
+  return shortModelName(agent, base);
 }
 
 function formatModelPrefPill(agent, pref) {
   const m = pref.model || "auto";
   const s = pref.strength || "auto";
-  if (m === "auto" && s === "auto") return "Auto";
-  const mLabel = m === "auto" ? "Auto" : shortModelName(agent, m);
-  return s === "auto" ? mLabel : `${mLabel} · ${s}`;
+  let label = shortModelName(agent, m);
+  let strength = s;
+  if (m === "auto") {
+    const last = currentState?.messages?.findLast(msg =>
+      msg.sender === agent && !["error", "speaker_summary", "speaker_error"].includes(msg.kind) &&
+      !PLACEHOLDER_MODELS.has((msg.model || "").trim().toLowerCase()) &&
+      !/^fake/i.test(msg.model) && !msg.content?.includes("[FAKE GPT]"));
+    const defaults = {claude:"Haiku/Sonnet", gemini:"not reported", gpt:"low"};
+    const reported = last && formatReportedModelLabel(agent, last.model, last.strength);
+    if (reported) label += " · " + reported;
+    else if (s === "auto" || agent !== "gpt") label += " · " + defaults[agent];
+    if (s === "auto" && last?.strength) strength = last.strength;
+  }
+  if (agent === "gemini") {
+    label = label.replace(/\bGemini(?:-(?:\d+-)?|\s+)(\w)/i, (_, first) => first.toUpperCase());
+  }
+  return strength === "auto" ? label : `${label} · ${strength}`;
 }
 
 function syncModelTriggers() {
@@ -1007,7 +1023,7 @@ function syncModelTriggers() {
     document.querySelectorAll(`[data-model-picker="${ag}"]`).forEach((btn) => {
       btn.textContent = text;
       btn.classList.toggle("custom", isCustom);
-      btn.title = `${AGENT_META[ag].name} next message: ${text}`;
+      btn.title = `${AGENT_META[ag].name}: ${text}`;
     });
   }
 }
@@ -1027,7 +1043,7 @@ function allowedStrengthsForSelection(agent, selectedModel) {
   if (agent === "gemini") return GEMINI_AUTO_STRENGTHS;
   if (agent === "gpt") {
     const list = Array.isArray(modelCatalog.gpt) ? modelCatalog.gpt : [];
-    const def = list.find((m) => m.is_default) || list[0];
+    const def = list.find((m) => m.is_default);
     return def && Array.isArray(def.strengths) ? def.strengths : [];
   }
   return [];
@@ -1036,7 +1052,8 @@ function allowedStrengthsForSelection(agent, selectedModel) {
 function populateStrengthSelect(agent, selectedModel, preferredStrength) {
   const sSel = el("pickerStrengthSelect");
   if (!sSel) return;
-  const strengths = allowedStrengthsForSelection(agent, selectedModel);
+  const strengths = allowedStrengthsForSelection(agent, selectedModel)
+    .filter(st => ["low", "medium", "high", "xhigh", "max", "ultra"].includes(st));
   sSel.replaceChildren();
   const optAuto = document.createElement("option");
   optAuto.value = "auto";
@@ -1045,7 +1062,7 @@ function populateStrengthSelect(agent, selectedModel, preferredStrength) {
   for (const st of strengths) {
     const opt = document.createElement("option");
     opt.value = st;
-    opt.textContent = st;
+    opt.textContent = ["max", "ultra"].includes(st) ? st + " — Can use a lot of your limit." : st;
     sSel.appendChild(opt);
   }
   if (preferredStrength && strengths.includes(preferredStrength)) {
@@ -1081,7 +1098,7 @@ function populateModelPicker(agent) {
   if (pref.model !== "auto" && !seen.has(pref.model)) {
     const optCustom = document.createElement("option");
     optCustom.value = pref.model;
-    optCustom.textContent = pref.model;
+    optCustom.textContent = shortModelName(agent, pref.model);
     mSel.appendChild(optCustom);
   }
   mSel.value = pref.model;
@@ -1100,8 +1117,8 @@ function openModelPicker(agent) {
     panel.classList.add("open");
     panel.setAttribute("aria-hidden", "false");
   }
-  if (!modelCatalog.loaded && !modelCatalog.loading) {
-    loadModels();
+  if (!modelCatalog.loading && !modelCatalog[agent].length) {
+    loadModels(true);
   }
 }
 
@@ -1123,9 +1140,9 @@ async function saveAgentModelPref(agent, model, strength) {
       body: JSON.stringify({ model_prefs: { [agent]: { model, strength } } }),
     });
     if (view !== selection) return;
-    if (r.state) {
-      currentState = r.state;
-      renderState();
+    if (r.state && currentState) {
+      currentState.project.model_prefs = r.state.project.model_prefs;
+      syncModelTriggers();
     }
     closeModelPicker();
   } catch (e) {
@@ -1173,6 +1190,7 @@ async function selectProject(id) {
   stopActiveRoundPoll();
   currentProjectId = id;
   currentState = null;
+  syncModelTriggers();
   stoppedAgentsNotice = [];
   answeringAgents.clear();
   setBusy(true, "Loading...");
