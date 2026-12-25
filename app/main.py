@@ -167,6 +167,7 @@ def create_app(
                 "waiting_on": list(waiting_on or []),
                 "started_at": time.time(),
                 "cancel_event": cancel_ev,
+                "finished": threading.Event(),
             }
             return cancel_ev
 
@@ -177,14 +178,16 @@ def create_app(
 
     def release_project_round(project_id: int) -> None:
         with round_lock:
-            active_rounds.pop(project_id, None)
+            current = active_rounds.pop(project_id, None)
+            if current:
+                current["finished"].set()
 
     def get_active_round(project_id: int) -> dict[str, Any] | None:
         with round_lock:
             cur = active_rounds.get(project_id)
             if not cur:
                 return None
-            return {k: v for k, v in cur.items() if k != "cancel_event"}
+            return {k: v for k, v in cur.items() if k not in ("cancel_event", "finished")}
 
     def has_any_active_round() -> bool:
         with round_lock:
@@ -953,19 +956,21 @@ def create_app(
     def stop_project_round(project_id: int) -> dict[str, Any]:
         """Request cancellation. The round stays locked until its workers exit."""
         require_project(project_id)
-        had_round = False
         with round_lock:
             cur = active_rounds.get(project_id)
             if cur and cur.get("finishing"):
                 raise HTTPException(status_code=409, detail="Already finishing. This step cannot be stopped safely.")
-            if cur is not None:
-                had_round = True
-                ev = cur.get("cancel_event")
-                if isinstance(ev, threading.Event):
-                    ev.set()
-        if cur and cur["action"] == "chat" and persistent_pool is not None:
-            persistent_pool.reset(project_id)
-        return {"ok": True, "stopped": had_round}
+            if cur is None:
+                return {"ok": True, "stopped": False}
+            cur["cancel_event"].set()
+            cur["stopping"] = True
+        # Wait for this exact round, never the next one or a different project.
+        if not cur["finished"].wait(5):
+            raise HTTPException(status_code=409, detail=(
+                "Shutdown not confirmed after 5 seconds. Project remains locked until all workers exit. "
+                "Some files may already have changed."
+            ))
+        return {"ok": True, "stopped": True}
 
     @app.post("/api/projects/{project_id}/summarise")
     def summarise_project_chat(project_id: int) -> dict[str, Any]:

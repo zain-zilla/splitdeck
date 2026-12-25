@@ -3,6 +3,7 @@ from __future__ import annotations
 import ctypes
 import os
 import subprocess
+import time
 from typing import Any
 
 JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE = 0x00002000
@@ -47,7 +48,24 @@ if os.name == "nt":
             ("PeakJobMemoryUsed", ctypes.c_size_t),
         ]
 
+    class _Accounting(ctypes.Structure):
+        _fields_ = [
+            ("times", ctypes.c_int64 * 4),
+            ("page_faults", wintypes.DWORD),
+            ("total", wintypes.DWORD),
+            ("active", wintypes.DWORD),
+            ("terminated", wintypes.DWORD),
+        ]
+
+    _resume = ctypes.WinDLL("ntdll").NtResumeProcess
+    _resume.argtypes = [wintypes.HANDLE]
+    _resume.restype = wintypes.LONG
+
     _kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    _kernel32.QueryInformationJobObject.argtypes = [
+        wintypes.HANDLE, ctypes.c_int, ctypes.c_void_p, wintypes.DWORD, ctypes.c_void_p
+    ]
+    _kernel32.QueryInformationJobObject.restype = wintypes.BOOL
     _kernel32.CreateJobObjectW.argtypes = [ctypes.c_void_p, wintypes.LPCWSTR]
     _kernel32.CreateJobObjectW.restype = wintypes.HANDLE
     _kernel32.SetInformationJobObject.argtypes = [wintypes.HANDLE, ctypes.c_int, ctypes.c_void_p, wintypes.DWORD]
@@ -110,11 +128,51 @@ class WindowsJobObject:
             return False
         return self.assign_pid(int(pid))
 
+    def wait_empty(self) -> None:
+        # A failed query is never proof that the tree is empty.
+        info = _Accounting()
+        while True:
+            ok = _kernel32.QueryInformationJobObject(
+                self._handle, 1, ctypes.byref(info), ctypes.sizeof(info), None
+            )
+            if ok and info.active == 0:
+                return
+            time.sleep(.025)
+
     def close(self) -> None:
         if os.name == "nt" and self._handle:
             handle = self._handle
             self._handle = None
             _kernel32.CloseHandle(handle)
+
+
+class TurnTree:
+    """Two nested jobs: close the inner job to kill, observe the outer until empty."""
+
+    def __init__(self):
+        self.monitor = WindowsJobObject()
+        self.job = WindowsJobObject()
+
+    def join_and_resume(self, proc):
+        try:
+            if not self.monitor.assign_process(proc) or not self.job.assign_process(proc):
+                raise RuntimeError("Could not join the Windows job. Turn blocked before startup.")
+            # Popen closes the primary thread handle, but retains the process handle.
+            if _resume(int(proc._handle)) != 0:
+                raise RuntimeError("Could not resume the Windows job. Turn blocked.")
+        except BaseException:
+            proc.kill()  # Still suspended, so no descendants or prompt delivery.
+            proc.wait()
+            raise
+
+    def stop(self):
+        self.job.close()
+
+    def finish(self):
+        self.stop()
+        if self.monitor.active:
+            self.monitor.wait_empty()
+            self.monitor.close()
 
 
 def reap_process_tree(proc: subprocess.Popen[Any] | None) -> None:

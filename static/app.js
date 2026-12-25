@@ -111,13 +111,13 @@ function syncActiveRoundBanner(activeRound) {
     return;
   }
   const who = (activeRound.waiting_on || []).join(", ") || activeRound.action || "AI";
-  showRoundNotice(activeRound.finishing ? "Finishing. This step cannot be stopped safely." : `A ${activeRound.action} round is still running for this project (waiting on: ${who}). Answers will appear automatically when it finishes.`);
+  showRoundNotice(activeRound.stopping ? "Waiting for shutdown confirmation. Project remains locked." : activeRound.finishing ? "Finishing. This step cannot be stopped safely." : `A ${activeRound.action} round is still running for this project (waiting on: ${who}). Answers will appear automatically when it finishes.`);
   el("btnSend").disabled = true;
   el("btnPlan").disabled = true;
   el("btnFix").disabled = true;
   el("btnSummarise").disabled = true;
   if (stopBtn) {
-    stopBtn.style.display = activeRound.finishing ? "none" : "inline-block";
+    stopBtn.style.display = activeRound.finishing || activeRound.stopping ? "none" : "inline-block";
     stopBtn.disabled = false;
     stopBtn.textContent = "Stop";
   }
@@ -544,6 +544,7 @@ function triggerSummarise() {
 }
 
 async function triggerStop() {
+  const view = selection;
   if (!currentProjectId) return;
   const stopBtn = el("btnStop");
   if (stopBtn) {
@@ -553,7 +554,7 @@ async function triggerStop() {
   try {
     await api(`/api/projects/${currentProjectId}/stop`, { method: "POST" });
   } catch (e) {
-    showRoundNotice(e.message);
+    if (view === selection) showRoundNotice(e.message);
   }
 }
 

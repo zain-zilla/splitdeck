@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import threading
 from contextvars import ContextVar
-from app.win_job import WindowsJobObject, reap_process_tree
+from app.win_job import TurnTree, reap_process_tree
 import json
 import os
 import shutil
@@ -24,30 +24,45 @@ def _run_cli(cmd, *, input, timeout, capture_output, **kwargs):
         return subprocess.run(cmd, input=input, timeout=timeout, capture_output=capture_output, **kwargs)
     if event.is_set():
         raise InterruptedError("Stopped")
+    if os.name == "nt":
+        kwargs["creationflags"] = 0x00000004  # CREATE_SUSPENDED
     with subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                           stderr=subprocess.PIPE, **kwargs) as proc:
-        job = WindowsJobObject()
-        job.assign_process(proc)
+        tree = TurnTree() if os.name == "nt" else None
         finished = threading.Event()
 
+        def stop():
+            if tree:
+                tree.stop()
+            else:
+                reap_process_tree(proc)
+
         def watch():
-            while not finished.wait(.05):
+            while not finished.wait(.025):
                 if event.is_set():
-                    reap_process_tree(proc)
+                    stop()
                     return
 
-        watcher = threading.Thread(target=watch, daemon=True)
-        watcher.start()
         try:
-            out, err = proc.communicate(input=input, timeout=timeout)
-            return subprocess.CompletedProcess(cmd, proc.returncode, out, err)
+            if tree:
+                tree.join_and_resume(proc)
+            if event.is_set():
+                stop()
+                raise InterruptedError("Stopped")
+            watcher = threading.Thread(target=watch, daemon=True)
+            watcher.start()
+            try:
+                out, err = proc.communicate(input=input, timeout=timeout)
+                return subprocess.CompletedProcess(cmd, proc.returncode, out, err)
+            finally:
+                finished.set()
+                watcher.join()
         except subprocess.TimeoutExpired:
-            reap_process_tree(proc)
+            stop()
             raise
         finally:
-            finished.set()
-            watcher.join()
-            job.close()
+            if tree:
+                tree.finish()
 
 
 BLOCKED_ENV_KEYS = {

@@ -269,3 +269,114 @@ def test_file_boundary_and_size(tmp_path):
             collect_files(root,"escape/outside.txt")
     finally:
         directory.rmdir() if os.name == "nt" else directory.unlink()
+
+
+def test_stop_writer_quiescent_on_return(room, tmp_path, monkeypatch):
+    import os
+    import sys
+    from app.adapters import ClaudeAdapter
+    if os.name != "nt":
+        pytest.skip("Windows wrapper")
+    client, _, adapters, _, _ = room
+    writer = tmp_path / "writer.py"
+    writer.write_text("""import pathlib, time
+path = pathlib.Path(__file__).with_suffix('.ticks')
+for i in range(250):
+    with path.open('ab') as f:
+        f.write(b'x')
+    time.sleep(.05)
+""")
+    ticks = writer.with_suffix(".ticks")
+    wrapper = tmp_path / "writer.cmd"
+    wrapper.write_text(f'@echo off\n"{sys.executable}" "{writer}"\n')
+    monkeypatch.setattr("app.adapters.shutil.which", lambda name: str(wrapper))
+    adapters["claude"].send = ClaudeAdapter().send
+    with ThreadPoolExecutor(1) as executor:
+        request = executor.submit(client.post, "/api/projects/1/plan")
+        for _ in range(200):
+            if ticks.exists() and ticks.stat().st_size >= 3:
+                break
+            time.sleep(.025)
+        assert ticks.stat().st_size >= 3
+        response = client.post("/api/projects/1/stop")
+        snapshot = ticks.read_bytes()
+        time.sleep(.3)
+        assert ticks.read_bytes() == snapshot
+        assert response.json()["stopped"]
+        assert request.result().json()["stopped"]
+        assert ticks.read_bytes() == snapshot
+        assert client.get("/api/projects/1").json()["active_round"] is None
+
+
+def test_job_join_failure_prevents_edit(tmp_path, monkeypatch):
+    import os
+    import sys
+    from app.adapters import ClaudeAdapter, work_cancel
+    if os.name != "nt":
+        pytest.skip("Windows wrapper")
+    wrapper = tmp_path/"fake.cmd"
+    wrapper.write_text('@echo off\necho unsafe > ran.txt\n')
+    monkeypatch.setattr("app.adapters.shutil.which", lambda name: str(wrapper))
+    monkeypatch.setattr("app.win_job.WindowsJobObject.assign_process", lambda *_: False)
+    token = work_cancel.set(threading.Event())
+    try:
+        with pytest.raises(RuntimeError, match="Windows job"):
+            ClaudeAdapter().send("test","build","write",work_dir=str(tmp_path))
+    finally:
+        work_cancel.reset(token)
+    assert not (tmp_path/"ran.txt").exists()
+
+
+def test_stop_timeout_keeps_project_locked(room):
+    client, _, adapters, _, _ = room
+    entered, release = threading.Event(), threading.Event()
+    original = adapters["claude"].send
+    def delayed(*args, **kwargs):
+        entered.set()
+        release.wait(15)
+        return original(*args, **kwargs)
+    adapters["claude"].send = delayed
+    with ThreadPoolExecutor(1) as executor:
+        request = executor.submit(client.post, "/api/projects/1/plan")
+        assert entered.wait(3)
+        try:
+            stop = client.post("/api/projects/1/stop")
+            assert stop.status_code == 409 and "locked" in stop.json()["detail"]
+            assert client.post("/api/projects/1/fix").status_code == 409
+        finally:
+            release.set()
+        assert request.result().json()["stopped"]
+
+
+def test_stop_leaves_other_turn_running(tmp_path):
+    import os
+    import sys
+    from app.adapters import _run_cli, work_cancel
+    if os.name != "nt":
+        pytest.skip("Windows jobs")
+    cancels = [threading.Event(), threading.Event()]
+    def run(index):
+        token = work_cancel.set(cancels[index])
+        try:
+            return _run_cli([sys.executable, "-c",
+                "import time,sys; f=open(sys.argv[1],'ab',buffering=0)\n"
+                "for i in range(300): f.write(b'x'); time.sleep(.05)", str(tmp_path/str(index))],
+                input="hello", timeout=20, capture_output=True, text=True)
+        finally:
+            work_cancel.reset(token)
+    with ThreadPoolExecutor(2) as executor:
+        tasks = [executor.submit(run,i) for i in range(2)]
+        try:
+            for _ in range(200):
+                if all((tmp_path/str(i)).exists() for i in range(2)):
+                    break
+                time.sleep(.025)
+            cancels[0].set()
+            tasks[0].result(timeout=5)
+            sizes = [(tmp_path/str(i)).stat().st_size for i in range(2)]
+            time.sleep(.3)
+            assert (tmp_path/"0").stat().st_size == sizes[0]
+            assert (tmp_path/"1").stat().st_size > sizes[1]
+        finally:
+            cancels[1].set()
+            tasks[1].result(timeout=5)
