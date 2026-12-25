@@ -1,6 +1,10 @@
 from __future__ import annotations
 
+import shutil
+import subprocess
 from pathlib import Path
+
+import pytest
 from fastapi.testclient import TestClient
 
 from app.db import Database
@@ -53,3 +57,27 @@ def test_start_script_uses_python_m_uvicorn_and_checks_health():
     assert "not SplitDeck" in ps1
     assert "msedge" in ps1
     assert "Start SplitDeck.ps1" in bat
+
+
+def test_single_edge_candidate_uses_full_path():
+    powershell = shutil.which("powershell.exe") or shutil.which("pwsh")
+    if not powershell:
+        pytest.skip("PowerShell is required to test the Windows launcher")
+
+    root = Path(__file__).resolve().parent.parent
+    ps1 = (root / "Start SplitDeck.ps1").read_text(encoding="utf-8")
+    start = ps1.index("function Open-SplitDeckWindow")
+    window_function = ps1[start : ps1.index("\n}", start) + 2]
+    edge = r"C:\Program Files\Microsoft\Edge\Application\msedge.exe"
+    script = f"""
+    {window_function}
+    function Get-Command {{}}
+    function Test-Path {{ $args[0] -eq '{edge}' }}
+    function Start-Process($FilePath) {{ $FilePath }}
+    Open-SplitDeckWindow
+    """
+    result = subprocess.run(
+        [powershell, "-NoProfile", "-NonInteractive", "-Command", script],
+        capture_output=True, text=True, check=True,
+    )
+    assert result.stdout.strip() == edge

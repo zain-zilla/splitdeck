@@ -48,10 +48,12 @@ function Show-UserError {
 
 function Open-SplitDeckWindow {
     $edgeCandidates = @(
-        (Get-Command msedge -ErrorAction SilentlyContinue | Select-Object -ExpandProperty Source -ErrorAction SilentlyContinue),
-        "C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe",
-        "C:\Program Files\Microsoft\Edge\Application\msedge.exe"
-    ) | Where-Object { $_ -and (Test-Path $_) }
+        @(
+            (Get-Command msedge -ErrorAction SilentlyContinue | Select-Object -ExpandProperty Source -ErrorAction SilentlyContinue),
+            "C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe",
+            "C:\Program Files\Microsoft\Edge\Application\msedge.exe"
+        ) | Where-Object { $_ -and (Test-Path $_) }
+    )
 
     if ($edgeCandidates.Count -gt 0) {
         Start-Process -FilePath $edgeCandidates[0] -ArgumentList "--app=$BaseUrl"
