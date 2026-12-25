@@ -596,6 +596,13 @@ def create_app(
             }
 
         # One-shot read-only chat path (`use_tools=True`, FakeGPT, or test runner without persistent pool)
+        if use_tools:
+            # A persistent thread ID is not a resumable CLI session. Invalidate
+            # both caches so the following quick turn includes the tools reply.
+            chat_sess = ""
+            store.set_agent_state(pid, agent, chat_session_id="")
+            if persistent_pool is not None:
+                persistent_pool.reset(pid, agent)
         if not chat_sess:
             prompt, delta_chars, full_chars = build_recap_prompt(
                 agent=agent,
@@ -696,7 +703,7 @@ def create_app(
             total_ms=total_ms,
         )
         new_chat_seen = max(chat_seen, seen_up_to)
-        store.set_agent_state(pid, agent, chat_last_seen_msg_id=new_chat_seen, chat_session_id=res.session_id)
+        store.set_agent_state(pid, agent, chat_last_seen_msg_id=new_chat_seen, chat_session_id="" if use_tools else res.session_id)
         new_missing = []
         for q in extract_missing_questions(formatted):
             card = store.add_missing_card(pid, agent, q)
