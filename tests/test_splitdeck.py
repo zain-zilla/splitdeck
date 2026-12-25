@@ -100,10 +100,16 @@ def test_full_trio_lifecycle(tmp_path: Path):
     client = TestClient(create_app(db=db, runner=runner))
 
     proj_dir = tmp_path / "brew-and-co"
-    # 1. Scripted /new uses 0 turns
+    # 1. Scripted /new uses 0 turns (explicit v0.1 roles: Claude builds, Gemini checks, no checker_2)
     r = client.post(
         "/api/projects",
-        json={"name": "Brew & Co", "folder": str(proj_dir), "extra_folders": [], "brief": "Build a one-page coffee shop site."},
+        json={
+            "name": "Brew & Co",
+            "folder": str(proj_dir),
+            "extra_folders": [],
+            "brief": "Build a one-page coffee shop site.",
+            "roles": {"planner": "claude", "builder": "claude", "checker_1": "gemini", "checker_2": "none"},
+        },
     )
     assert r.status_code == 200
     pid = r.json()["id"]
