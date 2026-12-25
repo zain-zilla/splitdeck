@@ -282,7 +282,7 @@ def build_delta_prompt(
     Builds a delta-only prompt containing ONLY messages this agent has not seen yet.
     Returns (prompt_text, delta_chars, full_history_chars) so savings are measured honestly.
     """
-    unseen = [m for m in all_messages if m["id"] > last_seen_msg_id]
+    unseen = [m for m in all_messages if m["id"] > last_seen_msg_id and m["sender"] != agent]
     delta_block = format_messages(unseen) if unseen else "(No new messages since your last turn.)"
     full_block = format_messages(all_messages)
 

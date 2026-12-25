@@ -140,6 +140,7 @@ def create_app(
         allow_edits: bool,
         hint_text: str = "",
         advance_cursor: bool = False,
+        seen_up_to: int | None = None,
         delta_chars: int | None = None,
         full_chars: int | None = None,
     ) -> dict[str, Any]:
@@ -206,7 +207,10 @@ def create_app(
         formatted = _format_reply_text(res.text, is_fake)
         msg = store.add_message(pid, agent, formatted, kind=phase, model=effective_model)
         if advance_cursor:
-            store.set_agent_state(pid, agent, last_seen_msg_id=msg["id"], cli_session_id=res.session_id)
+            # Advance cursor ONLY to the newest message that was actually in this AI's prompt,
+            # never to its own newly-saved msg["id"] (which would skip parallel replies saved while it worked).
+            new_seen = max(state["last_seen_msg_id"], seen_up_to) if seen_up_to is not None else state["last_seen_msg_id"]
+            store.set_agent_state(pid, agent, last_seen_msg_id=new_seen, cli_session_id=res.session_id)
 
         new_missing = []
         if phase != "speaker_summary":
@@ -238,6 +242,7 @@ def create_app(
         pid = proj["id"]
         all_msgs = store.get_messages(pid)
         state = store.get_agent_state(pid, agent)
+        seen_up_to = max((m["id"] for m in all_msgs), default=state["last_seen_msg_id"])
         prompt, delta_chars, full_chars = build_delta_prompt(
             agent=agent,
             phase=phase,
@@ -254,6 +259,7 @@ def create_app(
             allow_edits=allow_edits,
             hint_text=hint_text,
             advance_cursor=True,
+            seen_up_to=seen_up_to,
             delta_chars=delta_chars,
             full_chars=full_chars,
         )
