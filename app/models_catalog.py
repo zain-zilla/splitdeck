@@ -8,10 +8,10 @@ import subprocess
 import threading
 from typing import Any, Callable
 
-from app.adapters import sanitized_subprocess_env
+from app.adapters import extract_claude_reported_model, sanitized_subprocess_env
 from app.protocol import VALID_AGENTS, choose_model
 
-STRENGTH_ORDER = ("low", "medium", "high", "xhigh", "max", "ultra", "persistent")
+STRENGTH_ORDER = ("low", "medium", "high", "xhigh", "max", "ultra")
 STRENGTH_SUFFIX_RE = re.compile(r"^(.*)-(low|medium|high|xhigh|max)$", re.I)
 NAME_STRENGTH_RE = re.compile(r"\s*\((low|medium|high|xhigh|max)\)\s*$", re.I)
 
@@ -36,11 +36,13 @@ def normalize_model_prefs(raw: Any) -> dict[str, dict[str, str]]:
             "model": m if m else "auto",
             "strength": s if (s == "auto" or s in STRENGTH_ORDER) else "auto",
         }
+        if ag == "gemini" and entry.get("slug"):
+            out[ag]["slug"] = str(entry["slug"])
     return out
 
 
 def claude_models_catalog() -> list[dict[str, Any]]:
-    """Aliases and effort levels directly documented by installed `claude --help`."""
+    """Claude Code 2.1.341 initialize metadata lists all five levels for each alias."""
     efforts = ["low", "medium", "high", "xhigh", "max"]
     return [
         {"id": "haiku", "label": "Haiku", "strengths": list(efforts), "default_strength": ""},
@@ -132,7 +134,7 @@ def parse_codex_model_list(payload: dict[str, Any]) -> list[dict[str, Any]]:
         for eff in entry.get("supportedReasoningEfforts") or []:
             if isinstance(eff, dict) and eff.get("reasoningEffort"):
                 val = str(eff["reasoningEffort"]).strip().lower()
-                if val and val not in effs:
+                if val in STRENGTH_ORDER and val not in effs:
                     effs.append(val)
         default_eff = str(entry.get("defaultReasoningEffort") or "").strip().lower()
         models.append(
@@ -289,9 +291,9 @@ class ModelCatalogCache:
         if auto_fetch:
             self.start_background_load()
 
-    def start_background_load(self) -> None:
+    def start_background_load(self, *, retry: bool = False) -> None:
         with self._lock:
-            if self._loaded or self._loading:
+            if self._loading or (self._loaded and not retry):
                 return
             self._loading = True
 
@@ -299,11 +301,11 @@ class ModelCatalogCache:
             gem = []
             gpt = []
             try:
-                gem = self._gemini_fetcher() or []
+                gem = self._gemini or self._gemini_fetcher() or []
             except Exception:
                 gem = []
             try:
-                gpt = self._gpt_fetcher() or []
+                gpt = self._gpt or self._gpt_fetcher() or []
             except Exception:
                 gpt = []
             with self._lock:
@@ -369,6 +371,9 @@ def resolve_model_and_effort(
         cli_model = "gpt-default" if chosen_model == "auto" else chosen_model
         if chosen_strength == "auto":
             cli_effort = "low" if is_persistent_chat else ""
+            match = next((m for m in (catalog or {}).get("gpt", []) if m["id"] == chosen_model), None)
+            if match and cli_effort not in match.get("strengths", []):
+                cli_effort = ""
         else:
             cli_effort = chosen_strength
         return cli_model, cli_effort
@@ -382,6 +387,9 @@ def resolve_model_and_effort(
         if extract_strength_from_slug(chosen_model):
             return chosen_model, ""
 
+        if prefs.get("slug"):
+            return prefs["slug"], ""
+
         # Check grouped catalog entry for slug_by_strength
         gem_list = (catalog or {}).get("gemini") or []
         match = next((m for m in gem_list if m.get("id") == chosen_model), None)
@@ -392,31 +400,12 @@ def resolve_model_and_effort(
             def_s = match.get("default_strength") or next(iter(slug_map.keys()))
             return str(slug_map[def_s]), ""
 
+        # Older projects saved only the group, before the exact slug was persisted.
+        if not match and chosen_model in ("gemini-4-neon", "gemini-4-carbon") and chosen_strength != "auto":
+            return f"{chosen_model}-{chosen_strength}", ""
+
         # Non-suffixed Gemini model (e.g. Orchestrator) or unknown custom slug
         cli_effort = "" if chosen_strength == "auto" else chosen_strength
         return chosen_model, cli_effort
 
     return choose_model(agent, phase, text), ""
-
-
-def extract_claude_reported_model(events: list[dict[str, Any]], fallback: str = "") -> str:
-    """Extracts the real model string reported by Claude stream-json events, never guessing."""
-    for ev in reversed(events):
-        if not isinstance(ev, dict):
-            continue
-        et = ev.get("type")
-        if et == "result":
-            mu = ev.get("modelUsage")
-            if isinstance(mu, dict) and mu:
-                first_key = next(iter(mu.keys()))
-                if first_key:
-                    return str(first_key)
-            if ev.get("model"):
-                return str(ev["model"])
-        if et == "assistant":
-            msg = ev.get("message")
-            if isinstance(msg, dict) and msg.get("model"):
-                return str(msg["model"])
-        if et == "system" and ev.get("model"):
-            return str(ev["model"])
-    return fallback

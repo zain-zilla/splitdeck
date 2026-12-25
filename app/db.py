@@ -416,6 +416,8 @@ class Database:
             }
             for ag in VALID_AGENTS
         }
+        if (mp_parsed.get("gemini") or {}).get("slug"):
+            d["model_prefs"]["gemini"]["slug"] = mp_parsed["gemini"]["slug"]
         return d
 
     # --- Messages & Delta Cursors ---

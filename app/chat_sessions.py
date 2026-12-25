@@ -18,6 +18,7 @@ from app.adapters import (
     AdapterResult,
     check_adapter_guards,
     empty_usage,
+    extract_claude_reported_model,
     is_codex_auth_error,
     sanitized_subprocess_env,
 )
@@ -214,6 +215,7 @@ class ClaudeChatWorker:
         session_id = ""
         usage = empty_usage()
         final_text = ""
+        assistant_model = ""
         deadline = t0 + timeout_sec
 
         while True:
@@ -264,7 +266,7 @@ class ClaudeChatWorker:
             elif et == "assistant":
                 msg = ev.get("message")
                 if isinstance(msg, dict) and msg.get("model"):
-                    self._reported_model = str(msg["model"])
+                    assistant_model = str(msg["model"])
             if et == "rate_limit_event":
                 rate_limit_event = {
                     "written_at": ev.get("written_at"),
@@ -278,17 +280,13 @@ class ClaudeChatWorker:
                 if on_delta:
                     on_delta(chunk)
             if et == "result":
-                mu = ev.get("modelUsage")
-                if isinstance(mu, dict) and mu:
-                    self._reported_model = str(next(iter(mu.keys())))
-                elif ev.get("model"):
-                    self._reported_model = str(ev["model"])
+                reported = assistant_model or extract_claude_reported_model([ev], self._reported_model)
                 if ev.get("is_error"):
                     err_txt = str(ev.get("result") or "claude returned error").strip()
                     return ChatTurnResult(
                         ok=False,
                         text="",
-                        model=self._reported_model or self.model,
+                        model=reported or self.model,
                         strength=self.effort,
                         error=err_txt[:400],
                         rate_limit_info=rate_limit_event,
@@ -307,7 +305,7 @@ class ClaudeChatWorker:
                 return ChatTurnResult(
                     ok=bool(final_text),
                     text=final_text,
-                    model=self._reported_model or self.model,
+                    model=reported or self.model,
                     strength=self.effort,
                     usage=usage,
                     session_id=session_id,

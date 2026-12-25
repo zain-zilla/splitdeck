@@ -976,7 +976,9 @@ def create_app(
         }
 
     @app.get("/api/models")
-    def get_models() -> dict[str, Any]:
+    def get_models(retry: bool = False) -> dict[str, Any]:
+        if retry and (model_catalog is not None or runner is None):
+            catalog_cache.start_background_load(retry=True)
         return catalog_cache.get_catalog()
 
     def _voice_status_payload() -> dict[str, Any]:
@@ -1182,6 +1184,13 @@ def create_app(
                 if (new_model, new_strength) != (merged[ag_key]["model"], merged[ag_key]["strength"]):
                     merged[ag_key] = {"model": new_model, "strength": new_strength}
                     changed_model_agents.append(ag_key)
+                if ag_key == "gemini":
+                    models = catalog_cache.get_catalog()["gemini"]
+                    match = next((m for m in models if m["id"] == new_model), {})
+                    level = match.get("default_strength") if new_strength == "auto" else new_strength
+                    slug = match.get("slug_by_strength", {}).get(level)
+                    if slug:
+                        merged[ag_key]["slug"] = slug
             updates["model_prefs"] = merged
 
         if updates:

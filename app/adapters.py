@@ -16,6 +16,26 @@ from typing import Any, Protocol
 
 from app.protocol import contains_secret_material, is_secret_path, is_within_allowed_folders
 
+def extract_claude_reported_model(events: list[dict[str, Any]], fallback: str = "") -> str:
+    """An assistant's own model outranks aggregate helper usage."""
+    result_model = system_model = ""
+    for event in reversed(events):
+        if not isinstance(event, dict):
+            continue
+        kind = event.get("type")
+        message = event.get("message")
+        if kind == "assistant" and isinstance(message, dict) and message.get("model"):
+            return str(message["model"])
+        if kind in ("result", None) and not result_model:
+            usage = event.get("modelUsage")
+            result_model = str(event.get("model") or "")
+            if not result_model and isinstance(usage, dict) and len(usage) == 1:
+                result_model = str(next(iter(usage)))
+        if kind == "system" and not system_model:
+            system_model = str(event.get("model") or "")
+    return result_model or system_model or fallback
+
+
 work_cancel: ContextVar[threading.Event | None] = ContextVar("work_cancel", default=None)
 
 
@@ -338,7 +358,7 @@ class ClaudeAdapter:
         result_event: dict[str, Any] | None = None
         rate_limit_event: dict[str, Any] | None = None
         assistant_texts: list[str] = []
-        reported_model = ""
+        model_events = []
         parsed_any = False
 
         for line in raw.splitlines():
@@ -353,9 +373,9 @@ class ClaudeAdapter:
                 continue
             parsed_any = True
             ev_type = ev.get("type")
-            if ev_type == "system" and ev.get("model"):
-                reported_model = str(ev["model"])
-            elif ev_type == "rate_limit_event":
+            if ev_type in ("system", "assistant", "result", None):
+                model_events.append(ev)
+            if ev_type == "rate_limit_event":
                 # Keep only quota fields (no uuid/session_id/tokens)
                 rate_limit_event = {
                     "written_at": ev.get("written_at"),
@@ -363,20 +383,13 @@ class ClaudeAdapter:
                 }
             elif ev_type == "result" or ("result" in ev and ev_type is None):
                 result_event = ev
-                mu = ev.get("modelUsage")
-                if isinstance(mu, dict) and mu:
-                    reported_model = str(next(iter(mu.keys())))
-                elif ev.get("model"):
-                    reported_model = str(ev["model"])
             elif ev_type == "assistant":
                 msg = ev.get("message") or {}
-                if isinstance(msg, dict) and msg.get("model"):
-                    reported_model = str(msg["model"])
                 for blk in (msg.get("content") or []):
                     if isinstance(blk, dict) and blk.get("type") == "text" and blk.get("text"):
                         assistant_texts.append(str(blk["text"]).strip())
 
-        effective_model = reported_model or model
+        effective_model = extract_claude_reported_model(model_events, model)
         if result_event is not None:
             usage = result_event.get("usage") or {}
             text = str(result_event.get("result") or "").strip() or "\n".join(assistant_texts).strip()
@@ -400,8 +413,7 @@ class ClaudeAdapter:
             data = json.loads(raw)
             if isinstance(data, dict):
                 usage = data.get("usage") or {}
-                mu = data.get("modelUsage")
-                fb_model = str(next(iter(mu.keys()))) if isinstance(mu, dict) and mu else str(data.get("model") or effective_model)
+                fb_model = extract_claude_reported_model([data], effective_model)
                 return AdapterResult(
                     ok=True,
                     text=str(data.get("result") or "").strip(),
