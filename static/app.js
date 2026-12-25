@@ -1,5 +1,6 @@
 let currentProjectId = null;
 let currentState = null;
+let selection = 0;
 let busy = false;
 let activeRoundPollTimer = null;
 
@@ -86,7 +87,7 @@ function setBusy(flag, label = "") {
 
 function stopActiveRoundPoll() {
   if (activeRoundPollTimer) {
-    clearInterval(activeRoundPollTimer);
+    clearTimeout(activeRoundPollTimer);
     activeRoundPollTimer = null;
   }
 }
@@ -102,21 +103,27 @@ function syncActiveRoundBanner(activeRound) {
   el("btnSend").disabled = true;
   el("btnPlan").disabled = true;
   el("btnFix").disabled = true;
-  activeRoundPollTimer = setInterval(async () => {
-    if (!currentProjectId || busy) return;
-    try {
-      const st = await api(`/api/projects/${currentProjectId}`);
-      currentState = st;
-      renderState();
-      if (!st.active_round) {
-        stopActiveRoundPoll();
-        showRoundNotice("");
-        loadUsage();
+  const view = selection;
+  const id = currentProjectId;
+  const poll = async () => {
+    if (view !== selection) return;
+    if (!busy) {
+      try {
+        const st = await api(`/api/projects/${id}`);
+        if (view !== selection || busy || timer !== activeRoundPollTimer) return;
+        currentState = st;
+        renderState();
+        if (!st.active_round) loadUsage();
+        return;
+      } catch {
+        // A temporary transport failure must not abandon a locked project.
       }
-    } catch {
-      stopActiveRoundPoll();
     }
-  }, 1500);
+    if (view === selection && timer === activeRoundPollTimer) {
+      activeRoundPollTimer = timer = setTimeout(poll, 1500);
+    }
+  };
+  let timer = activeRoundPollTimer = setTimeout(poll, 1500);
 }
 
 async function loadHealth() {
@@ -229,8 +236,24 @@ async function loadProjects() {
 }
 
 async function selectProject(id) {
+  const view = ++selection;
+  stopActiveRoundPoll();
   currentProjectId = id;
-  currentState = await api(`/api/projects/${id}`);
+  currentState = null;
+  setBusy(true, "Loading...");
+  showRoundNotice("");
+  el("feed").replaceChildren();
+  el("approvalList").replaceChildren();
+  el("missingList").replaceChildren();
+  try {
+    const state = await api(`/api/projects/${id}`);
+    if (view !== selection) return;
+    currentState = state;
+  } catch (err) {
+    if (view === selection) showRoundNotice(err.message);
+    return;
+  }
+  setBusy(false);
   renderState();
   await loadProjects();
 }
@@ -293,8 +316,15 @@ function renderGateBanner(gate) {
   `;
 }
 
+function nearBottom(feed) {
+  return feed.scrollHeight - feed.clientHeight - feed.scrollTop <= 60;
+}
+
 function renderState() {
   if (!currentState) return;
+  const feed = el("feed");
+  const oldTop = feed.scrollTop;
+  const follow = nearBottom(feed);
   const { project, messages, missing_cards, approvals, stats, active_round } = currentState;
 
   el("projTitle").textContent = project.name;
@@ -333,12 +363,11 @@ function renderState() {
   renderGateBanner(project.last_gate);
 
   // Feed
-  const feed = el("feed");
   feed.innerHTML = "";
   for (const m of messages) {
     feed.appendChild(createMessageElement(m));
   }
-  feed.scrollTop = feed.scrollHeight;
+  feed.scrollTop = follow ? feed.scrollHeight : oldTop;
 
   // Stats /map panel
   el("savingsPct").textContent = `${stats.context_savings_pct}%`;
@@ -381,10 +410,12 @@ function renderState() {
       card.querySelector("button").onclick = async () => {
         const val = el(`miss-${c.id}`).value.trim();
         if (!val) return;
+        const view = selection;
         const r = await api(`/api/projects/${currentProjectId}/missing/${c.id}`, {
           method: "POST",
           body: JSON.stringify({ answer: val }),
         });
+        if (view !== selection) return;
         currentState = r.state;
         renderState();
       };
@@ -420,6 +451,7 @@ function renderState() {
 }
 
 async function saveRoles() {
+  const view = selection;
   if (!currentProjectId) return;
   try {
     const r = await api(`/api/projects/${currentProjectId}/settings`, {
@@ -432,64 +464,52 @@ async function saveRoles() {
         speaker: el("roleSpeaker").value,
       }),
     });
+    if (view !== selection) return;
     currentState = r.state;
     renderState();
   } catch (e) {
-    showRoundNotice(e.message);
+    if (view === selection) showRoundNotice(e.message);
   }
 }
 
-async function decideApproval(approvalId, decision) {
-  setBusy(true, decision === "approved" ? "Building → 2-of-2 checking..." : "Rejecting...");
-  showRoundNotice("");
-  try {
-    const r = await api(`/api/projects/${currentProjectId}/approve/${approvalId}?decision=${decision}`, { method: "POST" });
-    currentState = r.state;
-    renderState();
-    await loadProjects();
-    loadUsage();
-  } catch (e) {
-    showRoundNotice(e.message);
-  } finally {
-    setBusy(false);
-  }
+function decideApproval(approvalId, decision) {
+  return runRound(`approve/${approvalId}?decision=${decision}`,
+    decision === "approved" ? "Building → 2-of-2 checking..." : "Rejecting...");
 }
 
-async function triggerPlan() {
+function triggerPlan() {
+  return runRound("plan", "Planning → checking...");
+}
+
+function triggerFix() {
+  return runRound("fix", "Fix Loop (F): sending all reviews to builder → re-checking...");
+}
+
+async function runRound(path, label) {
   if (!currentProjectId || busy) return;
-  setBusy(true, "Planning → checking...");
+  const view = selection;
+  setBusy(true, label);
   showRoundNotice("");
   try {
-    const r = await api(`/api/projects/${currentProjectId}/plan`, { method: "POST" });
+    const r = await api(`/api/projects/${currentProjectId}/${path}`, { method: "POST" });
+    if (view !== selection) return;
     currentState = r.state;
     renderState();
     await loadProjects();
     loadUsage();
   } catch (e) {
-    showRoundNotice(e.message);
+    if (view === selection) showRoundNotice(e.message);
   } finally {
-    setBusy(false);
+    if (view === selection) setBusy(false);
   }
 }
 
-async function triggerFix() {
-  if (!currentProjectId || busy) return;
-  setBusy(true, "Fix Loop (F): sending all reviews to builder → re-checking...");
-  showRoundNotice("");
-  try {
-    const r = await api(`/api/projects/${currentProjectId}/fix`, { method: "POST" });
-    currentState = r.state;
-    renderState();
-    await loadProjects();
-    loadUsage();
-  } catch (e) {
-    showRoundNotice(e.message);
-  } finally {
-    setBusy(false);
-  }
-}
-
-async function sendLiveChat(txt, target) {
+async function sendLiveChat(txt, target, draft = txt) {
+  const view = selection;
+  const id = currentProjectId;
+  let completed = false;
+  let streaming = false;
+  let notice = "";
   const feed = el("feed");
   setBusy(true, target === "all" ? "Asking Claude, Gemini & GPT + Speaker summary..." : `${target} thinking...`);
   showRoundNotice("");
@@ -509,30 +529,29 @@ async function sendLiveChat(txt, target) {
       } catch {
         // keep default message
       }
-      showRoundNotice(detail);
-      return;
+      throw new Error(detail);
     }
 
     if (!res.ok || !res.body) {
       const errTxt = await res.text();
-      showRoundNotice(errTxt || `HTTP ${res.status}`);
-      return;
+      throw new Error(errTxt || `HTTP ${res.status}`);
     }
 
+    streaming = true;
     const reader = res.body.getReader();
     const decoder = new TextDecoder();
     let buffer = "";
 
     const handleEvent = (ev) => {
+      if (view !== selection) return;
+      const follow = nearBottom(feed);
       if (ev.type === "user_message" && ev.message) {
         feed.appendChild(createMessageElement(ev.message));
-        feed.scrollTop = feed.scrollHeight;
       } else if (ev.type === "thinking" && Array.isArray(ev.agents)) {
         for (const ag of ev.agents) {
           const pretty = ag === "gpt" ? "GPT" : ag.charAt(0).toUpperCase() + ag.slice(1);
           feed.appendChild(createThinkingElement(`think-${ag}`, ag, `${pretty} is thinking...`));
         }
-        feed.scrollTop = feed.scrollHeight;
       } else if (ev.type === "agent_reply") {
         const placeholder = el(`think-${ev.agent}`);
         const msgEl = ev.message ? createMessageElement(ev.message) : null;
@@ -543,15 +562,12 @@ async function sendLiveChat(txt, target) {
         } else if (msgEl) {
           feed.appendChild(msgEl);
         }
-        feed.scrollTop = feed.scrollHeight;
       } else if (ev.type === "notice" && ev.message) {
         feed.appendChild(createMessageElement(ev.message));
-        feed.scrollTop = feed.scrollHeight;
       } else if (ev.type === "thinking_speaker") {
         const sp = ev.speaker || "gemini";
         const pretty = sp === "gpt" ? "GPT" : sp.charAt(0).toUpperCase() + sp.slice(1);
         feed.appendChild(createThinkingElement("think-speaker", sp, `${pretty} (Speaker) is writing the summary...`));
-        feed.scrollTop = feed.scrollHeight;
       } else if (ev.type === "speaker_summary") {
         const placeholder = el("think-speaker");
         const msgEl = ev.message ? createMessageElement(ev.message) : null;
@@ -562,12 +578,12 @@ async function sendLiveChat(txt, target) {
         } else if (msgEl) {
           feed.appendChild(msgEl);
         }
-        feed.scrollTop = feed.scrollHeight;
       } else if (ev.type === "done" && ev.state) {
+        completed = true;
         currentState = ev.state;
-        renderState();
         loadUsage();
       }
+      if (follow) feed.scrollTop = feed.scrollHeight;
     };
 
     while (true) {
@@ -593,11 +609,26 @@ async function sendLiveChat(txt, target) {
         // ignore
       }
     }
+    if (!completed) notice = "Chat stream interrupted. Check saved replies before retrying.";
   } catch (e) {
-    showRoundNotice(e.message || "Chat stream interrupted. Any in-progress round will finish and save automatically.");
+    notice = e.message || "Chat stream interrupted.";
   } finally {
-    setBusy(false);
-    if (currentState) renderState();
+    if (streaming && !completed && view === selection) {
+      try {
+        const state = await api(`/api/projects/${id}`);
+        if (view === selection) currentState = state;
+      } catch {
+        notice += " Could not reload the project.";
+      }
+    }
+    if (view === selection) {
+      setBusy(false);
+      renderState();
+      if (notice) {
+        if (!el("chatInput").value) el("chatInput").value = draft;
+        showRoundNotice(notice);
+      }
+    }
   }
 }
 
@@ -651,7 +682,8 @@ el("newForm").onsubmit = async (ev) => {
 
 el("chatForm").onsubmit = async (ev) => {
   ev.preventDefault();
-  const txt = el("chatInput").value.trim();
+  const draft = el("chatInput").value;
+  const txt = draft.trim();
   if (!txt) return;
   if (txt === "/new") {
     el("chatInput").value = "";
@@ -668,7 +700,7 @@ el("chatForm").onsubmit = async (ev) => {
 
   el("chatInput").value = "";
   const target = el("chatTarget").value;
-  await sendLiveChat(txt, target);
+  await sendLiveChat(txt, target, draft);
 };
 
 // 1-key F shortcut for Fix Loop when not typing in an input
