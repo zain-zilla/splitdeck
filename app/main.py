@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from contextlib import asynccontextmanager
 import hashlib
+import inspect
 import json
 import os
 import queue
@@ -20,6 +21,13 @@ from app.adapters import AdapterResult, check_adapter_guards, get_gpt_mode, work
 from app.chat_files import collect_files
 from app.chat_sessions import ChatSessionPool
 from app.db import Database
+from app.models_catalog import (
+    STRENGTH_ORDER,
+    ModelCatalogCache,
+    extract_strength_from_slug,
+    normalize_model_prefs,
+    resolve_model_and_effort,
+)
 from app.protocol import (
     DEFAULT_CHAT_TARGET,
     DEFAULT_SPEAKER,
@@ -95,6 +103,7 @@ class ProjectSettingsUpdate(BaseModel):
     speaker: str | None = None
     auto_summary: bool | None = None
     last_chat_target: str | None = None
+    model_prefs: dict[str, dict[str, str]] | None = None
 
 
 class ChatInput(BaseModel):
@@ -121,6 +130,7 @@ def create_app(
     max_changed_file_chars: int | None = None,
     usage_provider: UsageProvider | None = None,
     chat_pool: ChatSessionPool | None = None,
+    model_catalog: ModelCatalogCache | None = None,
 ) -> FastAPI:
     # Computed ONCE at server startup so a running old server never claims to match edited code on disk.
     server_code_version = compute_code_version()
@@ -128,6 +138,10 @@ def create_app(
     effective_gpt_mode = get_gpt_mode(gpt_mode)
     agent_runner: AgentRunner = runner or CliAgentRunner(gpt_mode=effective_gpt_mode)
     quota_provider: UsageProvider = usage_provider or CliUsageProvider()
+    catalog_cache: ModelCatalogCache = model_catalog or ModelCatalogCache(
+        gpt_mode=effective_gpt_mode,
+        auto_fetch=(runner is None),
+    )
 
     # Keep persistent chat processes only when real runner is active or caller explicitly passes a chat_pool.
     persistent_pool: ChatSessionPool | None = (
@@ -202,6 +216,31 @@ def create_app(
             raise HTTPException(status_code=404, detail="Project not found")
         return proj
 
+    PLACEHOLDER_MODELS = {"", "gemini-default", "gpt-default", "codex-default"}
+
+    def _effective_model_and_strength(
+        res: Any,
+        requested_model: str,
+        requested_effort: str,
+        is_fake: bool,
+    ) -> tuple[str, str]:
+        if is_fake:
+            return "FAKE GPT", ""
+        raw_model = (getattr(res, "model", "") or "").strip()
+        if raw_model.lower() not in PLACEHOLDER_MODELS:
+            eff_model = raw_model
+        elif (requested_model or "").strip().lower() not in PLACEHOLDER_MODELS:
+            eff_model = requested_model.strip()
+        else:
+            eff_model = ""
+        raw_strength = (getattr(res, "strength", "") or "").strip().lower()
+        eff_strength = raw_strength or (requested_effort or "").strip().lower() or extract_strength_from_slug(eff_model)
+        return eff_model, eff_strength
+
+    def _has_model_override(proj: dict[str, Any], agent: str) -> bool:
+        prefs = normalize_model_prefs(proj.get("model_prefs")).get(agent, {})
+        return prefs.get("model", "auto") != "auto" or prefs.get("strength", "auto") != "auto"
+
     def _invoke_runner(
         agent: str,
         prompt: str,
@@ -210,6 +249,7 @@ def create_app(
         allow_edits: bool,
         session_id: str,
         phase: str,
+        effort: str = "",
     ) -> RunResult:
         guard_err = check_adapter_guards(
             prompt=prompt,
@@ -221,27 +261,29 @@ def create_app(
             return RunResult(ok=False, text="", model=model, error=guard_err)
 
         try:
+            kwargs: dict[str, Any] = {
+                "agent": agent,
+                "prompt": prompt,
+                "model": model,
+                "work_dir": proj["folder"],
+                "allow_edits": allow_edits,
+                "session_id": session_id,
+                "extra_dirs": proj["extra_folders"],
+            }
             if isinstance(agent_runner, CliAgentRunner):
-                return agent_runner.run(
-                    agent=agent,
-                    prompt=prompt,
-                    model=model,
-                    work_dir=proj["folder"],
-                    allow_edits=allow_edits,
-                    session_id=session_id,
-                    extra_dirs=proj["extra_folders"],
-                    role=phase,
-                    project_folder=proj["folder"],
-                )
-            return agent_runner.run(
-                agent=agent,
-                prompt=prompt,
-                model=model,
-                work_dir=proj["folder"],
-                allow_edits=allow_edits,
-                session_id=session_id,
-                extra_dirs=proj["extra_folders"],
-            )
+                kwargs["role"] = phase
+                kwargs["project_folder"] = proj["folder"]
+                kwargs["effort"] = effort
+            else:
+                try:
+                    sig = inspect.signature(agent_runner.run)
+                    if "effort" in sig.parameters or any(
+                        p.kind == inspect.Parameter.VAR_KEYWORD for p in sig.parameters.values()
+                    ):
+                        kwargs["effort"] = effort
+                except (TypeError, ValueError):
+                    pass
+            return agent_runner.run(**kwargs)
         except Exception as exc:
             return RunResult(ok=False, text="", model=model, error=str(exc))
 
@@ -282,21 +324,33 @@ def create_app(
     ) -> dict[str, Any]:
         pid = proj["id"]
         state = store.get_agent_state(pid, agent)
-        model = choose_model(agent, phase, hint_text or proj["brief"])
+        use_pool_summary = (
+            phase == "speaker_summary"
+            and persistent_pool is not None
+            and (agent != "gpt" or effective_gpt_mode == "codex" or custom_chat_pool_injected)
+        )
+        model, effort = resolve_model_and_effort(
+            agent,
+            phase,
+            hint_text or proj["brief"],
+            proj.get("model_prefs"),
+            catalog_cache.get_catalog(),
+            is_persistent_chat=use_pool_summary,
+        )
         d_chars = len(prompt) if delta_chars is None else delta_chars
         f_chars = len(prompt) if full_chars is None else full_chars
 
         store.update_project(pid, active_agent=agent, active_model=model)
         t0 = time.perf_counter()
         try:
-            if (phase == "speaker_summary" and persistent_pool is not None
-                    and (agent != "gpt" or effective_gpt_mode == "codex" or custom_chat_pool_injected)):
+            if use_pool_summary and persistent_pool is not None:
                 error = check_adapter_guards(prompt=prompt, work_dir=proj["folder"],
                     extra_dirs=proj["extra_folders"], project_folder=proj["folder"])
                 if error:
                     raise ValueError(error)
-                result = persistent_pool.summarise(agent, model, prompt, round_event(pid))
-                res = RunResult(ok=result.ok, text=result.text, model=result.model, error=result.error,
+                result = persistent_pool.summarise(agent, model, prompt, round_event(pid), effort=effort)
+                res = RunResult(ok=result.ok, text=result.text, model=result.model, strength=result.strength,
+                    error=result.error,
                     input_tokens=result.usage.get("input_tokens", 0),
                     cache_read_tokens=result.usage.get("cache_read_tokens", 0),
                     output_tokens=result.usage.get("output_tokens", 0),
@@ -313,6 +367,7 @@ def create_app(
                         allow_edits=allow_edits,
                         session_id=state["cli_session_id"] if advance_cursor else "",
                         phase=phase,
+                        effort=effort,
                     )
                 finally:
                     work_cancel.reset(token)
@@ -323,7 +378,7 @@ def create_app(
         total_ms = res.duration_ms or elapsed_ms
 
         is_fake = bool(getattr(res, "is_fake", False))
-        effective_model = "FAKE GPT" if is_fake else (res.model or model)
+        effective_model, effective_strength = _effective_model_and_strength(res, model, effort, is_fake)
 
         # Passively persist Claude's rate_limit_event whenever a real reply includes it (never extra calls!).
         rl_info = getattr(res, "rate_limit_info", None)
@@ -334,6 +389,7 @@ def create_app(
             project_id=pid,
             agent=agent,
             model=effective_model,
+            strength=effective_strength,
             phase=phase,
             delta_chars=d_chars,
             full_chars=f_chars,
@@ -353,6 +409,7 @@ def create_app(
                     f"{agent.upper()} did not answer ({phase}): {res.error or 'unknown error'}",
                     kind="error",
                     model=effective_model,
+                    strength=effective_strength,
                 )
             else:
                 msg = None
@@ -365,6 +422,7 @@ def create_app(
                 "score": None,
                 "is_fake": is_fake,
                 "error": res.error or "unknown error",
+                "model_override_active": _has_model_override(proj, agent),
             }
 
         formatted = f"{content_prefix}{_format_reply_text(res.text, is_fake)}"
@@ -374,6 +432,7 @@ def create_app(
             formatted,
             kind=phase,
             model=effective_model,
+            strength=effective_strength,
             first_word_ms=total_ms,
             total_ms=total_ms,
         )
@@ -475,26 +534,32 @@ def create_app(
         chat_seen = state["chat_last_seen_msg_id"]
         chat_sess = state["chat_session_id"]
         seen_up_to = max((m["id"] for m in all_msgs), default=chat_seen)
-        model = choose_model(agent, "chat", hint_text or proj["brief"])
-
-        if cancel_event and cancel_event.is_set():
-            return {"ok": False, "stopped": True, "agent": agent, "message": None, "text": "", "error": "stopped", "is_fake": False}
-
-        def run_one_shot(text: str, session: str = "", phase: str = "chat") -> RunResult:
-            token = work_cancel.set(cancel_event)
-            try:
-                return _invoke_runner(
-                    agent=agent, prompt=text, model=model, proj=proj,
-                    allow_edits=False, session_id=session, phase=phase,
-                )
-            finally:
-                work_cancel.reset(token)
-
         can_use_pool = (
             not use_tools
             and persistent_pool is not None
             and (agent != "gpt" or effective_gpt_mode == "codex" or custom_chat_pool_injected)
         )
+        model, effort = resolve_model_and_effort(
+            agent,
+            "chat",
+            hint_text or proj["brief"],
+            proj.get("model_prefs"),
+            catalog_cache.get_catalog(),
+            is_persistent_chat=can_use_pool,
+        )
+
+        if cancel_event and cancel_event.is_set():
+            return {"ok": False, "stopped": True, "agent": agent, "message": None, "text": "", "error": "stopped", "is_fake": False}
+
+        def run_one_shot(text: str, session: str = "", phase: str = "chat", shot_effort: str = effort) -> RunResult:
+            token = work_cancel.set(cancel_event)
+            try:
+                return _invoke_runner(
+                    agent=agent, prompt=text, model=model, proj=proj,
+                    allow_edits=False, session_id=session, phase=phase, effort=shot_effort,
+                )
+            finally:
+                work_cancel.reset(token)
 
         if can_use_pool and persistent_pool is not None:
             char_box = {"delta": 0, "full": 0}
@@ -522,11 +587,20 @@ def create_app(
                 return p
 
             def _fallback_one_shot(recap_prompt: str) -> AdapterResult:
-                fb = run_one_shot(recap_prompt)
+                fb_model, fb_effort = resolve_model_and_effort(
+                    agent,
+                    "chat",
+                    hint_text or proj["brief"],
+                    proj.get("model_prefs"),
+                    catalog_cache.get_catalog(),
+                    is_persistent_chat=False,
+                )
+                fb = run_one_shot(recap_prompt, shot_effort=fb_effort)
                 return AdapterResult(
                     ok=fb.ok,
                     text=fb.text,
-                    model=fb.model or model,
+                    model=fb.model or fb_model,
+                    strength=getattr(fb, "strength", "") or fb_effort,
                     usage={
                         "input_tokens": fb.input_tokens,
                         "cache_read_tokens": fb.cache_read_tokens,
@@ -545,6 +619,7 @@ def create_app(
                     project_id=pid,
                     agent=agent,
                     model=model,
+                    effort=effort,
                     prompt_builder=_build_chat_prompt,
                     work_dir=proj["folder"],
                     extra_dirs=proj["extra_folders"],
@@ -556,12 +631,13 @@ def create_app(
             finally:
                 store.update_project(pid, active_agent="", active_model="")
 
-            effective_model = "FAKE GPT" if cres.is_fake else (cres.model or model)
+            effective_model, effective_strength = _effective_model_and_strength(cres, model, effort, cres.is_fake)
             if cres.stopped or (cancel_event and cancel_event.is_set()):
                 store.log_turn(
                     project_id=pid,
                     agent=agent,
                     model=effective_model,
+                    strength=effective_strength,
                     phase="chat",
                     delta_chars=char_box["delta"],
                     full_chars=char_box["full"],
@@ -578,6 +654,7 @@ def create_app(
                 project_id=pid,
                 agent=agent,
                 model=effective_model,
+                strength=effective_strength,
                 phase="chat",
                 delta_chars=char_box["delta"],
                 full_chars=char_box["full"],
@@ -596,6 +673,7 @@ def create_app(
                     f"{agent.upper()} did not answer (chat): {cres.error or 'unknown error'}",
                     kind="error",
                     model=effective_model,
+                    strength=effective_strength,
                 )
                 return {
                     "ok": False,
@@ -606,6 +684,7 @@ def create_app(
                     "missing": [],
                     "is_fake": cres.is_fake,
                     "error": cres.error or "unknown error",
+                    "model_override_active": _has_model_override(proj, agent),
                 }
 
             formatted = _format_reply_text(cres.text, cres.is_fake)
@@ -615,6 +694,7 @@ def create_app(
                 formatted,
                 kind="chat",
                 model=effective_model,
+                strength=effective_strength,
                 first_word_ms=cres.first_word_ms,
                 total_ms=cres.total_ms,
             )
@@ -700,13 +780,14 @@ def create_app(
         elapsed_ms = max(1, int((time.perf_counter() - t0) * 1000))
         total_ms = res.duration_ms or elapsed_ms
         is_fake = bool(getattr(res, "is_fake", False))
-        effective_model = "FAKE GPT" if is_fake else (res.model or model)
+        effective_model, effective_strength = _effective_model_and_strength(res, model, effort, is_fake)
 
         if cancel_event and cancel_event.is_set():
             store.log_turn(
                 project_id=pid,
                 agent=agent,
                 model=effective_model,
+                strength=effective_strength,
                 phase="chat",
                 delta_chars=delta_chars,
                 full_chars=full_chars,
@@ -724,6 +805,7 @@ def create_app(
             project_id=pid,
             agent=agent,
             model=effective_model,
+            strength=effective_strength,
             phase="chat",
             delta_chars=delta_chars,
             full_chars=full_chars,
@@ -742,6 +824,7 @@ def create_app(
                 f"{agent.upper()} did not answer (chat): {res.error or 'unknown error'}",
                 kind="error",
                 model=effective_model,
+                strength=effective_strength,
             )
             return {
                 "ok": False,
@@ -752,6 +835,7 @@ def create_app(
                 "missing": [],
                 "is_fake": is_fake,
                 "error": res.error or "unknown error",
+                "model_override_active": _has_model_override(proj, agent),
             }
 
         formatted = _format_reply_text(res.text, is_fake)
@@ -761,6 +845,7 @@ def create_app(
             formatted,
             kind="chat",
             model=effective_model,
+            strength=effective_strength,
             first_word_ms=total_ms,
             total_ms=total_ms,
         )
@@ -867,6 +952,10 @@ def create_app(
             "gpt_mode": effective_gpt_mode,
         }
 
+    @app.get("/api/models")
+    def get_models() -> dict[str, Any]:
+        return catalog_cache.get_catalog()
+
     @app.get("/api/usage")
     def get_usage() -> dict[str, Any]:
         today = store.get_today_usage()
@@ -910,7 +999,7 @@ def create_app(
 
     @app.patch("/api/projects/{project_id}/settings")
     def update_project_settings(project_id: int, body: ProjectSettingsUpdate) -> dict[str, Any]:
-        require_project(project_id)
+        proj = require_project(project_id)
         updates: dict[str, Any] = {}
         for field_name, col_name, allowed in (
             ("planner", "role_planner", VALID_AGENTS),
@@ -928,8 +1017,32 @@ def create_app(
                 updates[col_name] = clean
         if body.auto_summary is not None:
             updates["auto_summary"] = 1 if body.auto_summary else 0
+
+        changed_model_agents: list[str] = []
+        if body.model_prefs is not None:
+            current_prefs = normalize_model_prefs(proj.get("model_prefs"))
+            merged = {ag: dict(current_prefs[ag]) for ag in VALID_AGENTS}
+            for ag, entry in body.model_prefs.items():
+                ag_key = str(ag).strip().lower()
+                if ag_key not in VALID_AGENTS or not isinstance(entry, dict):
+                    raise HTTPException(status_code=400, detail=f"Invalid model_prefs agent: {ag}")
+                new_model = str(entry.get("model") if "model" in entry else merged[ag_key]["model"]).strip() or "auto"
+                new_strength = str(entry.get("strength") if "strength" in entry else merged[ag_key]["strength"]).strip().lower() or "auto"
+                if new_strength != "auto" and new_strength not in STRENGTH_ORDER:
+                    raise HTTPException(status_code=400, detail=f"Invalid strength for {ag_key}: {new_strength}")
+                if (new_model, new_strength) != (merged[ag_key]["model"], merged[ag_key]["strength"]):
+                    merged[ag_key] = {"model": new_model, "strength": new_strength}
+                    changed_model_agents.append(ag_key)
+            updates["model_prefs"] = merged
+
         if updates:
             store.update_project(project_id, **updates)
+
+        # Restart ONLY the changed AI if idle (never interrupts an answer already running; active turn finishes cleanly).
+        if changed_model_agents and persistent_pool is not None:
+            for ag_key in changed_model_agents:
+                persistent_pool.reset_if_idle(project_id, ag_key)
+
         return {"state": project_state(project_id), "ok": True}
 
     @app.post("/api/projects/{project_id}/warm")
@@ -941,10 +1054,17 @@ def create_app(
         chosen = (proj.get("last_chat_target") or DEFAULT_CHAT_TARGET).strip().lower()
         if chosen not in VALID_AGENTS:
             return {"ok": True, "warmed": False}
-        model = choose_model(chosen, "chat", "hi")
+        model, effort = resolve_model_and_effort(
+            chosen,
+            "chat",
+            "hi",
+            proj.get("model_prefs"),
+            catalog_cache.get_catalog(),
+            is_persistent_chat=True,
+        )
         threading.Thread(
             target=persistent_pool.warm,
-            args=(project_id, chosen, model),
+            args=(project_id, chosen, model, effort),
             daemon=True,
         ).start()
         return {"ok": True, "warmed": True, "agent": chosen}
@@ -1266,6 +1386,7 @@ def create_app(
                             "ok": res["ok"],
                             "message": res["message"],
                             "error": res.get("error", ""),
+                            "model_override_active": bool(res.get("model_override_active")),
                         }
                     )
 

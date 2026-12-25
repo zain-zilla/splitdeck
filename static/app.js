@@ -8,6 +8,8 @@ let answeringAgents = new Set();
 let energyOpen = false;
 let mediaUpgraded = false;
 let lastUsageData = null;
+let modelCatalog = { claude: [], gemini: [], gpt: [], loading: false, loaded: false };
+let pickerAgent = null;
 
 const AGENT_META = {
   claude: { name: "Claude", color: "#ffb594" },
@@ -559,6 +561,214 @@ async function loadUsage() {
   }
 }
 
+const PLACEHOLDER_MODELS = new Set(["", "gemini-default", "gpt-default", "codex-default"]);
+const CLAUDE_AUTO_STRENGTHS = ["low", "medium", "high", "xhigh", "max"];
+const GEMINI_AUTO_STRENGTHS = ["low", "medium", "high", "xhigh", "max"];
+
+async function loadModels() {
+  try {
+    const data = await api("/api/models");
+    if (data && typeof data === "object") {
+      modelCatalog = {
+        claude: Array.isArray(data.claude) ? data.claude : [],
+        gemini: Array.isArray(data.gemini) ? data.gemini : [],
+        gpt: Array.isArray(data.gpt) ? data.gpt : [],
+        loading: Boolean(data.loading),
+        loaded: Boolean(data.loaded),
+      };
+      syncModelTriggers();
+      if (pickerAgent) populateModelPicker(pickerAgent);
+      if (modelCatalog.loading) {
+        setTimeout(loadModels, 1800);
+      }
+    }
+  } catch {
+    // non-fatal; picker still works with Auto + Claude aliases
+  }
+}
+
+function getAgentModelPref(agent) {
+  const prefs = currentState?.project?.model_prefs || {};
+  const entry = prefs[agent] || {};
+  return {
+    model: String(entry.model || "auto").trim() || "auto",
+    strength: String(entry.strength || "auto").trim().toLowerCase() || "auto",
+  };
+}
+
+function findCatalogModel(agent, modelId) {
+  const list = Array.isArray(modelCatalog[agent]) ? modelCatalog[agent] : [];
+  const low = String(modelId || "").toLowerCase();
+  return list.find((m) => String(m.id || "").toLowerCase() === low) || null;
+}
+
+function shortModelName(agent, modelId) {
+  if (!modelId || modelId === "auto") return "Auto";
+  const found = findCatalogModel(agent, modelId);
+  if (found && found.label) return found.label;
+  if (agent === "claude") {
+    const low = modelId.toLowerCase();
+    if (low === "haiku" || low.includes("haiku")) return "Haiku";
+    if (low === "sonnet" || low.includes("sonnet")) return "Sonnet";
+    if (low === "opus" || low.includes("opus")) return "Opus";
+    if (low === "fable" || low.includes("fable")) return "Fable";
+  }
+  return modelId;
+}
+
+function formatReportedModelLabel(agent, rawModel, rawStrength) {
+  const clean = String(rawModel || "").trim();
+  if (PLACEHOLDER_MODELS.has(clean.toLowerCase())) return "not reported";
+  let base = clean;
+  if (rawStrength && base.toLowerCase().endsWith("-" + rawStrength.toLowerCase())) {
+    base = base.slice(0, -(rawStrength.length + 1));
+  }
+  const found = findCatalogModel(agent, base);
+  if (found && found.label) return found.label;
+  return base;
+}
+
+function formatModelPrefPill(agent, pref) {
+  const m = pref.model || "auto";
+  const s = pref.strength || "auto";
+  if (m === "auto" && s === "auto") return "Auto";
+  const mLabel = m === "auto" ? "Auto" : shortModelName(agent, m);
+  return s === "auto" ? mLabel : `${mLabel} · ${s}`;
+}
+
+function syncModelTriggers() {
+  for (const ag of ["claude", "gemini", "gpt"]) {
+    const pref = getAgentModelPref(ag);
+    const text = formatModelPrefPill(ag, pref);
+    const isCustom = pref.model !== "auto" || pref.strength !== "auto";
+    document.querySelectorAll(`[data-model-picker="${ag}"]`).forEach((btn) => {
+      btn.textContent = text;
+      btn.classList.toggle("custom", isCustom);
+      btn.title = `${AGENT_META[ag].name} next message: ${text}`;
+    });
+  }
+}
+
+function allowedStrengthsForSelection(agent, selectedModel) {
+  if (selectedModel !== "auto") {
+    const found = findCatalogModel(agent, selectedModel);
+    if (found && Array.isArray(found.strengths)) {
+      if (found.strengths.length > 0) return found.strengths;
+      return agent === "gemini" ? GEMINI_AUTO_STRENGTHS : [];
+    }
+    if (agent === "claude") return CLAUDE_AUTO_STRENGTHS;
+    if (agent === "gemini") return GEMINI_AUTO_STRENGTHS;
+    return [];
+  }
+  if (agent === "claude") return CLAUDE_AUTO_STRENGTHS;
+  if (agent === "gemini") return GEMINI_AUTO_STRENGTHS;
+  if (agent === "gpt") {
+    const list = Array.isArray(modelCatalog.gpt) ? modelCatalog.gpt : [];
+    const def = list.find((m) => m.is_default) || list[0];
+    return def && Array.isArray(def.strengths) ? def.strengths : [];
+  }
+  return [];
+}
+
+function populateStrengthSelect(agent, selectedModel, preferredStrength) {
+  const sSel = el("pickerStrengthSelect");
+  if (!sSel) return;
+  const strengths = allowedStrengthsForSelection(agent, selectedModel);
+  sSel.replaceChildren();
+  const optAuto = document.createElement("option");
+  optAuto.value = "auto";
+  optAuto.textContent = "Auto";
+  sSel.appendChild(optAuto);
+  for (const st of strengths) {
+    const opt = document.createElement("option");
+    opt.value = st;
+    opt.textContent = st;
+    sSel.appendChild(opt);
+  }
+  if (preferredStrength && strengths.includes(preferredStrength)) {
+    sSel.value = preferredStrength;
+  } else {
+    sSel.value = "auto";
+  }
+}
+
+function populateModelPicker(agent) {
+  const title = el("modelPickerTitle");
+  const mSel = el("pickerModelSelect");
+  if (!title || !mSel) return;
+  const pref = getAgentModelPref(agent);
+  const pretty = AGENT_META[agent] ? AGENT_META[agent].name : agent;
+  title.textContent = `${pretty} · model & strength`;
+
+  const models = Array.isArray(modelCatalog[agent]) ? modelCatalog[agent] : [];
+  mSel.replaceChildren();
+  const optAuto = document.createElement("option");
+  optAuto.value = "auto";
+  optAuto.textContent = "Auto";
+  mSel.appendChild(optAuto);
+  const seen = new Set(["auto"]);
+  for (const m of models) {
+    if (!m || !m.id || seen.has(m.id)) continue;
+    seen.add(m.id);
+    const opt = document.createElement("option");
+    opt.value = m.id;
+    opt.textContent = m.label && m.label !== m.id ? `${m.label} (${m.id})` : m.id;
+    mSel.appendChild(opt);
+  }
+  if (pref.model !== "auto" && !seen.has(pref.model)) {
+    const optCustom = document.createElement("option");
+    optCustom.value = pref.model;
+    optCustom.textContent = pref.model;
+    mSel.appendChild(optCustom);
+  }
+  mSel.value = pref.model;
+  populateStrengthSelect(agent, mSel.value, pref.strength);
+}
+
+function openModelPicker(agent) {
+  if (!["claude", "gemini", "gpt"].includes(agent)) return;
+  closeDrawers();
+  setEnergyOpen(false);
+  pickerAgent = agent;
+  populateModelPicker(agent);
+  const panel = el("modelPickerPanel");
+  if (panel) {
+    panel.classList.add("open");
+    panel.setAttribute("aria-hidden", "false");
+  }
+  if (!modelCatalog.loaded && !modelCatalog.loading) {
+    loadModels();
+  }
+}
+
+function closeModelPicker() {
+  pickerAgent = null;
+  const panel = el("modelPickerPanel");
+  if (panel) {
+    panel.classList.remove("open");
+    panel.setAttribute("aria-hidden", "true");
+  }
+}
+
+async function saveAgentModelPref(agent, model, strength) {
+  if (!currentProjectId || !["claude", "gemini", "gpt"].includes(agent)) return;
+  const view = selection;
+  try {
+    const r = await api(`/api/projects/${currentProjectId}/settings`, {
+      method: "PATCH",
+      body: JSON.stringify({ model_prefs: { [agent]: { model, strength } } }),
+    });
+    if (view !== selection) return;
+    if (r.state) {
+      currentState = r.state;
+      renderState();
+    }
+    closeModelPicker();
+  } catch (e) {
+    if (view === selection) showRoundNotice(e.message);
+  }
+}
+
 async function loadProjects() {
   const projects = await api("/api/projects");
   const list = el("projectList");
@@ -664,16 +874,29 @@ function createMessageElement(m) {
   badges.appendChild(nameEl);
 
   const isFake = (m.model || "").toUpperCase() === "FAKE GPT" || (m.content || "").includes("[FAKE GPT]");
+  const isAiSender = ["claude", "gemini", "gpt"].includes(m.sender);
   if (m.kind && !["chat", "speaker_summary"].includes(m.kind)) {
     const kindSpan = document.createElement("span");
     kindSpan.className = "badge";
     kindSpan.textContent = m.kind;
     badges.appendChild(kindSpan);
   }
-  if (m.model && !isFake) {
+  if (isAiSender && !isFake) {
+    const rawModel = String(m.model || "").trim();
+    const rawStrength = String(m.strength || "").trim().toLowerCase();
+    const modelLabel = formatReportedModelLabel(m.sender, rawModel, rawStrength);
+    const metaText = rawStrength ? `${modelLabel} · ${rawStrength}` : modelLabel;
+    const modelSpan = document.createElement("span");
+    modelSpan.className = "msg-time msg-model-meta";
+    modelSpan.textContent = metaText;
+    if (rawModel && !PLACEHOLDER_MODELS.has(rawModel.toLowerCase())) {
+      modelSpan.title = rawStrength ? `${rawModel} (${rawStrength})` : rawModel;
+    }
+    badges.appendChild(modelSpan);
+  } else if (m.model && !isFake && !PLACEHOLDER_MODELS.has(String(m.model).trim().toLowerCase())) {
     const modelSpan = document.createElement("span");
     modelSpan.className = "msg-time";
-    modelSpan.textContent = m.model;
+    modelSpan.textContent = m.strength ? `${m.model} · ${m.strength}` : m.model;
     badges.appendChild(modelSpan);
   }
   if (isFake) {
@@ -710,6 +933,27 @@ function createMessageElement(m) {
 
   article.appendChild(head);
   article.appendChild(body);
+
+  if (m.kind === "error") {
+    const errMatch = String(m.content || "").match(/^(CLAUDE|GEMINI|GPT)\s+did not answer/i);
+    if (errMatch) {
+      const failedAg = errMatch[1].toLowerCase();
+      const pref = getAgentModelPref(failedAg);
+      if (pref.model !== "auto" || pref.strength !== "auto") {
+        const actions = document.createElement("div");
+        actions.className = "msg-error-actions";
+        const btnBack = document.createElement("button");
+        btnBack.type = "button";
+        btnBack.className = "d plate drawer-close";
+        btnBack.dataset.backToAuto = failedAg;
+        btnBack.textContent = "Back to Auto";
+        btnBack.onclick = () => saveAgentModelPref(failedAg, "auto", "auto");
+        actions.appendChild(btnBack);
+        article.appendChild(actions);
+      }
+    }
+  }
+
   return article;
 }
 
@@ -961,6 +1205,7 @@ function renderState(opts = {}) {
   }
   el("chkAutoSummary").checked = project.auto_summary !== 0 && project.auto_summary !== false;
   syncOrbStates();
+  syncModelTriggers();
 
   // Roles + Speaker bar inside Control room
   el("rolesBar").style.display = "flex";
@@ -1312,6 +1557,33 @@ document.querySelectorAll("[data-orb-target]").forEach((btn) => {
   btn.onclick = () => pickTarget(btn.dataset.orbTarget);
 });
 
+document.querySelectorAll("[data-model-picker]").forEach((btn) => {
+  btn.onclick = (ev) => {
+    ev.stopPropagation();
+    openModelPicker(btn.dataset.modelPicker);
+  };
+});
+
+if (el("btnCloseModelPicker")) el("btnCloseModelPicker").onclick = closeModelPicker;
+if (el("pickerModelSelect")) {
+  el("pickerModelSelect").onchange = () => {
+    if (!pickerAgent) return;
+    populateStrengthSelect(pickerAgent, el("pickerModelSelect").value, el("pickerStrengthSelect").value);
+  };
+}
+if (el("btnPickerSave")) {
+  el("btnPickerSave").onclick = () => {
+    if (!pickerAgent) return;
+    saveAgentModelPref(pickerAgent, el("pickerModelSelect").value, el("pickerStrengthSelect").value);
+  };
+}
+if (el("btnPickerResetAuto")) {
+  el("btnPickerResetAuto").onclick = () => {
+    if (!pickerAgent) return;
+    saveAgentModelPref(pickerAgent, "auto", "auto");
+  };
+}
+
 el("chatTarget").onchange = () => pickTarget(el("chatTarget").value);
 
 for (const id of ["rolePlanner", "roleBuilder", "roleChecker1", "roleChecker2", "roleSpeaker", "chkAutoSummary"]) {
@@ -1376,6 +1648,7 @@ document.addEventListener("keydown", (ev) => {
   if (ev.key === "Escape") {
     closeDrawers();
     setEnergyOpen(false);
+    closeModelPicker();
     return;
   }
   const tag = (ev.target && ev.target.tagName) || "";
@@ -1392,6 +1665,7 @@ syncMediaMotion();
 syncOrbStates();
 loadHealth();
 loadUsage();
+loadModels();
 loadProjects();
 
 const upgradeMedia = () => {

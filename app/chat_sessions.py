@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from collections import deque
 import re
+import inspect
 import json
 import os
 import queue
@@ -42,6 +43,7 @@ class ChatTurnResult:
     ok: bool
     text: str
     model: str
+    strength: str = ""
     usage: dict[str, int] = field(default_factory=empty_usage)
     session_id: str = ""
     first_word_ms: int | None = None
@@ -125,9 +127,11 @@ class ClaudeChatWorker:
     --verbose --include-partial-messages --safe-mode --strict-mcp-config --tools ""`).
     """
 
-    def __init__(self, model: str, system_prompt: str, job: WindowsJobObject | None = None) -> None:
+    def __init__(self, model: str, system_prompt: str, job: WindowsJobObject | None = None, *, effort: str = "") -> None:
         self.agent = "claude"
         self.model = model or "haiku"
+        self.effort = (effort or "").strip().lower()
+        self._reported_model = ""
         self.system_prompt = system_prompt
         self._job = job
         self._proc: subprocess.Popen[str] | None = None
@@ -166,6 +170,8 @@ class ClaudeChatWorker:
         ]
         if self.model:
             cmd.extend(["--model", self.model])
+        if self.effort:
+            cmd.extend(["--effort", self.effort])
         self._line_q = queue.Queue()
         self._proc = subprocess.Popen(cmd, **_popen_kwargs(self._ro_dir))
         self._errors = _drain_errors(self._proc)
@@ -253,6 +259,12 @@ class ClaudeChatWorker:
             if not isinstance(ev, dict):
                 continue
             et = ev.get("type")
+            if et == "system" and ev.get("model"):
+                self._reported_model = str(ev["model"])
+            elif et == "assistant":
+                msg = ev.get("message")
+                if isinstance(msg, dict) and msg.get("model"):
+                    self._reported_model = str(msg["model"])
             if et == "rate_limit_event":
                 rate_limit_event = {
                     "written_at": ev.get("written_at"),
@@ -266,12 +278,18 @@ class ClaudeChatWorker:
                 if on_delta:
                     on_delta(chunk)
             if et == "result":
+                mu = ev.get("modelUsage")
+                if isinstance(mu, dict) and mu:
+                    self._reported_model = str(next(iter(mu.keys())))
+                elif ev.get("model"):
+                    self._reported_model = str(ev["model"])
                 if ev.get("is_error"):
                     err_txt = str(ev.get("result") or "claude returned error").strip()
                     return ChatTurnResult(
                         ok=False,
                         text="",
-                        model=self.model,
+                        model=self._reported_model or self.model,
+                        strength=self.effort,
                         error=err_txt[:400],
                         rate_limit_info=rate_limit_event,
                         total_ms=int((time.perf_counter() - t0) * 1000),
@@ -289,7 +307,8 @@ class ClaudeChatWorker:
                 return ChatTurnResult(
                     ok=bool(final_text),
                     text=final_text,
-                    model=self.model,
+                    model=self._reported_model or self.model,
+                    strength=self.effort,
                     usage=usage,
                     session_id=session_id,
                     first_word_ms=first_ms,
@@ -314,9 +333,11 @@ class CodexChatWorker:
     Streams `item/agentMessage/delta` and supports clean `turn/interrupt` on Stop.
     """
 
-    def __init__(self, model: str, system_prompt: str, job: WindowsJobObject | None = None) -> None:
+    def __init__(self, model: str, system_prompt: str, job: WindowsJobObject | None = None, *, effort: str = "") -> None:
         self.agent = "gpt"
         self.model = model or "gpt-default"
+        self.effort = (effort or "low").strip().lower()
+        self._reported_model = ""
         self.system_prompt = system_prompt
         self._job = job
         self._proc: subprocess.Popen[str] | None = None
@@ -404,6 +425,7 @@ class CodexChatWorker:
                 raise RuntimeError("GPT not connected — please sign in with ChatGPT (`codex login`).")
             raise RuntimeError(msg)
         self._thread_id = str(tid)
+        self._reported_model = str(res.get("model") or (res.get("thread") or {}).get("model") or "").strip()
 
     def _wait_response(self, target_id: int, timeout_sec: float) -> dict[str, Any] | None:
         deadline = time.perf_counter() + timeout_sec
@@ -445,7 +467,7 @@ class CodexChatWorker:
                 "params": {
                     "threadId": self._thread_id,
                     "input": [{"type": "text", "text": prompt}],
-                    "effort": "low",
+                    "effort": self.effort or "low",
                 },
             }
         )
@@ -561,12 +583,14 @@ class CodexChatWorker:
                     first_ms = max(1, int((time.perf_counter() - t0) * 1000))
                 turn_obj = params.get("turn") or {}
                 status = str(turn_obj.get("status") or "").lower()
+                reported_m = self._reported_model or ("" if self.model in ("gpt-default", "codex-default") else self.model)
                 if status == "failed":
                     err_m = str((turn_obj.get("error") or {}).get("message") or "codex turn failed")
                     return ChatTurnResult(
                         ok=False,
                         text="",
-                        model=self.model,
+                        model=reported_m,
+                        strength=self.effort or "low",
                         usage=usage,
                         error=err_m[:400],
                         total_ms=int((time.perf_counter() - t0) * 1000),
@@ -574,7 +598,8 @@ class CodexChatWorker:
                 return ChatTurnResult(
                     ok=bool(text),
                     text=text,
-                    model=self.model,
+                    model=reported_m,
+                    strength=self.effort or "low",
                     usage=usage,
                     session_id=self._thread_id or "",
                     first_word_ms=first_ms,
@@ -600,9 +625,16 @@ class GeminiChatWorker:
     read-only chat worker streaming `step_update.text_delta` chunks.
     """
 
-    def __init__(self, model: str, system_prompt: str, job: WindowsJobObject | None = None) -> None:
+    def __init__(self, model: str, system_prompt: str, job: WindowsJobObject | None = None, *, effort: str = "") -> None:
         self.agent = "gemini"
         self.model = model or "gemini-default"
+        self.effort = (effort or "").strip().lower()
+        self._reported_model = ""
+        self._slug_strength = ""
+        for suf in ("-low", "-medium", "-high", "-xhigh", "-max"):
+            if self.model.lower().endswith(suf):
+                self._slug_strength = suf[1:]
+                break
         self.system_prompt = system_prompt
         self._job = job
         self._proc: subprocess.Popen[str] | None = None
@@ -632,6 +664,8 @@ class GeminiChatWorker:
         ]
         if self.model and self.model != "gemini-default":
             cmd.extend(["--model", self.model])
+        if self.effort and not self._slug_strength:
+            cmd.extend(["--effort", self.effort])
         self._line_q = queue.Queue()
         self._conv_id = ""
         self._proc = subprocess.Popen(cmd, **_popen_kwargs(self._ro_dir))
@@ -717,10 +751,15 @@ class GeminiChatWorker:
                 continue
 
             et = ev.get("event")
-            if et == "init" and ev.get("conversation_id"):
-                self._conv_id = str(ev["conversation_id"])
+            if et == "init":
+                if ev.get("conversation_id"):
+                    self._conv_id = str(ev["conversation_id"])
+                if ev.get("model"):
+                    self._reported_model = str(ev["model"])
             elif et == "step_update":
                 su = ev.get("step_update") or {}
+                if su.get("model"):
+                    self._reported_model = str(su["model"])
                 if su.get("step_type") == "agent_response":
                     delta = su.get("text_delta")
                     if isinstance(delta, str) and delta:
@@ -740,13 +779,18 @@ class GeminiChatWorker:
                 res = ev.get("result") or {}
                 if res.get("conversation_id"):
                     self._conv_id = str(res["conversation_id"])
+                if res.get("model"):
+                    self._reported_model = str(res["model"])
+                reported_m = self._reported_model or ("" if self.model == "gemini-default" else self.model)
+                reported_s = self._slug_strength or self.effort
                 status = str(res.get("status") or "").upper()
                 if status and status != "SUCCESS":
                     err_m = str(res.get("error") or res.get("response") or f"agy status {status}")
                     return ChatTurnResult(
                         ok=False,
                         text="",
-                        model=self.model,
+                        model=reported_m,
+                        strength=reported_s,
                         error=err_m[:400],
                         total_ms=int((time.perf_counter() - t0) * 1000),
                     )
@@ -756,7 +800,8 @@ class GeminiChatWorker:
                 return ChatTurnResult(
                     ok=bool(text),
                     text=text,
-                    model=self.model,
+                    model=reported_m,
+                    strength=reported_s,
                     usage=usage,
                     session_id=self._conv_id,
                     first_word_ms=first_ms,
@@ -780,6 +825,7 @@ class _PoolEntry:
     worker: PersistentChatWorker
     model: str
     last_used: float
+    effort: str = ""
     has_completed_turn: bool = False
 
 
@@ -815,15 +861,15 @@ class ChatSessionPool:
             t = threading.Thread(target=self._reaper_loop, args=(interval,), daemon=True)
             t.start()
 
-    def _default_factory(self, agent: str, model: str, system_prompt: str) -> PersistentChatWorker:
+    def _default_factory(self, agent: str, model: str, system_prompt: str, effort: str = "") -> PersistentChatWorker:
         if agent == "claude":
-            return ClaudeChatWorker(model=model, system_prompt=system_prompt, job=self._job)
+            return ClaudeChatWorker(model=model, system_prompt=system_prompt, job=self._job, effort=effort)
         if agent == "gpt":
             if self.gpt_mode != "codex":
                 raise RuntimeError("FakeGPT uses one-shot adapter")
-            return CodexChatWorker(model=model, system_prompt=system_prompt, job=self._job)
+            return CodexChatWorker(model=model, system_prompt=system_prompt, job=self._job, effort=effort)
         if agent == "gemini":
-            return GeminiChatWorker(model=model, system_prompt=system_prompt, job=self._job)
+            return GeminiChatWorker(model=model, system_prompt=system_prompt, job=self._job, effort=effort)
         raise RuntimeError(f"Unknown chat agent: {agent}")
 
     def _reaper_loop(self, interval: float) -> None:
@@ -849,8 +895,21 @@ class ChatSessionPool:
         with self._pool_lock:
             return self._locks.setdefault((project_id, agent), threading.Lock())
 
-    def _start(self, agent: str, model: str) -> PersistentChatWorker:
-        worker = self._worker_factory(agent, model, QUICK_CHAT_SYSTEM_PROMPT)
+    def _start(self, agent: str, model: str, effort: str = "") -> PersistentChatWorker:
+        try:
+            sig = inspect.signature(self._worker_factory)
+            params = list(sig.parameters.values())
+            accepts_effort = (
+                "effort" in sig.parameters
+                or len(params) >= 4
+                or any(p.kind in (inspect.Parameter.VAR_POSITIONAL, inspect.Parameter.VAR_KEYWORD) for p in params)
+            )
+        except (TypeError, ValueError):
+            accepts_effort = False
+        if accepts_effort:
+            worker = self._worker_factory(agent, model, QUICK_CHAT_SYSTEM_PROMPT, effort)
+        else:
+            worker = self._worker_factory(agent, model, QUICK_CHAT_SYSTEM_PROMPT)
         try:
             worker.start()
             return worker
@@ -858,26 +917,26 @@ class ChatSessionPool:
             worker.close()
             raise
 
-    def warm(self, project_id: int, agent: str, model: str) -> bool:
+    def warm(self, project_id: int, agent: str, model: str, effort: str = "") -> bool:
         lock = self._lock_for(project_id, agent)
         if not lock.acquire(blocking=False):
             return False  # Never interrupt a turn or another warm-up.
         try:
-            return self._warm(project_id, agent, model)
+            return self._warm(project_id, agent, model, effort=effort)
         finally:
             lock.release()
 
-    def summarise(self, agent: str, model: str, prompt: str, cancel_event: threading.Event) -> ChatTurnResult:
+    def summarise(self, agent: str, model: str, prompt: str, cancel_event: threading.Event, effort: str = "") -> ChatTurnResult:
         """One isolated lightweight conversation, never the project's chat worker."""
         if self._closed or cancel_event.is_set():
             return ChatTurnResult(ok=False, text="", model=model, stopped=True)
-        worker = self._start(agent, model)
+        worker = self._start(agent, model, effort=effort)
         try:
             return worker.send_turn(prompt, cancel_event=cancel_event)
         finally:
             worker.close()
 
-    def _warm(self, project_id: int, agent: str, model: str) -> bool:
+    def _warm(self, project_id: int, agent: str, model: str, effort: str = "") -> bool:
         """
         Pre-starts ONLY the single chosen AI worker for a project WITHOUT sending any message or using any tokens.
         """
@@ -888,11 +947,11 @@ class ChatSessionPool:
         key = (project_id, agent)
         with self._pool_lock:
             existing = self._entries.get(key)
-            if existing and existing.model == model and existing.worker.is_alive():
+            if existing and existing.model == model and existing.effort == effort and existing.worker.is_alive():
                 existing.last_used = time.monotonic()
                 return True
         try:
-            worker = self._start(agent, model)
+            worker = self._start(agent, model, effort=effort)
         except Exception:
             return False
         old_worker: PersistentChatWorker | None = None
@@ -906,6 +965,7 @@ class ChatSessionPool:
                 self._entries[key] = _PoolEntry(
                     worker=worker,
                     model=model,
+                    effort=effort,
                     last_used=time.monotonic(),
                     has_completed_turn=False,
                 )
@@ -923,6 +983,7 @@ class ChatSessionPool:
         model: str,
         prompt_builder: Callable[[bool], str],
         *,
+        effort: str = "",
         work_dir: str,
         extra_dirs: list[str] | None = None,
         project_folder: str | None = None,
@@ -932,8 +993,9 @@ class ChatSessionPool:
     ) -> ChatTurnResult:
         with self._lock_for(project_id, agent):
             if self._closed or (cancel_event and cancel_event.is_set()):
-                return ChatTurnResult(ok=False, text="", model=model, stopped=True)
+                return ChatTurnResult(ok=False, text="", model=model, strength=effort, stopped=True)
             return self._send_locked(project_id, agent, model, prompt_builder,
+                effort=effort,
                 work_dir=work_dir, extra_dirs=extra_dirs, project_folder=project_folder,
                 on_delta=on_delta, cancel_event=cancel_event, fallback_fn=fallback_fn)
 
@@ -944,6 +1006,7 @@ class ChatSessionPool:
         model: str,
         prompt_builder: Callable[[bool], str],
         *,
+        effort: str = "",
         work_dir: str,
         extra_dirs: list[str] | None = None,
         project_folder: str | None = None,
@@ -959,7 +1022,7 @@ class ChatSessionPool:
             project_folder=project_folder,
         )
         if pre_err:
-            return ChatTurnResult(ok=False, text="", model=model, error=pre_err)
+            return ChatTurnResult(ok=False, text="", model=model, strength=effort, error=pre_err)
 
         key = (project_id, agent)
         entry: _PoolEntry | None = None
@@ -967,7 +1030,7 @@ class ChatSessionPool:
 
         with self._pool_lock:
             cur = self._entries.get(key)
-            if cur and cur.model == model and cur.worker.is_alive():
+            if cur and cur.model == model and cur.effort == effort and cur.worker.is_alive():
                 entry = cur
             else:
                 if cur:
@@ -980,7 +1043,7 @@ class ChatSessionPool:
             except Exception:
                 pass
 
-        # A fresh worker (never completed a turn yet, or restarted after death/Stop/model change) ALWAYS needs DB recap!
+        # A fresh worker (never completed a turn yet, or restarted after death/Stop/model/strength change) ALWAYS needs DB recap!
         needs_recap = entry is None or not entry.has_completed_turn
         prompt = prompt_builder(needs_recap)
 
@@ -992,25 +1055,27 @@ class ChatSessionPool:
             project_folder=project_folder,
         )
         if guard_err:
-            return ChatTurnResult(ok=False, text="", model=model, error=guard_err)
+            return ChatTurnResult(ok=False, text="", model=model, strength=effort, error=guard_err)
 
         # 3. Ensure live worker (or fall back cleanly to one-shot if keeping open fails)
         if entry is None:
             try:
-                worker = self._start(agent, model)
-                entry = _PoolEntry(worker=worker, model=model, last_used=time.monotonic(), has_completed_turn=False)
+                worker = self._start(agent, model, effort=effort)
+                entry = _PoolEntry(worker=worker, model=model, effort=effort, last_used=time.monotonic(), has_completed_turn=False)
                 with self._pool_lock:
                     if self._closed:
                         worker.close()
-                        return ChatTurnResult(ok=False, text="", model=model, stopped=True)
+                        return ChatTurnResult(ok=False, text="", model=model, strength=effort, stopped=True)
                     self._entries[key] = entry
             except Exception as exc:
-                return self._run_fallback(prompt_builder, model, str(exc), fallback_fn, cancel_event)
+                return self._run_fallback(prompt_builder, model, str(exc), fallback_fn, cancel_event, effort=effort)
 
         entry.last_used = time.monotonic()
         try:
             res = entry.worker.send_turn(prompt, on_delta=on_delta, cancel_event=cancel_event)
             res.used_recap = needs_recap
+            if not res.strength and effort:
+                res.strength = effort
             if res.stopped:
                 self.reset(project_id, agent)
                 return res
@@ -1022,13 +1087,14 @@ class ChatSessionPool:
             err_msg = res.error or f"{agent} persistent worker failed"
             self.reset(project_id, agent)
             if fallback_fn is not None:
-                return self._run_fallback(prompt_builder, model, err_msg, fallback_fn, cancel_event)
+                return self._run_fallback(prompt_builder, model, err_msg, fallback_fn, cancel_event, effort=effort)
             return res
         except Exception as exc:
             self.reset(project_id, agent)
-            return self._run_fallback(prompt_builder, model, str(exc), fallback_fn, cancel_event)
+            return self._run_fallback(prompt_builder, model, str(exc), fallback_fn, cancel_event, effort=effort)
         finally:
             entry.last_used = time.monotonic()
+
     def _run_fallback(
         self,
         prompt_builder: Callable[[bool], str],
@@ -1036,21 +1102,24 @@ class ChatSessionPool:
         reason: str,
         fallback_fn: Callable[[str], AdapterResult] | None,
         cancel_event: threading.Event | None,
+        *,
+        effort: str = "",
     ) -> ChatTurnResult:
         if cancel_event and cancel_event.is_set():
-            return ChatTurnResult(ok=False, text="", model=model, stopped=True)
+            return ChatTurnResult(ok=False, text="", model=model, strength=effort, stopped=True)
         if fallback_fn is None:
-            return ChatTurnResult(ok=False, text="", model=model, error=reason)
+            return ChatTurnResult(ok=False, text="", model=model, strength=effort, error=reason)
         recap_prompt = prompt_builder(True)
         t0 = time.perf_counter()
         fb = fallback_fn(recap_prompt)
         ms = max(1, int((time.perf_counter() - t0) * 1000))
         if cancel_event and cancel_event.is_set():
-            return ChatTurnResult(ok=False, text="", model=model, stopped=True, total_ms=ms)
+            return ChatTurnResult(ok=False, text="", model=model, strength=effort, stopped=True, total_ms=ms)
         return ChatTurnResult(
             ok=fb.ok,
             text=fb.text,
             model=fb.model or model,
+            strength=getattr(fb, "strength", "") or effort,
             usage=dict(fb.usage or empty_usage()),
             session_id=fb.session_id,
             first_word_ms=ms if fb.ok else None,
@@ -1060,6 +1129,17 @@ class ChatSessionPool:
             rate_limit_info=getattr(fb, "rate_limit_info", None),
             used_recap=True,
         )
+
+    def reset_if_idle(self, project_id: int, agent: str) -> bool:
+        """Restarts ONLY this AI's idle worker immediately without touching an answer already running."""
+        lock = self._lock_for(project_id, agent)
+        if not lock.acquire(blocking=False):
+            return False
+        try:
+            self.reset(project_id, agent)
+            return True
+        finally:
+            lock.release()
 
     def reset(self, project_id: int, agent: str | None = None) -> None:
         to_close: list[PersistentChatWorker] = []

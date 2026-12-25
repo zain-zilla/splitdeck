@@ -3,6 +3,7 @@ from __future__ import annotations
 import threading
 from contextvars import ContextVar
 from app.win_job import TurnTree, reap_process_tree
+import inspect
 import json
 import os
 import shutil
@@ -98,6 +99,7 @@ class AdapterResult:
     text: str
     usage: dict[str, int] = field(default_factory=empty_usage)
     model: str = ""
+    strength: str = ""
     session_id: str = ""
     duration_ms: int = 0
     error: str = ""
@@ -110,6 +112,7 @@ class AdapterResult:
             "text": self.text,
             "usage": dict(self.usage),
             "model": self.model,
+            "strength": self.strength,
             "session_id": self.session_id,
             "duration_ms": self.duration_ms,
             "error": self.error,
@@ -199,6 +202,7 @@ class GuardedAdapter:
         extra_dirs: list[str] | None = None,
         timeout_sec: int = 300,
         project_folder: str | None = None,
+        effort: str = "",
     ) -> AdapterResult:
         guard_err = check_adapter_guards(
             prompt=prompt,
@@ -212,20 +216,31 @@ class GuardedAdapter:
                 text="",
                 usage=empty_usage(),
                 model=model or self.name,
+                strength=effort,
                 session_id=session_id,
                 error=guard_err,
                 is_fake=self.is_fake,
             )
-        return self.inner.send(
-            prompt=prompt,
-            role=role,
-            mode=mode,
-            model=model,
-            work_dir=work_dir,
-            session_id=session_id,
-            extra_dirs=extra_dirs,
-            timeout_sec=timeout_sec,
-        )
+        kwargs: dict[str, Any] = {
+            "prompt": prompt,
+            "role": role,
+            "mode": mode,
+            "model": model,
+            "work_dir": work_dir,
+            "session_id": session_id,
+            "extra_dirs": extra_dirs,
+            "timeout_sec": timeout_sec,
+        }
+        target_fn = getattr(self.inner.send, "_mock_wraps", None) or self.inner.send
+        try:
+            sig = inspect.signature(target_fn)
+            if "effort" in sig.parameters or (
+                effort and any(p.kind == inspect.Parameter.VAR_KEYWORD for p in sig.parameters.values())
+            ):
+                kwargs["effort"] = effort
+        except (TypeError, ValueError):
+            pass
+        return self.inner.send(**kwargs)
 
 
 class ClaudeAdapter:
@@ -245,10 +260,11 @@ class ClaudeAdapter:
         session_id: str = "",
         extra_dirs: list[str] | None = None,
         timeout_sec: int = 300,
+        effort: str = "",
     ) -> AdapterResult:
         exe = shutil.which("claude")
         if not exe:
-            return AdapterResult(ok=False, text="", model=model, error="claude CLI not found on PATH")
+            return AdapterResult(ok=False, text="", model=model, strength=effort, error="claude CLI not found on PATH")
 
         allow_edits = mode == "write"
         perm = "acceptEdits" if allow_edits else "plan"
@@ -264,6 +280,8 @@ class ClaudeAdapter:
         ]
         if model:
             cmd.extend(["--model", model])
+        if effort:
+            cmd.extend(["--effort", effort])
         if session_id:
             cmd.extend(["--resume", session_id])
         for d in extra_dirs or []:
@@ -289,6 +307,7 @@ class ClaudeAdapter:
                 ok=False,
                 text="",
                 model=model,
+                strength=effort,
                 duration_ms=int((time.perf_counter() - started) * 1000),
                 error=f"claude timed out after {timeout_sec}s",
             )
@@ -298,19 +317,28 @@ class ClaudeAdapter:
                 ok=False,
                 text=proc.stdout.strip(),
                 model=model,
+                strength=effort,
                 duration_ms=ms,
                 error=f"claude exit {proc.returncode}: {(proc.stderr or proc.stdout).strip()[:400]}",
             )
 
         raw = proc.stdout.strip()
-        return self._parse_claude_output(raw, model=model, session_id=session_id, duration_ms=ms)
+        return self._parse_claude_output(raw, model=model, session_id=session_id, duration_ms=ms, effort=effort)
 
     @staticmethod
-    def _parse_claude_output(raw: str, *, model: str, session_id: str, duration_ms: int) -> AdapterResult:
-        # 1. Try stream-json (JSONL) first; capture passive rate_limit_event if present.
+    def _parse_claude_output(
+        raw: str,
+        *,
+        model: str,
+        session_id: str,
+        duration_ms: int,
+        effort: str = "",
+    ) -> AdapterResult:
+        # 1. Try stream-json (JSONL) first; capture passive rate_limit_event and real reported model if present.
         result_event: dict[str, Any] | None = None
         rate_limit_event: dict[str, Any] | None = None
         assistant_texts: list[str] = []
+        reported_model = ""
         parsed_any = False
 
         for line in raw.splitlines():
@@ -325,7 +353,9 @@ class ClaudeAdapter:
                 continue
             parsed_any = True
             ev_type = ev.get("type")
-            if ev_type == "rate_limit_event":
+            if ev_type == "system" and ev.get("model"):
+                reported_model = str(ev["model"])
+            elif ev_type == "rate_limit_event":
                 # Keep only quota fields (no uuid/session_id/tokens)
                 rate_limit_event = {
                     "written_at": ev.get("written_at"),
@@ -333,12 +363,20 @@ class ClaudeAdapter:
                 }
             elif ev_type == "result" or ("result" in ev and ev_type is None):
                 result_event = ev
+                mu = ev.get("modelUsage")
+                if isinstance(mu, dict) and mu:
+                    reported_model = str(next(iter(mu.keys())))
+                elif ev.get("model"):
+                    reported_model = str(ev["model"])
             elif ev_type == "assistant":
                 msg = ev.get("message") or {}
+                if isinstance(msg, dict) and msg.get("model"):
+                    reported_model = str(msg["model"])
                 for blk in (msg.get("content") or []):
                     if isinstance(blk, dict) and blk.get("type") == "text" and blk.get("text"):
                         assistant_texts.append(str(blk["text"]).strip())
 
+        effective_model = reported_model or model
         if result_event is not None:
             usage = result_event.get("usage") or {}
             text = str(result_event.get("result") or "").strip() or "\n".join(assistant_texts).strip()
@@ -350,7 +388,8 @@ class ClaudeAdapter:
                     "cache_read_tokens": int(usage.get("cache_read_input_tokens") or 0),
                     "output_tokens": int(usage.get("output_tokens") or 0),
                 },
-                model=model,
+                model=effective_model,
+                strength=effort,
                 session_id=str(result_event.get("session_id") or session_id),
                 duration_ms=duration_ms,
                 rate_limit_info=rate_limit_event,
@@ -361,6 +400,8 @@ class ClaudeAdapter:
             data = json.loads(raw)
             if isinstance(data, dict):
                 usage = data.get("usage") or {}
+                mu = data.get("modelUsage")
+                fb_model = str(next(iter(mu.keys()))) if isinstance(mu, dict) and mu else str(data.get("model") or effective_model)
                 return AdapterResult(
                     ok=True,
                     text=str(data.get("result") or "").strip(),
@@ -369,7 +410,8 @@ class ClaudeAdapter:
                         "cache_read_tokens": int(usage.get("cache_read_input_tokens") or 0),
                         "output_tokens": int(usage.get("output_tokens") or 0),
                     },
-                    model=model,
+                    model=fb_model,
+                    strength=effort,
                     session_id=str(data.get("session_id") or session_id),
                     duration_ms=duration_ms,
                     rate_limit_info=rate_limit_event,
@@ -381,7 +423,8 @@ class ClaudeAdapter:
             return AdapterResult(
                 ok=True,
                 text="\n".join(assistant_texts).strip(),
-                model=model,
+                model=effective_model,
+                strength=effort,
                 session_id=session_id,
                 duration_ms=duration_ms,
                 rate_limit_info=rate_limit_event,
@@ -389,7 +432,8 @@ class ClaudeAdapter:
         return AdapterResult(
             ok=bool(raw),
             text=raw,
-            model=model,
+            model=effective_model,
+            strength=effort,
             session_id=session_id,
             duration_ms=duration_ms,
             rate_limit_info=rate_limit_event,
@@ -413,22 +457,33 @@ class GeminiAdapter:
         session_id: str = "",
         extra_dirs: list[str] | None = None,
         timeout_sec: int = 300,
+        effort: str = "",
     ) -> AdapterResult:
         exe = shutil.which("agy")
         if not exe:
-            return AdapterResult(ok=False, text="", model=model, error="agy (Antigravity CLI) not found on PATH")
+            return AdapterResult(ok=False, text="", model=model, strength=effort, error="agy (Antigravity CLI) not found on PATH")
 
         # Important: agy ignores stdin when -p is passed, so we NEVER pass -p here.
         allow_edits = mode == "write"
         agy_mode = "accept-edits" if allow_edits else "plan"
         cmd = [exe, "--mode", agy_mode, "--disable-slash-commands", "--output-format", "text"]
+        slug_strength = ""
         if model and model != "gemini-default":
             cmd.extend(["--model", model])
+            for suf in ("-low", "-medium", "-high", "-xhigh", "-max"):
+                if model.lower().endswith(suf):
+                    slug_strength = suf[1:]
+                    break
+        if effort and not slug_strength:
+            cmd.extend(["--effort", effort])
         if session_id:
             cmd.extend(["--conversation", session_id])
         for d in extra_dirs or []:
             if d and Path(d).exists():
                 cmd.extend(["--add-dir", d])
+
+        reported_model = model if (model and model != "gemini-default") else ""
+        reported_strength = slug_strength or effort
 
         cwd = work_dir if (allow_edits and work_dir and Path(work_dir).is_dir()) else tempfile.mkdtemp(prefix="splitdeck-agy-ro-")
         started = time.perf_counter()
@@ -448,7 +503,8 @@ class GeminiAdapter:
             return AdapterResult(
                 ok=False,
                 text="",
-                model=model,
+                model=reported_model,
+                strength=reported_strength,
                 duration_ms=int((time.perf_counter() - started) * 1000),
                 error=f"agy timed out after {timeout_sec}s",
             )
@@ -456,8 +512,8 @@ class GeminiAdapter:
         out = proc.stdout.strip()
         if proc.returncode != 0 or not out:
             err = (proc.stderr or out or "empty response").strip()[:400]
-            return AdapterResult(ok=False, text=out, model=model, duration_ms=ms, error=f"agy exit {proc.returncode}: {err}")
-        return AdapterResult(ok=True, text=out, model=model, session_id=session_id, duration_ms=ms)
+            return AdapterResult(ok=False, text=out, model=reported_model, strength=reported_strength, duration_ms=ms, error=f"agy exit {proc.returncode}: {err}")
+        return AdapterResult(ok=True, text=out, model=reported_model, strength=reported_strength, session_id=session_id, duration_ms=ms)
 
 
 def parse_codex_jsonl(raw_stdout: str, fallback_session_id: str = "") -> tuple[str, str, dict[str, int]]:
@@ -526,6 +582,7 @@ class CodexAdapter:
         cwd: str,
         session_id: str,
         extra_dirs: list[str] | None,
+        effort: str = "",
     ) -> list[str]:
         sandbox = "workspace-write" if mode == "write" else "read-only"
         cmd = [
@@ -540,6 +597,8 @@ class CodexAdapter:
         ]
         if model and model not in ("gpt-default", "codex-default"):
             cmd.extend(["--model", model])
+        if effort:
+            cmd.extend(["--effort", effort])
         for d in extra_dirs or []:
             if d and Path(d).exists():
                 cmd.extend(["--add-dir", d])
@@ -560,6 +619,7 @@ class CodexAdapter:
         session_id: str = "",
         extra_dirs: list[str] | None = None,
         timeout_sec: int = 300,
+        effort: str = "",
     ) -> AdapterResult:
         exe = shutil.which("codex")
         if not exe:
@@ -567,12 +627,13 @@ class CodexAdapter:
                 ok=False,
                 text="",
                 model=model or "gpt-default",
+                strength=effort,
                 error="GPT not connected — Codex CLI not found on PATH. Install Codex and sign in with ChatGPT (`codex login`).",
             )
 
         project_tools = role == "chat_tools" and mode == "read-only"
         if project_tools and (not work_dir or not Path(work_dir).is_dir()):
-            return AdapterResult(ok=False, text="", model=model,
+            return AdapterResult(ok=False, text="", model=model, strength=effort,
                                  error="GPT could not read the project folder.")
         allow_edits = mode == "write"
         cwd = (
@@ -587,6 +648,7 @@ class CodexAdapter:
             cwd=cwd,
             session_id=session_id,
             extra_dirs=extra_dirs,
+            effort=effort,
         )
 
         if project_tools:
@@ -668,6 +730,7 @@ class CodexAdapter:
             text=text,
             usage=usage,
             model=model or "gpt-default",
+            strength=effort,
             session_id=new_thread_id,
             duration_ms=ms,
         )
@@ -788,10 +851,11 @@ class AdapterRegistry:
         extra_dirs: list[str] | None = None,
         timeout_sec: int = 300,
         project_folder: str | None = None,
+        effort: str = "",
     ) -> AdapterResult:
         adapter = self._adapters.get(agent)
         if not adapter:
-            return AdapterResult(ok=False, text="", model=model, error=f"Unknown agent: {agent}")
+            return AdapterResult(ok=False, text="", model=model, strength=effort, error=f"Unknown agent: {agent}")
         return adapter.send(
             prompt=prompt,
             role=role,
@@ -802,4 +866,5 @@ class AdapterRegistry:
             extra_dirs=extra_dirs,
             timeout_sec=timeout_sec,
             project_folder=project_folder,
+            effort=effort,
         )
