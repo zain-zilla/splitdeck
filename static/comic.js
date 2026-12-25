@@ -529,6 +529,7 @@
       readerOpen: false,
       readerSeatIndex: 0,
       returnFocusEl: null,
+      returnFocusSeat: null,
       moreOpen: false,
       lastRenderedProjectId: null,
       lastRenderedSignature: "",
@@ -1077,6 +1078,7 @@
       if (!panels.length) return;
       state.returnFocusEl = triggerEl || document.activeElement;
       state.readerSeatIndex = Math.max(0, Math.min(panels.length - 1, panelIdx));
+      state.returnFocusSeat = panels[state.readerSeatIndex]?.seat || null;
       state.readerOpen = true;
       setMoreOpen(false);
       const reader = $("comicReader");
@@ -1097,12 +1099,20 @@
         reader.classList.remove("open");
         reader.setAttribute("aria-hidden", "true");
       }
-      if (restoreFocus && state.returnFocusEl && typeof state.returnFocusEl.focus === "function") {
-        if (document.body.contains(state.returnFocusEl)) {
-          state.returnFocusEl.focus();
+      if (restoreFocus) {
+        let target = state.returnFocusEl;
+        if (!target || !document.body.contains(target)) {
+          target =
+            (state.returnFocusSeat && state.panelNodesBySeat[state.returnFocusSeat]?.article) ||
+            (state.returnFocusSeat && document.querySelector(`#comicGrid .comic-panel[data-seat="${state.returnFocusSeat}"]`)) ||
+            null;
+        }
+        if (target && typeof target.focus === "function") {
+          target.focus();
         }
       }
       state.returnFocusEl = null;
+      state.returnFocusSeat = null;
     }
 
     function stepReader(delta) {
