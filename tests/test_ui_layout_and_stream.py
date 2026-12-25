@@ -57,7 +57,7 @@ def test_ui_layout_responsive_for_narrow_window_and_phone_width():
     assert "btnCloseMap" in html and "btnCloseProjects" in html
     assert "btnCalm" in html and "btnEnergy" in html and "btnSwapHost" in html
     # Service worker cache version bumped, still never caching /api/
-    assert "v0.3-look" in sw
+    assert 'const CACHE_NAME = "splitdeck-shell-v0.3-logo-v2"' in sw
     assert "/api/" in sw
 
 
