@@ -443,6 +443,17 @@ async function rounds() {
   el("soundsVolume").dispatchEvent(new Event("input"));
   check(localStorage.getItem("splitdeck.voice.enabled") === "1", "voice toggle saved");
   check(localStorage.getItem("splitdeck.sounds.volume") === "0.4", "sounds volume saved");
+  const previews = [...el("soundPreviews").querySelectorAll("button")];
+  const labels = ["Message sent", "Claude answered", "Gemini answered", "GPT answered",
+                  "All finished", "Needs your OK", "Problem"];
+  check(previews.length === 7 && previews.every((button,i) => button.parentElement.textContent.startsWith(labels[i])),
+        "all sound meanings listed");
+  const previewAll = () => {
+    window.SplitDeckSounds.clearHistory();
+    previews.forEach(button => button.click());
+    return window.SplitDeckSounds.getHistory().map(item => item.name).join();
+  };
+  check(previewAll() === "sent,reply_claude,reply_gemini,reply_gpt,all_done,approve,error", "play each sound");
 
   // 13. Voice Play + localService only + Stop / Escape / never two voices at once
   let synthSpoken = [];
@@ -474,6 +485,9 @@ async function rounds() {
     check(!synthSpoken[0].text.includes("[calm]") && el("voiceWhatRead").textContent === synthSpoken[0].text,
           "free voice omits allowed tags");
     check(el("btnStopSpeaking").style.display !== "none", "Stop speaking button visible while speaking");
+    const stopStyle = getComputedStyle(el("btnStopSpeaking"));
+    check(stopStyle.alignItems === "center" && stopStyle.justifyContent === "center", "Stop speaking centered");
+    check(previewAll() === "approve,error", "only important alerts during speech");
     // Second play cancels first (never two voices at once)
     const cancelsBefore = synthCancels;
     check(synthSpoken[0].text === "Hello world. Check", "professional punctuation");

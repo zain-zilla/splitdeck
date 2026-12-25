@@ -32,6 +32,8 @@
   const rawVol = parseFloat(readStorage("splitdeck.sounds.volume", "0.25"));
   let volume = Number.isFinite(rawVol) ? Math.max(0, Math.min(1, rawVol)) : 0.25;
   let ducked = false;
+  let speechStarts = 0;
+  const alerts = new Set(["approve", "error"]);
   let audioCtx = null;
   let userGestured = false;
   let availableSounds;
@@ -149,7 +151,8 @@
     src.start();
   }
 
-  async function playCue(ctx, name) {
+  async function playCue(ctx, name, requestedGain) {
+    const before = speechStarts;
     const names = await availableSounds;
     let buffer;
     if (names?.has(name)) {
@@ -161,13 +164,16 @@
       }
       buffer = await wavCache.get(name);
     }
-    if (!enabled || !effectiveGain()) return;
-    if (buffer) playWavBuffer(ctx, buffer, effectiveGain());
-    else playSynthTone(ctx, name, effectiveGain());
+    // Discard pending ordinary sounds even if speech ended during WAV decoding.
+    if (!enabled || (before !== speechStarts && !alerts.has(name))) return;
+    const gain = Math.min(requestedGain, effectiveGain());
+    if (!gain) return;
+    if (buffer) playWavBuffer(ctx, buffer, gain);
+    else playSynthTone(ctx, name, gain);
   }
 
   function play(name) {
-    if (!enabled || !SOUND_FILES[name]) return false;
+    if (!enabled || !SOUND_FILES[name] || (ducked && !alerts.has(name))) return false;
     const gainScale = effectiveGain();
     if (gainScale <= 0.0001) return false;
     history.push({ name, ts: Date.now(), ducked });
@@ -181,7 +187,7 @@
       ctx.resume().catch(() => {});
     }
 
-    playCue(ctx, name).catch(() => {});
+    playCue(ctx, name, gainScale).catch(() => {});
     return true;
   }
 
@@ -199,6 +205,7 @@
   }
 
   function setDucked(flag) {
+    if (flag && !ducked) speechStarts++;
     ducked = Boolean(flag);
   }
 

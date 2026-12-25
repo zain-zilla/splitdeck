@@ -2017,8 +2017,21 @@ if (el("soundsVolume")) {
     if (window.SplitDeckSounds) window.SplitDeckSounds.setVolume(el("soundsVolume").value);
   };
 }
-if (el("btnTestSound")) {
-  el("btnTestSound").onclick = () => playCue("all_done");
+for (const [cue, label] of Object.entries({
+  sent: "Message sent", reply_claude: "Claude answered", reply_gemini: "Gemini answered",
+  reply_gpt: "GPT answered", all_done: "All finished", approve: "Needs your OK", error: "Problem",
+})) {
+  const row = document.createElement("div");
+  row.className = "sound-row";
+  row.textContent = label;
+  const play = document.createElement("button");
+  play.type = "button";
+  play.className = "msg-play-btn";
+  play.textContent = "▶ Play";
+  play.setAttribute("aria-label", "Play " + label);
+  play.onclick = () => playCue(cue);
+  row.appendChild(play);
+  el("soundPreviews").appendChild(row);
 }
 el("btnCalm").onclick = toggleCalm;
 el("btnSwapHost").onclick = swapHost;
