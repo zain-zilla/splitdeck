@@ -31,6 +31,7 @@ class ControlledAdapter:
         self.name = name
         self.delay_sec = delay_sec
         self.gate = gate
+        self.fail_on_timeout = False
         self.started = started
         self.on_done = on_done
         self.fail = fail
@@ -40,7 +41,8 @@ class ControlledAdapter:
         if self.started:
             self.started.set()
         if self.gate:
-            self.gate.wait(timeout=5)
+            if not self.gate.wait(timeout=5) and self.fail_on_timeout:
+                raise TimeoutError("Reply gate timed out")
         if self.delay_sec > 0:
             time.sleep(self.delay_sec)
         if self.on_done and role == "chat":
@@ -67,8 +69,6 @@ class ControlledAdapter:
 
 
 def test_live_chat_stream_emits_user_thinking_arrival_order_and_speaker(tmp_path: Path):
-    # True race-free event barriers: release Gemini ONLY after GPT's streamed reply arrives at the client,
-    # and release Claude ONLY after Gemini's streamed reply arrives at the client!
     allow_gemini = threading.Event()
     allow_claude = threading.Event()
     adapters = {
@@ -77,7 +77,30 @@ def test_live_chat_stream_emits_user_thinking_arrival_order_and_speaker(tmp_path
         "claude": ControlledAdapter("claude", gate=allow_claude),
     }
     runner = CliAgentRunner(registry=AdapterRegistry(adapters=adapters, gpt_mode="codex"))
-    client = TestClient(create_app(db=Database(tmp_path / "stream.db"), runner=runner, gpt_mode="codex"))
+    for adapter in adapters.values():
+        adapter.fail_on_timeout = True
+    app = create_app(db=Database(tmp_path / "stream.db"), runner=runner, gpt_mode="codex")
+    released = []
+
+    async def gated_app(scope, receive, send):
+        # TestClient can buffer the entire response. Advance at the ASGI send
+        # boundary, once the preceding NDJSON reply has actually been sent.
+        async def forward(message):
+            await send(message)
+            if message["type"] != "http.response.body" or not message.get("body"):
+                return
+            for line in message["body"].splitlines():
+                event = json.loads(line)
+                if event.get("type") == "agent_reply":
+                    agent = event["agent"]
+                    if agent in gates:
+                        released.append(agent)
+                        gates[agent].set()
+
+        await app(scope, receive, forward if scope["path"].endswith("/chat/stream") else send)
+
+    gates = {"gpt": allow_gemini, "gemini": allow_claude}
+    client = TestClient(gated_app)
 
     pid = client.post("/api/projects", json={"name": "Live Chat", "folder": str(tmp_path / "p1"), "brief": "Brief"}).json()["id"]
 
@@ -88,11 +111,8 @@ def test_live_chat_stream_emits_user_thinking_arrival_order_and_speaker(tmp_path
             if line.strip():
                 ev = json.loads(line)
                 events.append(ev)
-                if ev.get("type") == "agent_reply" and ev.get("agent") == "gpt":
-                    allow_gemini.set()
-                elif ev.get("type") == "agent_reply" and ev.get("agent") == "gemini":
-                    allow_claude.set()
-
+    assert released == ["gpt", "gemini"]
+    assert all(e.get("ok") for e in events if e["type"] == "agent_reply")
     types = [e["type"] for e in events]
     assert types[0] == "user_message"
     assert events[0]["message"]["content"] == "Hello team"
