@@ -321,3 +321,56 @@ def test_api_usage_endpoint_combines_live_limits_passive_claude_and_today_splitd
     assert gpt["available"] is True
     assert gpt["today"]["turns"] == 0
     assert gpt["today"]["fake_turns"] == 1
+
+
+def test_windows_codex_cmd_refresh_reaps_only_its_tree(tmp_path, monkeypatch):
+    import os
+    import shutil
+    import subprocess
+    import pytest
+
+    if os.name != "nt" or not shutil.which("node"):
+        pytest.skip("Requires Windows and Node")
+    import _winapi
+
+    # A real cmd -> node -> node tree. Both helpers outlive stdin, but self-expire
+    # even on regression, so a failed test cannot leave permanent orphans.
+    wrapper = tmp_path / "codex.cmd"
+    wrapper.write_text('@echo off\nnode "%~dp0server.js"\n')
+    (tmp_path / "server.js").write_text("""
+const child = require("child_process").spawn(process.execPath,
+    ["-e", "setTimeout(()=>process.exit(),8000)"], {stdio:"ignore"});
+require("fs").appendFileSync(__dirname + "/pids", process.pid + " " + child.pid + "\\n");
+require("readline").createInterface({input:process.stdin}).on("line", line => {
+    const {id} = JSON.parse(line);
+    if (id) console.log(JSON.stringify({id, result:{rateLimits:{}}}));
+});
+setTimeout(()=>process.exit(),8000);
+""")
+    monkeypatch.setattr("app.usage.shutil.which", lambda name: str(wrapper) if name == "codex" else None)
+
+    def alive(pid):
+        try:
+            handle = _winapi.OpenProcess(0x00100000, False, pid)  # SYNCHRONIZE
+        except OSError as exc:
+            if exc.winerror == 87:  # already gone
+                return False
+            raise
+        try:
+            return _winapi.WaitForSingleObject(handle, 200) == _winapi.WAIT_TIMEOUT
+        finally:
+            _winapi.CloseHandle(handle)
+
+    unrelated = subprocess.Popen(["node", "-e", "setTimeout(()=>{},30000)"])
+    try:
+        leaks = []
+        for _ in range(3):
+            read_codex_rate_limits_stdio(timeout_sec=3)
+            pids = (tmp_path / "pids").read_text().splitlines()[-1].split()
+            leaks.extend(int(pid) for pid in pids if alive(int(pid)))
+            assert unrelated.poll() is None
+        assert len((tmp_path / "pids").read_text().splitlines()) == 3
+        assert not leaks
+    finally:
+        unrelated.terminate()
+        unrelated.wait(timeout=3)

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import os
 import re
 import shutil
 import subprocess
@@ -242,6 +243,17 @@ def read_codex_rate_limits_stdio(
     except Exception:
         return {"available": False, "windows": [], "source": "codex app-server", "note": ""}
     finally:
+        # A .cmd shim owns node and the actual app-server. Stop that tree
+        # while the wrapper is still waiting on stdin, before it can exit.
+        if os.name == "nt" and getattr(proc, "pid", None) and proc.poll() is None:
+            try:
+                subprocess.run(
+                    ["taskkill.exe", "/PID", str(proc.pid), "/T", "/F"],
+                    stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                    stderr=subprocess.DEVNULL, timeout=5, creationflags=subprocess.CREATE_NO_WINDOW,
+                )
+            except (OSError, subprocess.TimeoutExpired):
+                pass  # Still close the pipes and reap the direct child below.
         try:
             if proc.stdin:
                 proc.stdin.close()
@@ -253,6 +265,7 @@ def read_codex_rate_limits_stdio(
         except Exception:
             try:
                 proc.kill()
+                proc.wait(timeout=2)
             except Exception:
                 pass
 
