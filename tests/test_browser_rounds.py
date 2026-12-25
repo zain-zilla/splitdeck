@@ -34,10 +34,26 @@ class SlowStreamingWorker:
 
     def send_turn(self, prompt: str, *, on_delta=None, cancel_event: threading.Event | None = None) -> ChatTurnResult:
         t0 = time.perf_counter()
-        if "SLOW_STOP_TEST" in prompt:
+        # Match against the latest user message in the prompt (so DB recaps of earlier test turns never shadow the newest command)
+        latest = prompt.split("[ZILLA")[-1] if "[ZILLA" in prompt else prompt
+        if "SLOW_LONG_APPROVAL_TEST" in latest:
+            chunks = [
+                f"Paragraph {i}: **detailed** review note with `code_{i}` and steady streaming text so the chat grows while the approval stays pinned.\n\n"
+                for i in range(1, 9)
+            ]
+            delay = 0.08
+        elif "SAFE_MD_XSS_TEST" in latest:
+            chunks = [
+                "Here is **bold** and `inline()`.\n\n",
+                "- bullet one\n- bullet two\n\n",
+                "```js\nconst ok = 1 < 2;\n```\n\n",
+                "Unsafe? <script>window.__xss=1</script> <img src=x onerror=\"window.__xss=2\">",
+            ]
+            delay = 0.05
+        elif "SLOW_STOP_TEST" in latest:
             chunks = ["Alpha ", "Bravo ", "Charlie ", "Delta ", "Echo ", "Foxtrot ", "Golf ", "Hotel"]
             delay = 0.25
-        elif "SLOW_STREAM_TEST" in prompt:
+        elif "SLOW_STREAM_TEST" in latest:
             chunks = ["Streamed ", "word ", "by ", "word!"]
             delay = 0.14
         else:
@@ -121,8 +137,12 @@ def test_browser_rounds(tmp_path):
                     break
                 time.sleep(.025)
             assert server.started
-            subprocess.run(["node", str(Path(__file__).with_suffix(".js")), browser,
-                            str(tmp_path / "chrome"), url], check=True, timeout=90)
+            import os
+            cmd = ["node", str(Path(__file__).with_suffix(".js")), browser, str(tmp_path / "chrome"), url]
+            shot_dir = os.environ.get("SPLITDECK_SCREENSHOT_DIR", "").strip()
+            if shot_dir:
+                cmd.append(shot_dir)
+            subprocess.run(cmd, check=True, timeout=150)
         finally:
             server.should_exit = True
             chat_pool.close_all()
