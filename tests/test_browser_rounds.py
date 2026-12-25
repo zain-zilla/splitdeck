@@ -105,6 +105,12 @@ class NoUsage:
     get_gpt_limits = get_gemini_limits
 
 
+def test_browser_audio_is_muted_before_launch():
+    launcher = Path(__file__).with_suffix(".js").read_text(encoding="utf-8")
+    args = launcher.split("spawn(browser, [", 1)[1].split("], {stdio:", 1)[0]
+    assert '"--mute-audio"' in args
+
+
 def test_browser_rounds(tmp_path):
     browser = next((p for p in [
         shutil.which("google-chrome"), shutil.which("chromium"),

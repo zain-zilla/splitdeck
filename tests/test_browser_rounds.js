@@ -3,7 +3,7 @@ const {spawn} = require("node:child_process");
 const fs = require("node:fs");
 const path = require("node:path");
 const [, , browser, profile, url, shotDir] = process.argv;
-const chrome = spawn(browser, ["--headless=new", "--remote-debugging-pipe", "--no-first-run",
+const chrome = spawn(browser, ["--headless=new", "--mute-audio", "--remote-debugging-pipe", "--no-first-run",
   "--no-default-browser-check", "--disable-background-networking", "--disable-extensions",
   "--user-data-dir=" + profile, "about:blank"], {stdio: ["ignore","ignore","ignore","pipe","pipe"]});
 const pending = new Map();
@@ -527,6 +527,15 @@ async function rounds() {
     settings.dispatchEvent(new Event("input"));
   };
   const custom = line.replace("me 40", "me 65");
+  for (const named of [
+    "Host voice: Just me (changed). me 40, pitch -1, shadow 16, trio 1, metal 5, mask 25, space 47",
+    line.replace("Host voice:", "Host voice: Three minds."),
+    line.replace("Host voice:", "Host voice: Hooded (changed)."),
+  ]) {
+    paste(named);
+    check(el("hostVoiceError").hidden && JSON.stringify(parseHostVoice(named)) === JSON.stringify(HOST_VOICE),
+          "lab preset name accepted " + named);
+  }
   paste(custom);
   check(el("hostVoiceError").hidden && localStorage.getItem("splitdeck.hostVoice.settings") === custom,
         "accept lab settings");

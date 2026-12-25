@@ -1,6 +1,7 @@
 // Host voice lab settings and playback routing. The lab owns the DSP in voice-fx.js.
 function parseHostVoice(line) {
-  const match = /^Host voice:\s*(.+)$/i.exec(line.trim());
+  // The lab can prefix the settings with a preset name, e.g. "Just me (changed)."
+  const match = /^Host voice:\s*(?:[^.,\r\n]+\.\s+)?(.+)$/i.exec(line.trim());
   if (!match) return null;
   const settings = {};
   for (const field of match[1].split(",")) {
