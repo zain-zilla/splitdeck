@@ -28,17 +28,18 @@
     * { box-sizing: border-box; }
     body {
       margin: 0; background: var(--bg); color: var(--text); font-family: var(--sans);
-      height: 100vh; display: grid; grid-template-rows: 54px 1fr; overflow: hidden;
+      height: 100dvh; display: grid; grid-template-rows: auto 1fr; overflow: hidden;
     }
     header {
-      display: flex; align-items: center; justify-content: space-between;
-      padding: 0 18px; background: var(--panel); border-bottom: 1px solid var(--border);
+      display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px;
+      padding: 8px 14px; min-height: 54px; background: var(--panel); border-bottom: 1px solid var(--border);
+      position: relative; z-index: 30;
     }
-    .brand { display: flex; align-items: center; gap: 10px; font-weight: 700; letter-spacing: 0.4px; }
-    .dot { width: 10px; height: 10px; border-radius: 50%; background: linear-gradient(135deg, var(--orange), var(--violet), var(--teal)); }
-    .top-actions { display: flex; gap: 8px; align-items: center; }
+    .brand { display: flex; align-items: center; gap: 8px; font-weight: 700; letter-spacing: 0.4px; min-width: 0; flex-wrap: wrap; }
+    .dot { width: 10px; height: 10px; border-radius: 50%; flex-shrink: 0; background: linear-gradient(135deg, var(--orange), var(--violet), var(--teal)); }
+    .top-actions { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
     .badge {
-      font-family: var(--mono); font-size: 12px; padding: 4px 8px; border-radius: 6px;
+      font-family: var(--mono); font-size: 11px; padding: 3px 7px; border-radius: 6px;
       background: var(--panel-2); border: 1px solid var(--border); color: var(--muted);
     }
     .badge.live { color: var(--green); border-color: #1f4d32; }
@@ -47,19 +48,40 @@
     .badge.fake { color: #fde68a; border-color: var(--amber); background: #2c210b; font-weight: 700; }
     button {
       background: var(--panel-2); color: var(--text); border: 1px solid var(--border);
-      padding: 7px 12px; border-radius: 7px; cursor: pointer; font-weight: 600; font-size: 13px;
+      padding: 7px 11px; border-radius: 7px; cursor: pointer; font-weight: 600; font-size: 13px;
     }
     button:hover { border-color: var(--violet); }
     button.primary { background: linear-gradient(135deg, var(--orange), var(--violet)); border: none; color: #fff; }
     button.good { background: #166534; border-color: #22c55e; color: #fff; }
     button.danger { background: #7f1d1d; border-color: #ef4444; color: #fff; }
+    button.small { padding: 4px 8px; font-size: 11px; }
     button:disabled { opacity: 0.45; cursor: not-allowed; }
+    #btnProjects { display: none; }
+    .drawer-close { display: none; }
 
-    .layout { display: grid; grid-template-columns: 230px 1fr 310px; height: 100%; overflow: hidden; }
-    .layout.map-hidden { grid-template-columns: 230px 1fr 0; }
-    aside { background: var(--panel); border-right: 1px solid var(--border); padding: 12px; overflow-y: auto; }
+    .layout {
+      display: grid;
+      grid-template-columns: 230px minmax(0, 1fr) 320px;
+      height: 100%;
+      min-height: 0;
+      overflow: hidden;
+      position: relative;
+    }
+    .layout.map-hidden { grid-template-columns: 230px minmax(0, 1fr) 0; }
+    aside { background: var(--panel); border-right: 1px solid var(--border); padding: 12px; overflow-y: auto; min-width: 0; }
     aside.right { border-right: none; border-left: 1px solid var(--border); }
     .layout.map-hidden aside.right { display: none; }
+    .aside-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 10px; gap: 8px; }
+    .aside-head h3 { margin: 0; }
+
+    .drawer-backdrop {
+      display: none;
+      position: fixed;
+      inset: 0;
+      background: rgba(0, 0, 0, 0.55);
+      z-index: 35;
+    }
+    .drawer-backdrop.open { display: block; }
 
     h3 { margin: 0 0 10px; font-size: 12px; text-transform: uppercase; letter-spacing: 0.8px; color: var(--muted); }
     .proj-item {
@@ -67,17 +89,26 @@
     }
     .proj-item:hover { background: var(--panel-2); }
     .proj-item.active { background: var(--panel-2); border-color: var(--violet); }
-    .proj-name { font-weight: 600; font-size: 14px; }
+    .proj-name { font-weight: 600; font-size: 14px; word-break: break-word; }
     .proj-meta { font-family: var(--mono); font-size: 11px; color: var(--muted); margin-top: 2px; }
 
-    main { display: grid; grid-template-rows: auto auto auto 1fr auto; height: 100%; overflow: hidden; }
-    .toolbar {
-      padding: 10px 16px; border-bottom: 1px solid var(--border); background: #10121a;
-      display: flex; flex-wrap: wrap; gap: 8px; align-items: center; justify-content: space-between;
+    main {
+      display: grid;
+      grid-template-rows: auto auto auto 1fr auto auto;
+      height: 100%;
+      min-width: 0;
+      min-height: 0;
+      overflow: hidden;
     }
+    .toolbar {
+      padding: 10px 14px; border-bottom: 1px solid var(--border); background: #10121a;
+      display: flex; flex-wrap: wrap; gap: 8px; align-items: center; justify-content: space-between; min-width: 0;
+    }
+    .toolbar > div { min-width: 0; }
+    #projFolder { overflow-wrap: anywhere; }
     .roles-bar {
-      padding: 8px 16px; border-bottom: 1px solid var(--border); background: #121520;
-      display: flex; flex-wrap: wrap; gap: 10px; align-items: center; font-size: 12px;
+      padding: 8px 14px; border-bottom: 1px solid var(--border); background: #121520;
+      display: flex; flex-wrap: wrap; gap: 8px 10px; align-items: center; font-size: 12px;
     }
     .roles-bar label { display: flex; align-items: center; gap: 5px; color: var(--muted); font-family: var(--mono); }
     .roles-bar select {
@@ -90,22 +121,22 @@
     }
 
     .gate-banner {
-      padding: 10px 16px; border-bottom: 1px solid var(--border); background: #11161d;
+      padding: 10px 14px; border-bottom: 1px solid var(--border); background: #11161d;
     }
     .gate-banner.passed { background: #0f1d14; border-bottom-color: #1f4d32; }
     .gate-banner.failed { background: #1e1215; border-bottom-color: #5c1e24; }
-    .gate-head { display: flex; justify-content: space-between; align-items: center; gap: 10px; margin-bottom: 8px; }
+    .gate-head { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 8px; margin-bottom: 8px; }
     .gate-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 10px; }
     .gate-col {
       background: var(--panel); border: 1px solid var(--border); border-radius: 8px; padding: 8px 10px;
-      font-size: 12px; white-space: pre-wrap; max-height: 150px; overflow-y: auto;
+      font-size: 12px; white-space: pre-wrap; max-height: 150px; overflow-y: auto; overflow-wrap: anywhere;
     }
-    .gate-col-head { display: flex; justify-content: space-between; font-family: var(--mono); font-weight: 700; margin-bottom: 5px; }
+    .gate-col-head { display: flex; justify-content: space-between; font-family: var(--mono); font-weight: 700; margin-bottom: 5px; gap: 6px; }
 
-    .feed { padding: 16px; overflow-y: auto; display: flex; flex-direction: column; gap: 12px; }
+    .feed { padding: 14px; overflow-y: auto; display: flex; flex-direction: column; gap: 12px; min-width: 0; }
     .msg {
       background: var(--panel); border: 1px solid var(--border); border-radius: 10px; padding: 12px 14px;
-      white-space: pre-wrap; line-height: 1.5; font-size: 14px;
+      white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.5; font-size: 14px;
     }
     .msg.claude { border-left: 3px solid var(--orange); }
     .msg.gemini { border-left: 3px solid var(--violet); }
@@ -114,11 +145,17 @@
     .msg.speaker_summary { border-left: 3px solid var(--cyan); background: #0f1a22; border-color: #1e4254; }
     .msg.gate_verdict { border-left: 3px solid var(--amber); background: #171510; }
     .msg.error, .msg.speaker_error { border-left: 3px solid var(--red); background: #1e1215; }
+    .msg.thinking { opacity: 0.85; border-style: dashed; color: var(--muted); font-style: italic; }
     .msg-head {
       display: flex; justify-content: space-between; align-items: center; margin-bottom: 6px;
-      font-family: var(--mono); font-size: 11px; color: var(--muted); gap: 8px;
+      font-family: var(--mono); font-size: 11px; color: var(--muted); gap: 8px; flex-wrap: wrap;
     }
     .msg-badges { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+
+    .round-notice {
+      padding: 8px 14px; background: #261d0e; border-top: 1px solid var(--amber);
+      color: #fde68a; font-size: 12px; font-weight: 600;
+    }
 
     .card {
       background: #1b1710; border: 1px solid var(--amber); border-radius: 10px; padding: 12px; margin-bottom: 10px;
@@ -132,21 +169,31 @@
     }
 
     .composer {
-      padding: 12px 16px; border-top: 1px solid var(--border); background: var(--panel);
-      display: flex; gap: 8px; align-items: center;
+      padding: 10px 14px; border-top: 1px solid var(--border); background: var(--panel);
+      display: flex; gap: 8px; align-items: center; flex-wrap: wrap;
     }
     .composer select, .composer input {
       background: var(--bg); color: var(--text); border: 1px solid var(--border);
-      padding: 9px 10px; border-radius: 8px; font-size: 14px;
+      padding: 9px 10px; border-radius: 8px; font-size: 14px; min-width: 0;
     }
-    .composer input { flex: 1; }
+    .composer input { flex: 1 1 200px; }
 
     .stat-box {
       background: var(--panel-2); border: 1px solid var(--border); border-radius: 8px;
       padding: 10px; margin-bottom: 10px; font-size: 13px;
     }
     .stat-big { font-size: 22px; font-weight: 800; font-family: var(--mono); color: var(--green); }
-    .stat-row { display: flex; justify-content: space-between; margin-top: 4px; font-family: var(--mono); font-size: 12px; }
+    .stat-row { display: flex; justify-content: space-between; gap: 8px; margin-top: 4px; font-family: var(--mono); font-size: 12px; }
+
+    .usage-card {
+      border-top: 1px solid var(--border); padding-top: 8px; margin-top: 8px;
+    }
+    .usage-card:first-child { border-top: none; padding-top: 0; margin-top: 0; }
+    .usage-name { display: flex; justify-content: space-between; align-items: center; font-weight: 700; font-size: 12px; margin-bottom: 4px; }
+    .usage-note {
+      margin-top: 5px; padding: 5px 7px; border-radius: 5px; background: #261d0e; border: 1px solid #5c4314;
+      color: #fde68a; font-size: 11px; line-height: 1.35;
+    }
 
     dialog {
       background: var(--panel); color: var(--text); border: 1px solid var(--violet);
@@ -159,26 +206,80 @@
       background: var(--bg); color: var(--text); font-family: var(--sans);
     }
     .hint { font-size: 11px; color: var(--muted); font-family: var(--mono); }
+
+    /* Narrow desktop / tablet: right panel becomes a toggleable drawer so it NEVER covers or crushes chat */
+    @media (max-width: 1079px) {
+      .layout, .layout.map-hidden {
+        grid-template-columns: 200px minmax(0, 1fr);
+      }
+      aside.right {
+        display: none;
+        position: fixed;
+        top: 54px;
+        right: 0;
+        bottom: 0;
+        width: min(340px, 92vw);
+        z-index: 40;
+        box-shadow: -8px 0 24px rgba(0, 0, 0, 0.55);
+      }
+      .layout.map-drawer-open aside.right {
+        display: block;
+      }
+      aside.right .drawer-close { display: inline-block; }
+      .keys-hint { display: none; }
+    }
+
+    /* Phone width: 100% chat width; both left Projects and right /map panels open as clean drawers */
+    @media (max-width: 768px) {
+      #btnProjects { display: inline-block; }
+      .layout, .layout.map-hidden {
+        grid-template-columns: minmax(0, 1fr);
+      }
+      aside.left {
+        display: none;
+        position: fixed;
+        top: 54px;
+        left: 0;
+        bottom: 0;
+        width: min(290px, 88vw);
+        z-index: 40;
+        box-shadow: 8px 0 24px rgba(0, 0, 0, 0.55);
+      }
+      .layout.projects-drawer-open aside.left {
+        display: block;
+      }
+      aside.left .drawer-close { display: inline-block; }
+      .brand-title { font-size: 14px; }
+      .composer select { flex: 1 1 140px; }
+      .composer button[type="submit"] { flex: 0 0 auto; }
+      .gate-grid { grid-template-columns: 1fr; }
+    }
   </style>
 </head>
 <body>
   <header>
     <div class="brand">
+      <button id="btnProjects" type="button" class="small">Projects</button>
       <div class="dot"></div>
-      <span>SPLITDECK · Claude + Gemini + GPT</span>
+      <span class="brand-title">SPLITDECK · Claude + Gemini + GPT</span>
       <span id="stageBadge" class="badge">no project</span>
       <span id="gptModeBadge" class="badge fake">GPT: FAKE</span>
     </div>
     <div class="top-actions">
-      <span class="hint">Keys: <b>F</b> fix loop · <b>/new</b> · <b>/map</b></span>
+      <span class="hint keys-hint">Keys: <b>F</b> fix loop · <b>/new</b> · <b>/map</b></span>
       <button id="btnNew" class="primary">+ /new</button>
       <button id="btnMap">/map</button>
     </div>
   </header>
 
+  <div id="drawerBackdrop" class="drawer-backdrop"></div>
+
   <div id="layout" class="layout">
-    <aside>
-      <h3>Projects</h3>
+    <aside class="left">
+      <div class="aside-head">
+        <h3>Projects</h3>
+        <button id="btnCloseProjects" type="button" class="small drawer-close">Close</button>
+      </div>
       <div id="projectList"></div>
     </aside>
 
@@ -188,7 +289,7 @@
           <strong id="projTitle">Select or create a project (/new)</strong>
           <div id="projFolder" class="hint"></div>
         </div>
-        <div style="display:flex; gap:8px;">
+        <div style="display:flex; gap:8px; flex-wrap:wrap;">
           <button id="btnPlan" disabled>1. Plan + Check</button>
           <button id="btnFix" disabled>Fix Loop (F)</button>
         </div>
@@ -241,6 +342,8 @@
         <div class="msg">Welcome to <b>SplitDeck (Claude + Gemini + GPT)</b>. Click <b>+ /new</b> (or type <code>/new</code>) to start a project with zero setup tokens. Messages with no <code>@name</code> go to all three AIs, then your Speaker writes a short summary.</div>
       </div>
 
+      <div id="roundNotice" class="round-notice" style="display:none;"></div>
+
       <form id="chatForm" class="composer">
         <select id="chatTarget" title="Who should respond?">
           <option value="all" selected>@all (all 3 + speaker)</option>
@@ -250,15 +353,27 @@
           <option value="note">@note (0 tokens)</option>
         </select>
         <input id="chatInput" type="text" placeholder="Message all 3 AIs, or start with @claude / @gemini / @gpt / @note, or /new /map..." autocomplete="off" />
-        <button type="submit" class="primary">Send</button>
+        <button id="btnSend" type="submit" class="primary">Send</button>
       </form>
     </main>
 
     <aside class="right">
-      <h3>Live /map Panel</h3>
+      <div class="aside-head">
+        <h3>Live /map &amp; Usage</h3>
+        <button id="btnCloseMap" type="button" class="small drawer-close">Close</button>
+      </div>
+
       <div id="liveWorker" class="stat-box">
         <div class="hint">ACTIVE WORKER</div>
         <div id="activeWorkerText" style="margin-top:4px; font-weight:700;">Idle</div>
+      </div>
+
+      <div class="stat-box">
+        <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:6px;">
+          <span class="hint">USAGE &amp; LIMITS (3 SEATS)</span>
+          <button id="btnRefreshUsage" type="button" class="small">Refresh</button>
+        </div>
+        <div id="usagePanel" class="hint">Loading usage...</div>
       </div>
 
       <div class="stat-box">

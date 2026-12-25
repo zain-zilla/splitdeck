@@ -1,6 +1,7 @@
 let currentProjectId = null;
 let currentState = null;
 let busy = false;
+let activeRoundPollTimer = null;
 
 const el = (id) => document.getElementById(id);
 
@@ -10,14 +11,67 @@ if ("serviceWorker" in navigator) {
   });
 }
 
+function isNarrowLayout() {
+  return window.innerWidth <= 1079;
+}
+
+function closeDrawers() {
+  el("layout").classList.remove("map-drawer-open", "projects-drawer-open");
+  el("drawerBackdrop").classList.remove("open");
+}
+
+function toggleMapPanel() {
+  if (isNarrowLayout()) {
+    const layout = el("layout");
+    const open = !layout.classList.contains("map-drawer-open");
+    closeDrawers();
+    if (open) {
+      layout.classList.add("map-drawer-open");
+      el("drawerBackdrop").classList.add("open");
+    }
+  } else {
+    el("layout").classList.toggle("map-hidden");
+  }
+}
+
+function toggleProjectsDrawer() {
+  const layout = el("layout");
+  const open = !layout.classList.contains("projects-drawer-open");
+  closeDrawers();
+  if (open) {
+    layout.classList.add("projects-drawer-open");
+    el("drawerBackdrop").classList.add("open");
+  }
+}
+
+function showRoundNotice(message) {
+  const box = el("roundNotice");
+  if (!message) {
+    box.style.display = "none";
+    box.textContent = "";
+    return;
+  }
+  box.style.display = "block";
+  box.textContent = message;
+}
+
 async function api(path, opts = {}) {
   const res = await fetch(path, {
     headers: { "Content-Type": "application/json" },
     ...opts,
   });
   if (!res.ok) {
-    const err = await res.text();
-    throw new Error(err || `HTTP ${res.status}`);
+    let msg = `HTTP ${res.status}`;
+    try {
+      const data = await res.json();
+      if (data && data.detail) msg = data.detail;
+    } catch {
+      const txt = await res.text();
+      if (txt) msg = txt;
+    }
+    const err = new Error(msg);
+    err.status = res.status;
+    throw err;
   }
   return res.json();
 }
@@ -26,7 +80,43 @@ function setBusy(flag, label = "") {
   busy = flag;
   el("btnPlan").disabled = flag || !currentProjectId;
   el("btnFix").disabled = flag || !currentProjectId;
+  el("btnSend").disabled = flag;
   el("activeWorkerText").textContent = flag ? label || "Working..." : "Idle";
+}
+
+function stopActiveRoundPoll() {
+  if (activeRoundPollTimer) {
+    clearInterval(activeRoundPollTimer);
+    activeRoundPollTimer = null;
+  }
+}
+
+function syncActiveRoundBanner(activeRound) {
+  stopActiveRoundPoll();
+  if (!activeRound) {
+    if (!busy) showRoundNotice("");
+    return;
+  }
+  const who = (activeRound.waiting_on || []).join(", ") || activeRound.action || "AI";
+  showRoundNotice(`A ${activeRound.action} round is still running for this project (waiting on: ${who}). Answers will appear automatically when it finishes.`);
+  el("btnSend").disabled = true;
+  el("btnPlan").disabled = true;
+  el("btnFix").disabled = true;
+  activeRoundPollTimer = setInterval(async () => {
+    if (!currentProjectId || busy) return;
+    try {
+      const st = await api(`/api/projects/${currentProjectId}`);
+      currentState = st;
+      renderState();
+      if (!st.active_round) {
+        stopActiveRoundPoll();
+        showRoundNotice("");
+        loadUsage();
+      }
+    } catch {
+      stopActiveRoundPoll();
+    }
+  }, 1500);
 }
 
 async function loadHealth() {
@@ -45,6 +135,74 @@ async function loadHealth() {
   }
 }
 
+function fmtTok(n) {
+  if (n >= 1000) return `${(n / 1000).toFixed(1)}k`;
+  return String(n);
+}
+
+function renderUsagePanel(data) {
+  const panel = el("usagePanel");
+  const providers = (data && data.providers) || {};
+  const order = [
+    ["claude", "Claude"],
+    ["gemini", "Gemini"],
+    ["gpt", "GPT"],
+  ];
+
+  const html = order
+    .map(([key, title]) => {
+      const p = providers[key] || {};
+      const wins = Array.isArray(p.windows) ? p.windows : [];
+      const asOf = p.as_of_local ? `<span class="hint">as of ${escapeHtml(p.as_of_local)}</span>` : "";
+
+      let limitsHtml = "";
+      if (!wins.length) {
+        limitsHtml = `<div class="stat-row"><span>Limit left</span><span>not available</span></div>`;
+      } else {
+        limitsHtml = wins
+          .map((w) => {
+            const reset = w.reset_at_local ? ` · resets ${escapeHtml(w.reset_at_local)}` : "";
+            return `<div class="stat-row"><span>${escapeHtml(w.label)}</span><span>${escapeHtml(w.display)}${reset}</span></div>`;
+          })
+          .join("");
+      }
+
+      const today = p.today || {};
+      const turns = today.turns || 0;
+      const fakeTurns = today.fake_turns || 0;
+      let tokStr = "tokens not reported";
+      if (today.tokens_reported) {
+        tokStr = `${fmtTok(today.input_tokens || 0)} in · ${fmtTok(today.cache_read_tokens || 0)} cache · ${fmtTok(today.output_tokens || 0)} out`;
+      }
+      const fakeExtra = fakeTurns > 0 ? ` (+${fakeTurns} fake)` : "";
+      const todayHtml = `<div class="stat-row"><span>Today</span><span>${turns}t${escapeHtml(fakeExtra)} · ${escapeHtml(tokStr)}</span></div>`;
+      const noteHtml = p.note ? `<div class="usage-note">${escapeHtml(p.note)}</div>` : "";
+
+      return `<div class="usage-card">
+        <div class="usage-name"><span>${escapeHtml(title)}</span>${asOf}</div>
+        ${limitsHtml}
+        ${todayHtml}
+        ${noteHtml}
+      </div>`;
+    })
+    .join("");
+
+  panel.innerHTML = html || "not available";
+}
+
+async function loadUsage() {
+  const btn = el("btnRefreshUsage");
+  if (btn) btn.disabled = true;
+  try {
+    const data = await api("/api/usage");
+    renderUsagePanel(data);
+  } catch {
+    el("usagePanel").textContent = "Usage: not available";
+  } finally {
+    if (btn) btn.disabled = false;
+  }
+}
+
 async function loadProjects() {
   const projects = await api("/api/projects");
   const list = el("projectList");
@@ -59,7 +217,10 @@ async function loadProjects() {
     const gateTag = p.last_gate ? ` · ${p.last_gate.verdict}` : "";
     div.innerHTML = `<div class="proj-name">${escapeHtml(p.name)}</div>
       <div class="proj-meta">${escapeHtml(p.stage)}${p.last_review_score != null ? ` · ${p.last_review_score}/10` : ""}${escapeHtml(gateTag)}</div>`;
-    div.onclick = () => selectProject(p.id);
+    div.onclick = () => {
+      selectProject(p.id);
+      closeDrawers();
+    };
     list.appendChild(div);
   }
   if (!currentProjectId && projects.length) {
@@ -72,6 +233,26 @@ async function selectProject(id) {
   currentState = await api(`/api/projects/${id}`);
   renderState();
   await loadProjects();
+}
+
+function createMessageElement(m) {
+  const div = document.createElement("div");
+  const kindClass = ["error", "speaker_summary", "speaker_error", "gate_verdict"].includes(m.kind) ? m.kind : "";
+  div.className = `msg ${m.sender} ${kindClass}`.trim();
+  const isFake = (m.model || "").toUpperCase() === "FAKE GPT" || (m.content || "").includes("[FAKE GPT]");
+  const meta = `${m.sender.toUpperCase()}${m.kind !== "chat" ? " · " + m.kind : ""}${m.model && !isFake ? " · " + m.model : ""}`;
+  const fakeBadge = isFake ? `<span class="badge fake">FAKE GPT</span>` : "";
+  const speakerBadge = m.kind === "speaker_summary" ? `<span class="badge live">SPEAKER SUMMARY</span>` : "";
+  div.innerHTML = `<div class="msg-head"><span class="msg-badges"><span>${escapeHtml(meta)}</span>${fakeBadge}${speakerBadge}</span><span>#${m.id}</span></div><div>${escapeHtml(m.content)}</div>`;
+  return div;
+}
+
+function createThinkingElement(id, agent, labelText) {
+  const div = document.createElement("div");
+  div.id = id;
+  div.className = `msg ${agent} thinking`;
+  div.innerHTML = `<div class="msg-head"><span>${escapeHtml(agent.toUpperCase())}</span><span>working…</span></div><div>${escapeHtml(labelText)}</div>`;
+  return div;
 }
 
 function renderGateBanner(gate) {
@@ -114,7 +295,7 @@ function renderGateBanner(gate) {
 
 function renderState() {
   if (!currentState) return;
-  const { project, messages, missing_cards, approvals, stats } = currentState;
+  const { project, messages, missing_cards, approvals, stats, active_round } = currentState;
 
   el("projTitle").textContent = project.name;
   el("projFolder").textContent = project.folder;
@@ -122,8 +303,12 @@ function renderState() {
   badge.textContent = project.stage;
   badge.className = "badge " + (project.stage === "awaiting_approval" ? "warn" : "live");
 
-  el("btnPlan").disabled = busy;
-  el("btnFix").disabled = busy || !["reviewed", "building", "fixing"].includes(project.stage);
+  const locked = busy || Boolean(active_round);
+  el("btnPlan").disabled = locked;
+  el("btnFix").disabled = locked || !["reviewed", "building", "fixing"].includes(project.stage);
+  el("btnSend").disabled = locked;
+
+  syncActiveRoundBanner(active_round);
 
   // Roles + Speaker bar
   el("rolesBar").style.display = "flex";
@@ -151,19 +336,11 @@ function renderState() {
   const feed = el("feed");
   feed.innerHTML = "";
   for (const m of messages) {
-    const div = document.createElement("div");
-    const kindClass = ["error", "speaker_summary", "speaker_error", "gate_verdict"].includes(m.kind) ? m.kind : "";
-    div.className = `msg ${m.sender} ${kindClass}`.trim();
-    const isFake = (m.model || "").toUpperCase() === "FAKE GPT" || (m.content || "").includes("[FAKE GPT]");
-    const meta = `${m.sender.toUpperCase()}${m.kind !== "chat" ? " · " + m.kind : ""}${m.model && !isFake ? " · " + m.model : ""}`;
-    const fakeBadge = isFake ? `<span class="badge fake">FAKE GPT</span>` : "";
-    const speakerBadge = m.kind === "speaker_summary" ? `<span class="badge live">SPEAKER SUMMARY</span>` : "";
-    div.innerHTML = `<div class="msg-head"><span class="msg-badges"><span>${escapeHtml(meta)}</span>${fakeBadge}${speakerBadge}</span><span>#${m.id}</span></div><div>${escapeHtml(m.content)}</div>`;
-    feed.appendChild(div);
+    feed.appendChild(createMessageElement(m));
   }
   feed.scrollTop = feed.scrollHeight;
 
-  // Stats /map panel (unchanged for Part B)
+  // Stats /map panel
   el("savingsPct").textContent = `${stats.context_savings_pct}%`;
   el("deltaChars").textContent = `${stats.delta_chars.toLocaleString()} chars`;
   el("fullChars").textContent = `${stats.full_chars.toLocaleString()} chars`;
@@ -258,19 +435,21 @@ async function saveRoles() {
     currentState = r.state;
     renderState();
   } catch (e) {
-    alert(e.message);
+    showRoundNotice(e.message);
   }
 }
 
 async function decideApproval(approvalId, decision) {
   setBusy(true, decision === "approved" ? "Building → 2-of-2 checking..." : "Rejecting...");
+  showRoundNotice("");
   try {
     const r = await api(`/api/projects/${currentProjectId}/approve/${approvalId}?decision=${decision}`, { method: "POST" });
     currentState = r.state;
     renderState();
     await loadProjects();
+    loadUsage();
   } catch (e) {
-    alert(e.message);
+    showRoundNotice(e.message);
   } finally {
     setBusy(false);
   }
@@ -279,13 +458,15 @@ async function decideApproval(approvalId, decision) {
 async function triggerPlan() {
   if (!currentProjectId || busy) return;
   setBusy(true, "Planning → checking...");
+  showRoundNotice("");
   try {
     const r = await api(`/api/projects/${currentProjectId}/plan`, { method: "POST" });
     currentState = r.state;
     renderState();
     await loadProjects();
+    loadUsage();
   } catch (e) {
-    alert(e.message);
+    showRoundNotice(e.message);
   } finally {
     setBusy(false);
   }
@@ -294,15 +475,129 @@ async function triggerPlan() {
 async function triggerFix() {
   if (!currentProjectId || busy) return;
   setBusy(true, "Fix Loop (F): sending all reviews to builder → re-checking...");
+  showRoundNotice("");
   try {
     const r = await api(`/api/projects/${currentProjectId}/fix`, { method: "POST" });
     currentState = r.state;
     renderState();
     await loadProjects();
+    loadUsage();
   } catch (e) {
-    alert(e.message);
+    showRoundNotice(e.message);
   } finally {
     setBusy(false);
+  }
+}
+
+async function sendLiveChat(txt, target) {
+  const feed = el("feed");
+  setBusy(true, target === "all" ? "Asking Claude, Gemini & GPT + Speaker summary..." : `${target} thinking...`);
+  showRoundNotice("");
+
+  try {
+    const res = await fetch(`/api/projects/${currentProjectId}/chat/stream`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ text: txt, target }),
+    });
+
+    if (res.status === 409) {
+      let detail = "A round is already running for this project. Wait for it to finish before sending again.";
+      try {
+        const errBody = await res.json();
+        if (errBody && errBody.detail) detail = errBody.detail;
+      } catch {
+        // keep default message
+      }
+      showRoundNotice(detail);
+      return;
+    }
+
+    if (!res.ok || !res.body) {
+      const errTxt = await res.text();
+      showRoundNotice(errTxt || `HTTP ${res.status}`);
+      return;
+    }
+
+    const reader = res.body.getReader();
+    const decoder = new TextDecoder();
+    let buffer = "";
+
+    const handleEvent = (ev) => {
+      if (ev.type === "user_message" && ev.message) {
+        feed.appendChild(createMessageElement(ev.message));
+        feed.scrollTop = feed.scrollHeight;
+      } else if (ev.type === "thinking" && Array.isArray(ev.agents)) {
+        for (const ag of ev.agents) {
+          const pretty = ag === "gpt" ? "GPT" : ag.charAt(0).toUpperCase() + ag.slice(1);
+          feed.appendChild(createThinkingElement(`think-${ag}`, ag, `${pretty} is thinking...`));
+        }
+        feed.scrollTop = feed.scrollHeight;
+      } else if (ev.type === "agent_reply") {
+        const placeholder = el(`think-${ev.agent}`);
+        const msgEl = ev.message ? createMessageElement(ev.message) : null;
+        if (placeholder && msgEl) {
+          placeholder.replaceWith(msgEl);
+        } else if (placeholder) {
+          placeholder.remove();
+        } else if (msgEl) {
+          feed.appendChild(msgEl);
+        }
+        feed.scrollTop = feed.scrollHeight;
+      } else if (ev.type === "notice" && ev.message) {
+        feed.appendChild(createMessageElement(ev.message));
+        feed.scrollTop = feed.scrollHeight;
+      } else if (ev.type === "thinking_speaker") {
+        const sp = ev.speaker || "gemini";
+        const pretty = sp === "gpt" ? "GPT" : sp.charAt(0).toUpperCase() + sp.slice(1);
+        feed.appendChild(createThinkingElement("think-speaker", sp, `${pretty} (Speaker) is writing the summary...`));
+        feed.scrollTop = feed.scrollHeight;
+      } else if (ev.type === "speaker_summary") {
+        const placeholder = el("think-speaker");
+        const msgEl = ev.message ? createMessageElement(ev.message) : null;
+        if (placeholder && msgEl) {
+          placeholder.replaceWith(msgEl);
+        } else if (placeholder) {
+          placeholder.remove();
+        } else if (msgEl) {
+          feed.appendChild(msgEl);
+        }
+        feed.scrollTop = feed.scrollHeight;
+      } else if (ev.type === "done" && ev.state) {
+        currentState = ev.state;
+        renderState();
+        loadUsage();
+      }
+    };
+
+    while (true) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      buffer += decoder.decode(value, { stream: true });
+      let idx;
+      while ((idx = buffer.indexOf("\n")) >= 0) {
+        const line = buffer.slice(0, idx).trim();
+        buffer = buffer.slice(idx + 1);
+        if (!line) continue;
+        try {
+          handleEvent(JSON.parse(line));
+        } catch {
+          // ignore malformed partial line
+        }
+      }
+    }
+    if (buffer.trim()) {
+      try {
+        handleEvent(JSON.parse(buffer.trim()));
+      } catch {
+        // ignore
+      }
+    }
+  } catch (e) {
+    showRoundNotice(e.message || "Chat stream interrupted. Any in-progress round will finish and save automatically.");
+  } finally {
+    setBusy(false);
+    if (currentState) renderState();
   }
 }
 
@@ -317,9 +612,18 @@ function escapeHtml(s) {
 // Events
 el("btnNew").onclick = () => el("newModal").showModal();
 el("cancelNew").onclick = () => el("newModal").close();
-el("btnMap").onclick = () => el("layout").classList.toggle("map-hidden");
+el("btnMap").onclick = toggleMapPanel;
+el("btnProjects").onclick = toggleProjectsDrawer;
+el("btnCloseMap").onclick = closeDrawers;
+el("btnCloseProjects").onclick = closeDrawers;
+el("drawerBackdrop").onclick = closeDrawers;
+el("btnRefreshUsage").onclick = loadUsage;
 el("btnPlan").onclick = triggerPlan;
 el("btnFix").onclick = triggerFix;
+
+window.addEventListener("resize", () => {
+  if (!isNarrowLayout()) closeDrawers();
+});
 
 for (const id of ["rolePlanner", "roleBuilder", "roleChecker1", "roleChecker2", "roleSpeaker"]) {
   el(id).onchange = saveRoles;
@@ -349,25 +653,22 @@ el("chatForm").onsubmit = async (ev) => {
   ev.preventDefault();
   const txt = el("chatInput").value.trim();
   if (!txt) return;
-  el("chatInput").value = "";
-  if (txt === "/new") return el("newModal").showModal();
-  if (txt === "/map") return el("layout").classList.toggle("map-hidden");
-  if (!currentProjectId) return alert("Create or select a project first (/new).");
-
-  const target = el("chatTarget").value;
-  setBusy(true, target === "all" ? "Asking Claude, Gemini & GPT + Speaker summary..." : `${target} thinking...`);
-  try {
-    const r = await api(`/api/projects/${currentProjectId}/chat`, {
-      method: "POST",
-      body: JSON.stringify({ text: txt, target }),
-    });
-    currentState = r.state;
-    renderState();
-  } catch (e) {
-    alert(e.message);
-  } finally {
-    setBusy(false);
+  if (txt === "/new") {
+    el("chatInput").value = "";
+    return el("newModal").showModal();
   }
+  if (txt === "/map") {
+    el("chatInput").value = "";
+    return toggleMapPanel();
+  }
+  if (!currentProjectId) return showRoundNotice("Create or select a project first (/new).");
+  if (busy || (currentState && currentState.active_round)) {
+    return showRoundNotice("A round is already running for this project. Wait for it to finish before sending again.");
+  }
+
+  el("chatInput").value = "";
+  const target = el("chatTarget").value;
+  await sendLiveChat(txt, target);
 };
 
 // 1-key F shortcut for Fix Loop when not typing in an input
@@ -381,4 +682,5 @@ document.addEventListener("keydown", (ev) => {
 });
 
 loadHealth();
+loadUsage();
 loadProjects();
