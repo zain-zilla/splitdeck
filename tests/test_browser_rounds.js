@@ -804,6 +804,11 @@ async function main() {
   }
   const errors = [];
 
+  // Comic is ON at first; switch to List so all existing List-view assertions run unchanged
+  const bootComic = await evaluate(() => document.body.classList.contains("view-comic"));
+  if (!bootComic) errors.push("Comic view did not start ON by default");
+  await evaluate(() => setViewMode("list"));
+
   // Test ALL required widths/heights including Part D required 390x660, 390x844, 907x1053, 1920x1000
   const matrix = [
     [390, 660], [390, 700], [390, 844], [390, 1000],

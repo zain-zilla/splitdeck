@@ -1,0 +1,1291 @@
+/* ============================================================================
+   SplitDeck Comic View — Stage 1 (Alien Theme)
+   All theme colours, fonts, backgrounds, host image, and corner shapes live as
+   CSS variables on `.comic-theme-alien` so Stage 2 (Punk) swaps cleanly.
+   ============================================================================ */
+
+.comic-theme-alien {
+  --comic-ink: #07100f;
+  --comic-paper: #f6f1e4;
+  --comic-paper-ink: #1f1b18;
+  --comic-paper-muted: #4b433d;
+  --comic-edge: #9fd9cb;
+  --comic-c: #ff9a68;
+  --comic-g: #8fb6ff;
+  --comic-p: #6fe3ae;
+  --comic-h: #cfe8ff;
+  --comic-hot: #a9f0dc;
+  --comic-hot-ink: #08211b;
+  --comic-pill-bg: rgba(5, 10, 10, 0.78);
+  --comic-pill-border: rgba(255, 255, 255, 0.28);
+  --comic-pill-ink: #eef5f2;
+  --comic-panel-bg-color: #040a0a;
+  --comic-shell: /static/look/shell.webp;
+  --comic-reader-crop: url("/static/look/shell.webp");
+  --comic-backdrop-image: linear-gradient(rgba(3, 8, 7, 0.68), rgba(3, 8, 7, 0.42)), url("/static/look/shell.webp");
+  --comic-host-image: url("/static/look/alien_host.webp");
+  --comic-display-font: "Unbounded", system-ui, -apple-system, "Segoe UI", sans-serif;
+  --comic-body-font: "Atkinson Hyperlegible Next", system-ui, -apple-system, "Segoe UI", sans-serif;
+  --comic-mono-font: ui-monospace, SFMono-Regular, Consolas, monospace;
+  --comic-panel-radius: 18px 28px 18px 28px;
+  --comic-bubble-radius: 26px 34px 26px 34px;
+  --comic-now-radius: 16px 28px 16px 28px;
+  --comic-btn-radius: 14px;
+  --comic-tag-radius: 16px;
+  --comic-panel-border-w: 2.5px;
+  --comic-bubble-border-w: 4.5px;
+  --comic-shadow: 0 12px 28px rgba(0, 0, 0, 0.52);
+  --comic-now-shadow: 0 0 0 2px var(--comic-edge), 0 0 22px rgba(111, 227, 174, 0.28);
+  --comic-code-bg: #0d1514;
+  --comic-code-ink: #eef6f3;
+  --comic-inline-code-bg: #e8dfd0;
+  --comic-inline-code-ink: #1f1b18;
+}
+
+@keyframes comicPanelIn {
+  from { transform: translateY(8px); }
+  to { transform: translateY(0); }
+}
+
+/* ============================================================================
+   View mode switch: Comic vs List
+   ============================================================================ */
+.view-switch {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px;
+  border-radius: 22px;
+  background: rgba(5, 10, 10, 0.72);
+  border: 1px solid rgba(255, 255, 255, 0.22);
+}
+
+.view-switch-btn {
+  min-height: 44px;
+  min-width: 44px;
+  padding: 0 12px;
+  border-radius: 18px;
+  font-family: var(--comic-display-font);
+  font-size: 13px;
+  font-weight: 400;
+  color: var(--comic-pill-ink);
+  white-space: nowrap;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.view-switch-btn.active {
+  background: var(--comic-hot);
+  color: var(--comic-hot-ink);
+  font-weight: 500;
+}
+
+/* In List mode on very narrow phones, show only the "Comic" button so #projTitle never clips */
+body.view-list .view-switch-btn[data-view-mode="list"] {
+  display: inline-flex;
+}
+@media (max-width: 520px) {
+  body.view-list .view-switch-btn[data-view-mode="list"] {
+    display: none;
+  }
+  body.view-list .view-switch {
+    padding: 0;
+    border: 0;
+    background: transparent;
+  }
+  body.view-list .view-switch-btn {
+    min-height: 44px;
+    padding: 0 9px;
+    font-size: 12px;
+    border: 1px solid rgba(255, 255, 255, 0.24);
+    background: rgba(12, 18, 18, 0.85);
+  }
+}
+
+/* Comic-only chrome hidden in List mode */
+#comicRoot,
+#btnComicMore,
+#comicMorePanel,
+#comicTargetBtn {
+  display: none;
+}
+
+/* ============================================================================
+   Active Comic View Shell (full-screen Alien comic page)
+   ============================================================================ */
+body.view-comic #layout {
+  flex-direction: column !important;
+  background-color: var(--comic-ink);
+  background-image: var(--comic-backdrop-image);
+  background-size: cover, auto 200%;
+  background-position: 0 78%;
+  background-repeat: no-repeat;
+}
+
+body.view-comic #stage,
+body.view-comic .phone-orbs,
+body.view-comic #feed,
+body.view-comic #chatForm .action-strip {
+  display: none !important;
+}
+
+body.view-comic .panel-wrap {
+  flex: 1 1 0;
+  width: 100%;
+  height: 100dvh;
+  margin-top: 0 !important;
+  padding: 0 !important;
+  border: 0 !important;
+  border-image: none !important;
+  border-radius: 0 !important;
+  background: transparent !important;
+  box-shadow: none !important;
+}
+
+body.view-comic main {
+  width: 100%;
+  max-width: 1380px;
+  margin: 0 auto;
+  height: 100%;
+}
+
+body.view-comic .deck-header {
+  position: relative !important;
+  top: auto !important;
+  left: auto !important;
+  right: auto !important;
+  z-index: 10;
+  padding: 10px 16px 6px;
+  background: transparent !important;
+  flex-wrap: nowrap;
+  gap: 8px;
+}
+
+body.view-comic #btnCalm,
+body.view-comic #btnEnergy {
+  display: none !important;
+}
+
+body.view-comic #btnComicMore {
+  display: inline-flex;
+}
+
+body.view-comic .hdr-btn {
+  min-height: 44px;
+  min-width: 44px;
+  border-radius: 22px;
+  background: var(--comic-pill-bg);
+  border: 1.5px solid var(--comic-pill-border);
+  box-shadow: none;
+  color: var(--comic-pill-ink);
+  font-family: var(--comic-display-font);
+  font-size: 13px;
+  padding: 0 14px;
+}
+
+body.view-comic #comicRoot {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 0;
+  min-height: 0;
+  min-width: 0;
+  padding: 4px 16px 6px;
+  gap: 10px;
+  overflow: hidden;
+  position: relative;
+}
+
+body.view-comic #chatForm.composer-wrap {
+  padding: 6px 16px 12px;
+  background: transparent;
+}
+
+body.view-comic #comicTargetBtn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-width: 44px;
+  min-height: 44px;
+  padding: 2px 8px 2px 4px;
+  border-radius: 22px;
+  background: rgba(255, 255, 255, 0.08);
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  color: var(--comic-pill-ink);
+  font-family: var(--comic-display-font);
+  font-size: 12px;
+  flex: none;
+}
+
+body.view-comic #comicTargetBtn img {
+  width: 34px;
+  height: 34px;
+  object-fit: contain;
+  display: block;
+}
+
+body.view-comic #targetDot {
+  display: none;
+}
+
+body.view-comic .composer-pill {
+  background: rgba(5, 10, 10, 0.92);
+  border: 1.5px solid rgba(255, 255, 255, 0.28);
+  border-radius: 30px;
+  padding: 5px 8px 5px 10px;
+  box-shadow: 0 10px 24px rgba(0, 0, 0, 0.55);
+}
+
+body.view-comic #chatInput {
+  font-family: var(--comic-body-font);
+  font-size: 18px;
+  color: #f4faf7;
+}
+
+body.view-comic #btnSend {
+  width: 46px;
+  height: 46px;
+  min-width: 46px;
+  min-height: 46px;
+  background: var(--comic-hot);
+  box-shadow: none;
+}
+
+body.view-comic #btnSend svg {
+  width: 46px;
+  height: 46px;
+}
+
+/* Centered Stop Speaking bar visible in Comic view when voice is talking */
+.comic-stop-voice-bar {
+  display: none;
+  justify-content: center;
+  padding: 2px 0;
+}
+
+.comic-stop-voice-bar.active {
+  display: flex;
+}
+
+.comic-stop-voice-btn {
+  min-height: 44px;
+  padding: 0 18px;
+  border-radius: 22px;
+  background: #7f1d1d;
+  border: 1.5px solid #f87171;
+  color: #ffffff;
+  font-family: var(--comic-display-font);
+  font-size: 13px;
+  font-weight: 500;
+}
+
+/* ============================================================================
+   "Do this now" Bar (Rule 9 — hidden when nothing waits)
+   ============================================================================ */
+.comic-now-bar {
+  display: none;
+  flex: none;
+  background: var(--comic-paper);
+  color: var(--comic-paper-ink);
+  border-radius: var(--comic-now-radius);
+  box-shadow: var(--comic-now-shadow);
+  padding: 10px 14px 10px 18px;
+  gap: 10px;
+  flex-direction: column;
+  max-height: 30dvh;
+  overflow-y: auto;
+}
+
+.comic-now-bar.has-items {
+  display: flex;
+}
+
+.comic-now-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.comic-now-item + .comic-now-item {
+  border-top: 1px solid rgba(31, 27, 24, 0.14);
+  padding-top: 8px;
+}
+
+.comic-now-text {
+  flex: 1 1 220px;
+  min-width: 0;
+  font-family: var(--comic-body-font);
+  font-size: 18px;
+  line-height: 1.4;
+  color: var(--comic-paper-ink);
+  overflow-wrap: anywhere;
+}
+
+[data-approval-id] .comic-now-text:not(.expanded) {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  overflow: hidden;
+}
+
+.comic-now-text.expanded {
+  max-height: min(12dvh, 8em);
+  overflow-y: auto;
+  white-space: pre-wrap;
+}
+
+.comic-btn[hidden], .comic-bubble-actions:not(:has(button:not([hidden]))) { display: none; }
+.comic-now-actions { max-width: 100%; }
+
+.comic-now-text strong {
+  font-weight: 700;
+}
+
+.comic-now-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  flex: none;
+}
+
+.comic-now-input {
+  min-height: 44px;
+  min-width: 160px;
+  flex: 1 1 180px;
+  padding: 6px 12px;
+  border-radius: 12px;
+  border: 2px solid rgba(31, 27, 24, 0.35);
+  background: #ffffff;
+  color: var(--comic-paper-ink);
+  font-family: var(--comic-body-font);
+  font-size: 16px;
+}
+
+.comic-btn {
+  min-height: 44px;
+  min-width: 44px;
+  padding: 0 16px;
+  border-radius: var(--comic-btn-radius);
+  font-family: var(--comic-body-font);
+  font-size: 16px;
+  font-weight: 700;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  white-space: nowrap;
+  background: var(--comic-hot);
+  color: var(--comic-hot-ink);
+  border: 1.5px solid transparent;
+}
+
+.comic-btn.secondary {
+  background: #ffffff;
+  color: var(--comic-paper-ink);
+  border-color: rgba(31, 27, 24, 0.36);
+}
+
+.comic-btn.danger-solid {
+  background: #991b1b;
+  color: #ffffff;
+  border-color: #7f1d1d;
+}
+
+.comic-btn.dark-pill {
+  background: var(--comic-pill-bg);
+  color: var(--comic-pill-ink);
+  border-color: var(--comic-pill-border);
+  font-family: var(--comic-display-font);
+  font-size: 13px;
+  font-weight: 400;
+  border-radius: 22px;
+}
+
+.comic-btn:hover:not(:disabled) {
+  filter: brightness(1.06);
+}
+
+/* ============================================================================
+   Round Caption & Page Turn Bar (Rule 2)
+   ============================================================================ */
+.comic-round-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex: none;
+  min-height: 44px;
+}
+
+.comic-caption {
+  min-height: 44px;
+  text-align: left;
+  flex: 1 1 0;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 14px;
+  border-radius: 16px;
+  background: rgba(5, 10, 10, 0.72);
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  color: var(--comic-pill-ink);
+  font-family: var(--comic-body-font);
+  font-size: 15px;
+  line-height: 1.35;
+}
+
+.comic-caption-label {
+  font-family: var(--comic-display-font);
+  font-size: 11px;
+  color: var(--comic-edge);
+  flex: none;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+
+.comic-caption-text {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.comic-caption[aria-expanded="true"] .comic-caption-text {
+  display: block;
+  white-space: pre-wrap;
+  max-height: 18dvh;
+  overflow-y: auto;
+}
+
+.comic-pager {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex: none;
+}
+
+.comic-page-count {
+  font-family: var(--comic-mono-font);
+  font-size: 13px;
+  color: var(--comic-pill-ink);
+  padding: 0 6px;
+  white-space: nowrap;
+}
+
+/* ============================================================================
+   Comic Page Grid (Rules 3, 4, 5, 7, 11, 12, 13)
+   Fixed places: Claude left, Gemini right, GPT middle, Host bottom.
+   ============================================================================ */
+.comic-stage {
+  flex: 1 1 0;
+  min-height: 0;
+  min-width: 0;
+  overflow-y: auto;
+  overflow-x: hidden;
+  display: flex;
+  flex-direction: column;
+  padding-bottom: 4px;
+}
+
+.comic-grid {
+  display: grid;
+  grid-template-columns: minmax(0,1fr);
+  grid-auto-rows: minmax(min-content, auto);
+  gap: 14px;
+  width: 100%;
+  flex: 1 0 auto;
+  padding-block: 2px;
+}
+
+@media (min-width: 880px) {
+  .comic-grid.paired { grid-template-columns: repeat(2,minmax(0,1fr)); }
+  .comic-grid.paired.big-claude { grid-template-columns: minmax(0,1fr) minmax(420px,42%); }
+  .comic-grid.paired.big-gemini { grid-template-columns: minmax(420px,42%) minmax(0,1fr); }
+}
+@media (max-width: 1039px) {
+  .comic-grid.paired:is(.big-claude,.big-gemini) { grid-template-columns: minmax(0,1fr); }
+}
+
+.comic-panel {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 17px 14px 20px;
+  min-width: 0;
+  cursor: pointer;
+}
+.comic-panel.entering {
+  animation: comicPanelIn 220ms ease-out;
+}
+.comic-panel:first-child { padding-top: 10px; }
+.comic-panel:focus-visible { outline: 3px solid var(--comic-paper); outline-offset: -3px; }
+.comic-panel[data-seat="claude"] { --panel-accent: var(--comic-c); padding-right: 24px; }
+.comic-panel[data-seat="gemini"] { --panel-accent: var(--comic-g); padding-left: 24px; }
+.comic-panel[data-seat="gpt"] { --panel-accent: var(--comic-p); grid-column: 1/-1; }
+.comic-panel[data-seat="host"] {
+  --panel-accent: var(--comic-h);
+  grid-column: 1/-1;
+  min-height: 218px;
+  padding-bottom: 0;
+}
+.comic-panel.is-solo { grid-column: 1/-1; }
+.comic-panel.is-big { min-height: 260px; }
+.comic-art, .comic-paper {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+  pointer-events: none;
+  isolation: isolate;
+}
+.comic-outline {
+  fill: none;
+  stroke: var(--panel-accent);
+  stroke-width: var(--comic-panel-border-w);
+  stroke-linejoin: round;
+}
+.comic-tint { fill: var(--panel-accent); mix-blend-mode: soft-light; opacity: .75; }
+.comic-paper {
+  z-index: -1;
+  fill: var(--comic-paper);
+  stroke: var(--panel-accent);
+  stroke-width: var(--comic-bubble-border-w);
+  filter: drop-shadow(0 9px 12px var(--comic-ink));
+}
+.comic-panel-head .comic-panel-play {
+  padding: 0;
+  border-radius: 50%;
+  background: var(--comic-pill-bg);
+  color: var(--comic-paper);
+  border-color: var(--panel-accent);
+}
+
+/* Name Tag Row (Model Picker + Usage %) */
+.comic-panel-head {
+  position: relative;
+  z-index: 2;
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.comic-panel[data-seat="gemini"] .comic-panel-head {
+  flex-direction: row-reverse;
+}
+
+.comic-tag-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  max-width: 100%;
+}
+
+.comic-name-tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 36px;
+  padding: 4px 12px;
+  border-radius: var(--comic-tag-radius);
+  background: var(--panel-accent);
+  color: #0b0f0e;
+  font-family: var(--comic-display-font);
+  font-size: 14px;
+  font-weight: 500;
+  font-style: normal;
+  white-space: nowrap;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.comic-tag-meta {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  font-family: var(--comic-body-font);
+  font-size: 14px;
+  font-weight: 700;
+  font-style: normal;
+  opacity: 0.88;
+}
+
+.comic-tag-picker {
+  min-height: 44px;
+  padding: 0 12px;
+  border-radius: var(--comic-tag-radius);
+  background: var(--panel-accent);
+  color: #0b0f0e;
+  font-family: var(--comic-display-font);
+  font-size: 14px;
+  font-weight: 500;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  max-width: 100%;
+  overflow: hidden;
+}
+
+.comic-tag-picker:hover {
+  filter: brightness(1.06);
+}
+
+.comic-tag-usage {
+  font-family: var(--comic-mono-font);
+  font-size: 12px;
+  font-weight: 700;
+  padding: 2px 7px;
+  border-radius: 10px;
+  background: rgba(7, 16, 15, 0.16);
+  color: #0b0f0e;
+}
+
+.comic-tag-status {
+  font-family: var(--comic-body-font);
+  font-size: 13px;
+  font-weight: 700;
+  padding: 3px 10px;
+  border-radius: 12px;
+  background: rgba(7, 16, 15, 0.78);
+  color: var(--comic-pill-ink);
+  white-space: nowrap;
+}
+
+/* Panel Body: Orb + Speech Bubble */
+.comic-panel-body {
+  position: relative;
+  z-index: 2;
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+.comic-panel[data-seat="gemini"] .comic-panel-body,
+.comic-panel[data-seat="host"] .comic-panel-body {
+  flex-direction: row-reverse;
+}
+
+.comic-avatar-wrap {
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  position: relative;
+}
+
+.comic-orb-img {
+  width: 130px;
+  height: 130px;
+  object-fit: contain;
+  transform: scale(1.38);
+  filter: drop-shadow(0 10px 18px var(--comic-ink));
+}
+.comic-panel.is-big .comic-orb-img { width: 220px; height: 220px; }
+.comic-panel[data-seat="host"] .comic-avatar-wrap {
+  align-self: stretch;
+  width: min(35%,310px);
+}
+.comic-host-img {
+  position: absolute;
+  bottom: 0;
+  height: 300px;
+  width: 100%;
+  object-fit: cover;
+  object-position: center 5%;
+  transform: scale(1.08);
+  transform-origin: center bottom;
+  filter: drop-shadow(0 14px 26px var(--comic-ink));
+}
+.comic-panel[data-seat="host"] .comic-bubble { margin-bottom: 26px; }
+.comic-panel[data-seat="host"] .comic-panel-head { max-width: 60%; }
+.comic-panel-body { justify-content: center; }
+.comic-bubble {
+  position: relative;
+  isolation: isolate;
+  flex: 1 1 0;
+  max-width: 640px;
+  min-width: 0;
+  color: var(--comic-paper-ink);
+  padding: 15px 16px;
+  text-align: left;
+}
+.comic-panel.is-big .comic-bubble { padding: 20px 24px; }
+.comic-panel.is-big[data-seat="gpt"] .comic-panel-head { order: 1; }
+.comic-panel.is-big[data-seat="gpt"] { padding-block: 14px 10px; }
+
+.comic-say {
+  font-family: var(--comic-body-font);
+  font-size: 19px;
+  line-height: 1.44;
+  letter-spacing: 0.01em;
+  color: var(--comic-paper-ink);
+  text-align: left;
+  font-style: normal !important;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+
+.comic-panel.is-big .comic-say,
+.comic-panel.is-solo .comic-say {
+  font-size: 24px;
+  line-height: 1.42;
+}
+
+.comic-say strong,
+.comic-say b {
+  font-weight: 800;
+}
+
+.comic-say em,
+.comic-say i {
+  font-style: normal !important;
+  font-weight: 700;
+}
+
+.comic-bubble-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-top: 10px;
+}
+
+/* ============================================================================
+   One at a Time Full Reader Overlay (Rule 6 — Picture 3)
+   ============================================================================ */
+.comic-reader {
+  display: none;
+  position: absolute;
+  inset: 0;
+  z-index: 30;
+  padding: 12px 16px 14px;
+  background-color: var(--comic-ink);
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.comic-reader.open {
+  display: flex;
+}
+
+.comic-reader-frame {
+  --panel-accent: var(--comic-p);
+  --panel-tint: rgba(111, 227, 174, 0.28);
+  position: relative;
+  flex: 1 1 0;
+  min-height: 0;
+  min-width: 0;
+  display: grid;
+  grid-template-columns: 36% minmax(0, 1fr);
+  grid-template-rows: auto minmax(0, 1fr) auto;
+  gap: 12px 18px;
+  padding: 16px 20px;
+  border-radius: var(--comic-panel-radius);
+  border: var(--comic-panel-border-w) solid var(--panel-accent);
+  background-color: var(--comic-panel-bg-color);
+  box-shadow: var(--comic-shadow);
+  overflow: hidden;
+}
+
+/* Zoom into the ribbed lower left of the shell, below the sockets. */
+.comic-reader-frame::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(var(--panel-tint),var(--panel-tint)), var(--comic-reader-crop) 0 90% / auto 320%;
+  background-blend-mode: soft-light;
+}
+
+.comic-reader-frame[data-seat="claude"] {
+  --panel-accent: var(--comic-c);
+  --panel-tint: rgba(255, 154, 104, 0.34);
+}
+.comic-reader-frame[data-seat="gemini"] {
+  --panel-accent: var(--comic-g);
+  --panel-tint: rgba(143, 182, 255, 0.34);
+}
+.comic-reader-frame[data-seat="gpt"] {
+  --panel-accent: var(--comic-p);
+  --panel-tint: rgba(111, 227, 174, 0.3);
+}
+.comic-reader-frame[data-seat="host"] {
+  --panel-accent: var(--comic-h);
+  --panel-tint: rgba(207, 232, 255, 0.24);
+}
+
+.comic-reader-others {
+  grid-column: 1;
+  grid-row: 1;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: flex-start;
+  max-height: 180px;
+  overflow-y: auto;
+  z-index: 2;
+}
+
+.comic-mini-seat {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 44px;
+  padding: 4px 10px 4px 6px;
+  border-radius: 22px;
+  background: rgba(7, 16, 15, 0.82);
+  border: 1.5px solid rgba(255, 255, 255, 0.22);
+  color: var(--comic-pill-ink);
+  font-family: var(--comic-display-font);
+  font-size: 12px;
+}
+
+.comic-mini-seat img {
+  width: 30px;
+  height: 30px;
+  object-fit: contain;
+}
+
+.comic-reader-speaker {
+  grid-column: 2;
+  grid-row: 1;
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 14px;
+  position: relative;
+  z-index: 2;
+}
+
+.comic-reader-orb {
+  width: 180px;
+  height: 180px;
+  object-fit: contain;
+  filter: drop-shadow(0 12px 22px rgba(0, 0, 0, 0.72));
+}
+
+.comic-reader-rings {
+  position: absolute;
+  right: -45px;
+  top: 50%;
+  transform: translateY(-50%);
+  width: 270px;
+  height: 270px;
+  pointer-events: none;
+  opacity: 0.88;
+}
+
+.comic-reader-host-col {
+  grid-column: 1;
+  grid-row: 2 / 4;
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  min-height: 0;
+  overflow: hidden;
+  z-index: 2;
+}
+
+.comic-reader-host-img {
+  width: 100%;
+  max-width: 450px;
+  max-height: 100%;
+  object-fit: contain;
+  object-position: center bottom;
+  filter: drop-shadow(0 14px 30px rgba(0, 0, 0, 0.8));
+}
+
+.comic-reader-bubble {
+  grid-column: 2;
+  grid-row: 2;
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  min-width: 0;
+  background: var(--comic-paper);
+  color: var(--comic-paper-ink);
+  border: 5px solid var(--panel-accent);
+  border-radius: var(--comic-bubble-radius);
+  padding: 18px 22px;
+  box-shadow: 0 14px 28px rgba(0, 0, 0, 0.55);
+  z-index: 2;
+}
+
+.comic-reader-tail {
+  position: absolute;
+  right: 66px;
+  top: -44px;
+  width: 64px;
+  height: 48px;
+  fill: var(--comic-paper);
+  stroke: var(--panel-accent);
+  stroke-width: var(--comic-bubble-border-w);
+  stroke-linejoin: round;
+  pointer-events: none;
+}
+
+.comic-reader-body {
+  flex: 1 1 0;
+  min-height: 0;
+  overflow-y: auto;
+  font-family: var(--comic-body-font);
+  font-size: 20px;
+  line-height: 1.5;
+  color: var(--comic-paper-ink);
+  text-align: left;
+  font-style: normal !important;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+  padding-right: 4px;
+}
+
+.comic-reader-body .md-p {
+  margin: 0 0 12px;
+}
+.comic-reader-body .md-p:last-child {
+  margin-bottom: 0;
+}
+.comic-reader-body .md-heading {
+  margin: 12px 0 6px;
+  font-family: var(--comic-display-font);
+  font-size: 1.08em;
+  color: var(--comic-paper-ink);
+}
+.comic-reader-body .md-list {
+  margin: 6px 0 12px;
+  padding-left: 1.6em;
+}
+.comic-reader-body .md-inline-code {
+  font-family: var(--comic-mono-font);
+  font-size: 0.88em;
+  padding: 2px 6px;
+  border-radius: 6px;
+  background: var(--comic-inline-code-bg);
+  color: var(--comic-inline-code-ink);
+  border: 1px solid rgba(31, 27, 24, 0.22);
+}
+.comic-reader-body .md-pre {
+  margin: 10px 0;
+  padding: 12px 14px;
+  border-radius: 12px;
+  background: var(--comic-code-bg);
+  color: var(--comic-code-ink);
+  font-family: var(--comic-mono-font);
+  font-size: 14px;
+  line-height: 1.45;
+  overflow-x: auto;
+}
+.comic-reader-body .md-table {
+  display: block;
+  overflow-x: auto;
+  border-collapse: collapse;
+  margin: 10px 0;
+  font-size: 16px;
+}
+.comic-reader-body .md-table th,
+.comic-reader-body .md-table td {
+  padding: 6px 10px;
+  border: 1px solid rgba(31, 27, 24, 0.35);
+  text-align: left;
+}
+.comic-reader-body .md-table th {
+  background: #e6ddcc;
+  font-weight: 700;
+}
+.comic-reader-body em,
+.comic-reader-body i {
+  font-style: normal !important;
+  font-weight: 700;
+}
+
+.comic-reader-foot {
+  grid-column: 2;
+  grid-row: 3;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  z-index: 2;
+}
+
+.comic-reader-nav {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.comic-progress {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 7px 14px;
+  border-radius: 20px;
+  background: rgba(7, 16, 15, 0.86);
+  color: #ffffff;
+  font-family: var(--comic-body-font);
+  font-size: 15px;
+  font-weight: 700;
+}
+
+.comic-progress-dot {
+  width: 24px;
+  height: 10px;
+  border-radius: 6px;
+  background: rgba(255, 255, 255, 0.32);
+}
+
+.comic-progress-dot[data-seat="claude"] { background: var(--comic-c); }
+.comic-progress-dot[data-seat="gemini"] { background: var(--comic-g); }
+.comic-progress-dot[data-seat="gpt"] { background: var(--comic-p); }
+.comic-progress-dot[data-seat="host"] { background: var(--comic-h); }
+
+.comic-progress-dot.active {
+  width: 40px;
+  box-shadow: 0 0 0 2.5px #ffffff;
+}
+
+/* ============================================================================
+   "More" Menu Popover in Comic View (Rule 10)
+   ============================================================================ */
+.comic-more-overlay {
+  position: absolute;
+  top: 62px;
+  right: 16px;
+  width: min(320px, calc(100% - 24px));
+  z-index: 28;
+  padding: 16px;
+  border-radius: 24px 16px 24px 16px;
+  display: none;
+  flex-direction: column;
+  gap: 10px;
+}
+
+body.view-comic .comic-more-overlay.open {
+  display: flex;
+}
+
+.comic-more-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+}
+
+.comic-more-grid button {
+  min-height: 44px;
+  padding: 0 10px;
+  border-radius: 14px;
+  font-size: 13px;
+}
+
+.comic-more-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-height: 44px;
+  font-size: 14px;
+  color: var(--comic-pill-ink);
+}
+
+.comic-more-row select {
+  min-height: 44px;
+  padding: 4px 10px;
+  border-radius: 10px;
+  border: 1px solid rgba(255, 255, 255, 0.25);
+  background: #060a0a;
+  color: var(--comic-pill-ink);
+  font-family: var(--comic-mono-font);
+  font-size: 13px;
+}
+
+/* ============================================================================
+   Responsive Phone & Compact Sizes (390x660, 390x844, 907x1053, 1280x860, 1920x1000)
+   ============================================================================ */
+@media (max-width: 720px) {
+  body.view-comic .deck-header {
+    padding: 8px 10px 4px;
+    gap: 6px;
+  }
+  body.view-comic #projTitle {
+    font-size: 16px;
+  }
+  body.view-comic #btnSound,
+  body.view-comic #btnMap {
+    display: none !important;
+  }
+  body.view-comic .view-switch-btn {
+    min-height: 44px;
+    padding: 0 10px;
+    font-size: 12px;
+  }
+  body.view-comic #comicRoot {
+    padding: 4px 10px 4px;
+    gap: 8px;
+  }
+  body.view-comic #chatForm.composer-wrap {
+    padding: 4px 10px 8px;
+  }
+  .comic-grid { gap: 10px; }
+  .comic-grid .comic-panel[data-seat] { padding: 10px 12px 12px; }
+  .comic-grid .comic-panel[data-seat="host"] { padding-bottom: 0; min-height: 160px; }
+  .comic-panel-body { gap: 10px; }
+  .comic-orb-img { width: 84px; height: 84px; }
+  .comic-panel.is-big .comic-orb-img { width: 130px; height: 130px; }
+  .comic-host-img { height: 180px; }
+  .comic-bubble, .comic-panel.is-big .comic-bubble { padding: 12px 14px; }
+  .comic-say {
+    font-size: 18px;
+    line-height: 1.42;
+  }
+  .comic-panel.is-big .comic-say,
+  .comic-panel.is-solo .comic-say {
+    font-size: 19px;
+  }
+  .comic-now-bar {
+    padding: 8px 12px;
+  }
+  .comic-now-text {
+    font-size: 17px;
+  }
+  .comic-round-bar {
+    flex-wrap: wrap;
+    gap: 6px;
+  }
+  .comic-now-actions .comic-btn { padding-inline: 10px; }
+  .comic-now-item[data-approval-id] { flex-shrink: 0; }
+  .comic-now-item { gap: 6px; }
+  .comic-caption-text {
+    display: -webkit-box;
+    -webkit-line-clamp: 2;
+    -webkit-box-orient: vertical;
+    white-space: normal;
+  }
+  .comic-caption {
+    flex-basis: 100%;
+    width: 100%;
+    font-size: 14px;
+    padding: 5px 10px;
+  }
+  .comic-reader {
+    padding: 8px 10px 10px;
+  }
+  .comic-reader-frame {
+    grid-template-columns: 1fr;
+    grid-template-rows: auto auto minmax(0, 1fr) auto;
+    padding: 12px;
+    gap: 10px;
+  }
+  .comic-reader-tail { right: 18px; width: 40px; height: 30px; top: -28px; }
+  .comic-pager:has(button:disabled + span + button:disabled) { display: none; }
+  .comic-reader-nav .comic-btn { padding-inline: 9px; }
+  .comic-reader-others {
+    max-height: 100px;
+    grid-column: 1;
+    grid-row: 1;
+  }
+  .comic-reader-speaker {
+    grid-column: 1;
+    grid-row: 2;
+    justify-content: space-between;
+  }
+  .comic-reader-orb {
+    width: 72px;
+    height: 72px;
+  }
+  .comic-reader-host-col {
+    display: none;
+  }
+  .comic-reader-bubble {
+    grid-column: 1;
+    grid-row: 3;
+    padding: 14px 16px;
+  }
+  .comic-reader-body {
+    font-size: 18px;
+  }
+  .comic-reader-foot {
+    grid-column: 1;
+    grid-row: 4;
+  }
+}
+
+/* Stacked tablet seats can share a row with their own controls. Keep the
+   artwork at full size and let longer answers increase the row height. */
+@media (min-width: 880px) and (max-width: 1039px) and (min-height: 901px) {
+  .comic-grid.paired:is(.big-claude, .big-gemini) {
+    gap: 8px;
+  }
+  .comic-grid.paired:is(.big-claude, .big-gemini) .comic-panel:not([data-seat="host"]) {
+    flex-direction: row;
+    align-items: center;
+    min-height: 0;
+    padding-block: 6px;
+  }
+  .comic-grid.paired:is(.big-claude, .big-gemini) .comic-panel[data-seat="gemini"] {
+    flex-direction: row-reverse;
+  }
+  .comic-grid.paired:is(.big-claude, .big-gemini) .comic-panel:not([data-seat="host"]) .comic-panel-head {
+    flex: 0 0 26%;
+  }
+  .comic-grid.paired:is(.big-claude, .big-gemini) .comic-panel[data-seat="gpt"] {
+    padding-right: 23%;
+  }
+}
+
+/* Compact laptop height (1280x860): fit all 4 comic panels cleanly above the fold */
+@media (min-width: 721px) and (max-height: 900px) {
+  body.view-comic .deck-header { padding: 6px 16px 4px; }
+  body.view-comic #comicRoot { gap: 6px; padding: 2px 16px 4px; }
+  .comic-now-bar { padding: 6px 12px 6px 16px; }
+  .comic-round-bar { min-height: 44px; }
+  .comic-panel[data-seat="gpt"]:not(.is-big):not(.is-solo) {
+    flex-direction: row;
+    align-items: center;
+  }
+  .comic-panel[data-seat="gpt"]:not(.is-big):not(.is-solo) .comic-panel-head { max-width: 25%; }
+  .comic-panel[data-seat="gpt"]:not(.is-big):not(.is-solo) .comic-panel-body { width: 0; }
+  .comic-grid { gap: 8px; }
+  .comic-bubble { padding: 10px 14px; }
+  .comic-bubble-actions { margin-top: 6px; }
+}
+
+@media (max-height: 700px) and (max-width: 720px) {
+  .comic-now-bar {
+    max-height: 24dvh;
+  }
+}
+
+/* Rule 12: Calm mode & reduced motion stop all movement */
+body.calm .comic-panel,
+body.calm .comic-orb-img,
+body.calm .comic-rings,
+body.calm .comic-reader,
+body.calm .comic-reader * {
+  animation: none !important;
+  transition: none !important;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .comic-panel,
+  .comic-orb-img,
+  .comic-rings,
+  .comic-reader,
+  .comic-reader * {
+    animation: none !important;
+    transition: none !important;
+  }
+}

@@ -55,6 +55,8 @@ function writeStorage(key, value) {
 
 let hostChoice = readStorage("splitdeck.host", "hood") === "mask" ? "mask" : "hood";
 let calmPref = readStorage("splitdeck.calm", "0") === "1";
+let viewMode = readStorage("splitdeck.view", "comic") === "list" ? "list" : "comic";
+let comicView = null;
 const reducedMotionQuery = window.matchMedia ? window.matchMedia("(prefers-reduced-motion: reduce)") : { matches: false };
 
 if ("serviceWorker" in navigator) {
@@ -76,10 +78,18 @@ function syncLayoutMode() {
   if (calm.parentElement !== slot) slot.prepend(calm);
   const soundBtn = el("btnSound");
   if (soundBtn) {
-    const soundSlot = wide ? el("btnEnergy").parentElement : el("btnSwapHost").parentElement;
+    const soundSlot = (wide || viewMode === "comic") ? el("btnEnergy").parentElement : el("btnSwapHost").parentElement;
     if (soundBtn.parentElement !== soundSlot) {
-      if (wide) soundSlot.insertBefore(soundBtn, el("btnEnergy"));
+      if (wide || viewMode === "comic") soundSlot.insertBefore(soundBtn, el("btnEnergy"));
       else soundSlot.appendChild(soundBtn);
+    }
+  }
+  const viewSwitch = el("btnViewComic") && el("btnViewComic").parentElement;
+  if (viewSwitch) {
+    const vsSlot = (wide || viewMode === "comic") ? el("btnEnergy").parentElement : el("btnSwapHost").parentElement;
+    if (viewSwitch.parentElement !== vsSlot) {
+      if (wide || viewMode === "comic") vsSlot.prepend(viewSwitch);
+      else vsSlot.appendChild(viewSwitch);
     }
   }
   const vv = window.visualViewport;
@@ -139,11 +149,36 @@ function syncMediaMotion() {
     const next = still ? img.dataset.still : img.dataset.anim;
     setImgSrcIfChanged(img, next);
   });
+  if (comicView) comicView.render({ forceRebuild: true });
+}
+
+function setViewMode(mode, { persist = true } = {}) {
+  viewMode = mode === "list" ? "list" : "comic";
+  if (persist) writeStorage("splitdeck.view", viewMode);
+  document.body.classList.toggle("view-comic", viewMode === "comic");
+  document.body.classList.toggle("view-list", viewMode === "list");
+  const btnC = el("btnViewComic");
+  const btnL = el("btnViewList");
+  if (btnC) {
+    btnC.classList.toggle("active", viewMode === "comic");
+    btnC.setAttribute("aria-pressed", String(viewMode === "comic"));
+  }
+  if (btnL) {
+    btnL.classList.toggle("active", viewMode === "list");
+    btnL.setAttribute("aria-pressed", String(viewMode === "list"));
+  }
+  if (comicView) {
+    comicView.setMoreOpen(false);
+    if (viewMode === "list") comicView.closeReader({ restoreFocus: false });
+    else comicView.render({ forceRebuild: true });
+  }
+  syncLayoutMode();
 }
 
 function swapHost() {
   hostChoice = hostChoice === "hood" ? "mask" : "hood";
   writeStorage("splitdeck.host", hostChoice);
+  comicView?.render({forceRebuild:true});
   syncHostImages();
 }
 
@@ -158,6 +193,7 @@ function setEnergyOpen(flag) {
   if (energyOpen) {
     setSoundOpen(false);
     closeModelPicker();
+    if (comicView) comicView.setMoreOpen(false);
   }
   const panel = el("energyPanel");
   const btn = el("btnEnergy");
@@ -180,6 +216,7 @@ function setSoundOpen(flag) {
   if (soundOpen) {
     setEnergyOpen(false);
     closeModelPicker();
+    if (comicView) comicView.setMoreOpen(false);
     loadVoiceStatus();
   }
   const panel = el("soundPanel");
@@ -213,6 +250,7 @@ function toggleMapPanel() {
   setEnergyOpen(false);
   setSoundOpen(false);
   closeModelPicker();
+  if (comicView) comicView.setMoreOpen(false);
   if (open) {
     layout.classList.add("map-drawer-open");
     el("drawerBackdrop").classList.add("open");
@@ -227,6 +265,7 @@ function toggleProjectsDrawer() {
   setEnergyOpen(false);
   setSoundOpen(false);
   closeModelPicker();
+  if (comicView) comicView.setMoreOpen(false);
   if (open) {
     layout.classList.add("projects-drawer-open");
     el("drawerBackdrop").classList.add("open");
@@ -339,6 +378,7 @@ function syncOrbStates() {
   });
 
   syncHostLine();
+  if (comicView) comicView.syncComposerTarget();
 }
 
 async function pickTarget(target) {
@@ -382,6 +422,7 @@ function setBusy(flag, label = "") {
     answeringAgents.clear();
     syncOrbStates();
   }
+  if (comicView) comicView.syncMoreMenuState();
 }
 
 function stopActiveRoundPoll() {
@@ -596,6 +637,7 @@ function renderUsagePanel(data) {
     .join("");
 
   panel.innerHTML = html || "not available";
+  if (comicView) comicView.render({ forceRebuild: true });
 }
 
 function playCue(name) {
@@ -625,6 +667,7 @@ function syncVoiceUI() {
   if (window.SplitDeckSounds && typeof window.SplitDeckSounds.setDucked === "function") {
     window.SplitDeckSounds.setDucked(voiceSpeaking);
   }
+  if (comicView) comicView.syncVoiceSpeaking(voiceSpeaking);
 }
 
 function setVoiceNote(msg, { once = false } = {}) {
@@ -1690,6 +1733,8 @@ function renderState(opts = {}) {
         })
         .join("")
     : "Runs on subscriptions (no API bill).";
+
+  if (comicView) comicView.render({ forceRebuild: true });
 }
 
 async function saveRoles() {
@@ -1790,6 +1835,7 @@ async function sendLiveChat(txt, target, draft = txt, useTools = false) {
   stoppedAgentsNotice = [];
   setBusy(true, target === "all" ? "Asking Claude, Gemini & GPT..." : `${target} thinking...`);
   showRoundNotice("");
+  if (comicView) comicView.startLiveTurn(target);
 
   try {
     const res = await fetch(`/api/projects/${currentProjectId}/chat/stream`, {
@@ -1913,6 +1959,7 @@ async function sendLiveChat(txt, target, draft = txt, useTools = false) {
         loadUsage();
       }
       if (forceScroll || follow) feed.scrollTop = feed.scrollHeight;
+      if (comicView) comicView.onLiveEvent(ev);
     };
 
     while (true) {
@@ -1952,6 +1999,7 @@ async function sendLiveChat(txt, target, draft = txt, useTools = false) {
     }
     if (view === selection) {
       setBusy(false);
+      if (comicView) comicView.finishLiveTurn();
       renderState();
       if (notice) {
         if (!el("chatInput").value) el("chatInput").value = draft;
@@ -2132,8 +2180,9 @@ el("chatForm").onsubmit = async (ev) => {
   await sendLiveChat(txt, target, draft, useTools);
 };
 
-// Keyboard shortcuts: Escape closes overlays/drawers; 1-key F triggers Fix Loop when not typing
+// Keyboard shortcuts: Comic page-turning & One-at-a-time Esc order; global Escape & 1-key F
 document.addEventListener("keydown", (ev) => {
+  if (comicView && comicView.handleKeydown(ev)) return;
   if (ev.key === "Escape") {
     stopSpeaking();
     closeDrawers();
@@ -2150,7 +2199,71 @@ document.addEventListener("keydown", (ev) => {
   }
 });
 
+// Wire Comic / List switch and Comic view controller (Stage 1)
+if (el("btnViewComic")) el("btnViewComic").onclick = () => setViewMode("comic");
+if (el("btnViewList")) el("btnViewList").onclick = () => setViewMode("list");
+
+if (window.SplitDeckComic && typeof window.SplitDeckComic.createComicController === "function") {
+  comicView = window.SplitDeckComic.createComicController({
+    getState: () => currentState,
+    isComicMode: () => viewMode === "comic",
+    isBusy: () => busy || Boolean(currentState && currentState.active_round),
+    isCalm: () => calmPref,
+    shouldUseStill: () => shouldUseStill(),
+    isVoiceSpeaking: () => voiceSpeaking,
+    getTarget: () => currentChatTarget(),
+    pickTarget: (t) => pickTarget(t),
+    renderSafeBody: (container, text, streaming) => renderSafeBody(container, text, streaming),
+    speakText: (text, opts) => speakText(text, opts),
+    stopSpeaking: () => stopSpeaking(),
+    decideApproval: (id, decision) => decideApproval(id, decision),
+    resolveMissing: async (cardId, answer) => {
+      if (!currentProjectId) return;
+      const view = selection;
+      const r = await api(`/api/projects/${currentProjectId}/missing/${cardId}`, {
+        method: "POST",
+        body: JSON.stringify({ answer }),
+      });
+      if (view !== selection) return;
+      currentState = r.state;
+      renderState();
+    },
+    openModelPicker: (ag) => openModelPicker(ag),
+    resetToAuto: (ag) => saveAgentModelPref(ag, "auto", "auto"),
+    hasModelOverride: (ag) => {
+      const pref = getAgentModelPref(ag);
+      return pref.model !== "auto" || pref.strength !== "auto";
+    },
+    getSeatTagMeta: (ag, panel) => {
+      if (panel && panel.model && !panel.isFake && !PLACEHOLDER_MODELS.has(String(panel.model).trim().toLowerCase())) {
+        const lbl = formatReportedModelLabel(ag, panel.model, panel.strength || "");
+        return panel.strength ? `${lbl} · ${panel.strength}` : lbl;
+      }
+      return formatModelPrefPill(ag, getAgentModelPref(ag));
+    },
+    getUsagePercent: (ag) => {
+      const p = lastUsageData && lastUsageData.providers && lastUsageData.providers[ag];
+      const lim = tightestLimit(p);
+      return lim ? lim.percent : null;
+    },
+    toggleEnergy: () => toggleEnergy(),
+    toggleSound: () => toggleSoundPanel(),
+    toggleControl: () => toggleMapPanel(),
+    toggleCalm: () => toggleCalm(),
+    triggerPlan: () => triggerPlan(),
+    triggerFix: () => triggerFix(),
+    triggerSummarise: () => triggerSummarise(),
+    getHost: () => hostChoice,
+    swapHost: () => swapHost(),
+    // The chat endpoint persists note turns as chat. Remember only their IDs.
+    rememberNote: id => writeStorage('splitdeck.note.' + currentProjectId + '.' + id, '1'),
+    isNote: id => readStorage('splitdeck.note.' + currentProjectId + '.' + id, '') === '1',
+  });
+  comicView.bindControls();
+}
+
 // Boot: still images paint immediately so chat is usable before heavy animated webps download
+setViewMode(viewMode, { persist: false });
 syncLayoutMode();
 syncMediaMotion();
 syncOrbStates();

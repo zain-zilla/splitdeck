@@ -1,0 +1,1445 @@
+(function (root, factory) {
+  const api = factory();
+  if (typeof module === "object" && module.exports) {
+    module.exports = api;
+  }
+  if (root) {
+    root.SplitDeckComic = api;
+  }
+})(typeof window !== "undefined" ? window : globalThis, function () {
+  "use strict";
+
+  const FIXED_AI_ORDER = ["claude", "gemini", "gpt"];
+  const ORB_SRC = {
+    claude: "/static/look/orb_claude_still.webp",
+    gemini: "/static/look/orb_gemini_still.webp",
+    gpt: "/static/look/orb_gpt_still.webp",
+    all: "/static/look/orb_all_still.webp",
+    note: "/static/look/orb_all_still.webp",
+  };
+  const ORB_ANIM = {
+    claude: "/static/look/orb_claude.webp",
+    gemini: "/static/look/orb_gemini.webp",
+    gpt: "/static/look/orb_gpt.webp",
+    all: "/static/look/orb_all.webp",
+    note: "/static/look/orb_all.webp",
+  };
+
+  const SEAT_NAMES = {
+    claude: "Claude",
+    gemini: "Gemini",
+    gpt: "GPT",
+    host: "Host",
+  };
+
+  // ---------------------------------------------------------------------------
+  // Pure Helpers (unit-tested in Node & Chromium)
+  // ---------------------------------------------------------------------------
+
+  function stripCodeAndTables(raw) {
+    const src = String(raw || "");
+    let removedBlock = false;
+    let s = src.replace(/```[\s\S]*?```/g, () => {
+      removedBlock = true;
+      return " ";
+    });
+    // Also handle an unclosed fenced block while streaming
+    if (/```/.test(s)) {
+      removedBlock = true;
+      s = s.replace(/```[\s\S]*$/g, " ");
+    }
+    const kept = [];
+    for (const line of s.split(/\r?\n/)) {
+      const t = line.trim();
+      if (!t) {
+        kept.push("");
+        continue;
+      }
+      if (/^\|?[\s:-]+\|[\s|:-]*$/.test(t)) {
+        removedBlock = true;
+        continue;
+      }
+      if (t.startsWith("|") && (t.match(/\|/g) || []).length >= 2) {
+        removedBlock = true;
+        continue;
+      }
+      if ((t.match(/\|/g) || []).length >= 2 && /\S\s*\|\s*\S/.test(t)) {
+        removedBlock = true;
+        continue;
+      }
+      let clean = line
+        .replace(/^\s{0,3}#{1,6}\s+(.+?)\s*$/, (_, h) => /[.!?:]$/.test(h) ? h : h + ":")
+        .replace(/^\s*>\s?/, "")
+        .replace(/^\s*(?:[-*+]|\d+[.)])\s+/, "");
+      kept.push(clean);
+    }
+    s = kept.join(" ");
+    s = s.replace(/`([^`\n]+)`/g, "$1");
+    s = s.replace(/\[([^\]]+)\]\((?:https?:\/\/|www\.)[^)\s]+\)/gi, "$1");
+    s = s.replace(/\*\*|__|~~/g, "");
+    s = s.replace(/(^|[\s(])[*_](?=\S)|(?<=\S)[*_](?=[\s).,!?:;]|$)/g, "$1");
+    s = s.replace(/\s+/g, " ").trim();
+    return { text: s, removedBlock };
+  }
+
+  function sentenceEnds(text) {
+    const ends = [];
+    for (const m of text.matchAll(/[.!?]+(?=\s|$)/g)) {
+      const end = m.index + m[0].length;
+      if (/(?:^|\s)(?:e\.g|i\.e|\d+)\.$/i.test(text.slice(0, end))) continue;
+      ends.push(end);
+      if (ends.length === 2) break;
+    }
+    return ends;
+  }
+
+  /**
+   * Rule 5: Short first — 1 to 2 sentences, 160 chars at most, cut cleanly at sentence or word end,
+   * without code blocks or tables, and with zero extra AI calls.
+   */
+  function makeShortPreview(rawText, maxChars = 160) {
+    const raw = String(rawText || "").trim();
+    if (!raw) {
+      return { preview: "", lead: "", rest: "", truncated: false, isCodeOnly: false };
+    }
+    const { text, removedBlock } = stripCodeAndTables(raw);
+    if (!text) {
+      const fallback = removedBlock ? "Code or table in full answer." : "";
+      return {
+        preview: fallback,
+        lead: fallback,
+        rest: "",
+        truncated: removedBlock,
+        isCodeOnly: removedBlock,
+      };
+    }
+
+    const [first, second] = sentenceEnds(text);
+    let end = second || text.length;
+    if (end > maxChars && first <= maxChars) end = first;
+    let preview = text.slice(0, end);
+    if (preview.length > maxChars) {
+      const slice = text.slice(0, maxChars - 1);
+      const space = slice.lastIndexOf(" ");
+      preview = (space > 0 ? slice.slice(0, space) : slice).trimEnd() + "…";
+    }
+    const cut = preview !== text;
+    const lead = first <= preview.length && first <= 120 ? preview.slice(0, first) : "";
+    const rest = preview.slice(lead.length).trim();
+    return {
+      preview,
+      lead,
+      rest,
+      truncated: Boolean(cut || removedBlock),
+      isCodeOnly: false,
+    };
+  }
+
+  function createEmptyLiveTurn() {
+    return {
+      active: false,
+      target: "",
+      userMessage: null,
+      agents: [],
+      thinking: new Set(),
+      streamQueue: [],
+      done: new Set(),
+      stopped: new Set(),
+      textByAgent: {},
+      replyByAgent: {},
+      errorByAgent: {},
+      speakerThinking: false,
+      speakerSummary: null,
+      speakerError: null,
+    };
+  }
+
+  /**
+   * Rule 4: The one talking is big. If two stream at once, the one that started first
+   * stays big until it is done, then the next one. When all are done, no AI panel is big.
+   */
+  function determineBigAgent(liveTurn) {
+    if (!liveTurn || !liveTurn.active) return null;
+    const q = Array.isArray(liveTurn.streamQueue) ? liveTurn.streamQueue : [];
+    for (const ag of q) {
+      if (FIXED_AI_ORDER.includes(ag) && !(liveTurn.done && liveTurn.done.has(ag))) {
+        return ag;
+      }
+    }
+    return null;
+  }
+
+  function detectErrorAgent(content) {
+    const m = String(content || "").match(/^(CLAUDE|GEMINI|GPT)\s+did not answer/i);
+    return m ? m[1].toLowerCase() : null;
+  }
+
+  function makeBlankRound(index, userMsg) {
+    return {
+      index,
+      userMessage: userMsg || null,
+      agents: { claude: null, gemini: null, gpt: null },
+      errors: { claude: null, gemini: null, gpt: null },
+      stopped: { claude: false, gemini: false, gpt: false },
+      speakerSummary: null,
+      speakerError: null,
+      gateVerdict: null,
+      notices: [],
+      replies: [],
+      isLive: false,
+    };
+  }
+
+  /**
+   * Rule 2: One round = one page. A round starts at the user's message and ends before the next one.
+   */
+  function groupMessagesIntoRounds(messages, liveTurn) {
+    const list = Array.isArray(messages) ? messages : [];
+    const rounds = [];
+    let current = null;
+
+    for (const m of list) {
+      if (!m || typeof m !== "object") continue;
+      if (m.sender === "zilla") {
+        current = makeBlankRound(rounds.length, m);
+        rounds.push(current);
+        continue;
+      }
+      if (!current) {
+        current = makeBlankRound(rounds.length, null);
+        rounds.push(current);
+      }
+      if (m.kind === "speaker_summary") {
+        current.speakerSummary = m;
+      } else if (m.kind === "speaker_error") {
+        current.speakerError = m;
+      } else if (m.kind === "gate_verdict") {
+        current.gateVerdict = m;
+      } else if (m.kind === "error") {
+        const failedAg = FIXED_AI_ORDER.includes(m.sender) ? m.sender : detectErrorAgent(m.content);
+        if (failedAg && FIXED_AI_ORDER.includes(failedAg)) {
+          current.errors[failedAg] = m;
+          current.replies.push({ ...m, sender: failedAg });
+        } else {
+          current.notices.push(m);
+        }
+      } else if (m.kind === "notice") {
+        current.notices.push(m);
+      } else if (FIXED_AI_ORDER.includes(m.sender)) {
+        current.agents[m.sender] = m;
+        current.replies.push(m);
+      }
+    }
+
+    // Merge active liveTurn into the newest round cleanly (never mutating `messages`)
+    if (liveTurn && liveTurn.active) {
+      let targetRound = null;
+      if (liveTurn.userMessage) {
+        const last = rounds[rounds.length - 1];
+        if (last && last.userMessage && last.userMessage.id === liveTurn.userMessage.id) {
+          targetRound = last;
+        } else {
+          targetRound = makeBlankRound(rounds.length, liveTurn.userMessage);
+          rounds.push(targetRound);
+        }
+      } else {
+        targetRound = rounds[rounds.length - 1];
+        if (!targetRound) {
+          targetRound = makeBlankRound(rounds.length, null);
+          rounds.push(targetRound);
+        }
+      }
+      targetRound.isLive = true;
+      for (const ag of FIXED_AI_ORDER) {
+        let reply;
+        if (liveTurn.replyByAgent[ag]) {
+          reply = targetRound.agents[ag] = liveTurn.replyByAgent[ag];
+        } else if (liveTurn.errorByAgent[ag]) {
+          reply = targetRound.errors[ag] = liveTurn.errorByAgent[ag];
+        } else if (liveTurn.stopped.has(ag)) {
+          targetRound.stopped[ag] = true;
+          reply = { kind: "stopped", content: "Stopped — partial answer was not saved." };
+        } else if (typeof liveTurn.textByAgent[ag] === "string" && liveTurn.textByAgent[ag].length > 0) {
+          reply = targetRound.agents[ag] = {
+            id: `live-${ag}`,
+            sender: ag,
+            kind: "chat",
+            content: liveTurn.textByAgent[ag],
+            model: "",
+            strength: "",
+            streaming: true,
+          };
+        } else if (liveTurn.thinking.has(ag)) {
+          reply = targetRound.agents[ag] = {
+            id: `think-${ag}`,
+            sender: ag,
+            kind: "thinking",
+            content: `${SEAT_NAMES[ag]} is thinking…`,
+            model: "",
+            strength: "",
+            thinking: true,
+          };
+        }
+        if (reply && !targetRound.replies.some(m => m.id != null && m.id === reply.id)) {
+          targetRound.replies.push({ ...reply, sender: ag });
+        }
+      }
+      if (liveTurn.speakerSummary) {
+        targetRound.speakerSummary = liveTurn.speakerSummary;
+      } else if (liveTurn.speakerError) {
+        targetRound.speakerError = liveTurn.speakerError;
+      } else if (liveTurn.speakerThinking) {
+        targetRound.speakerThinking = true;
+      }
+    }
+
+    if (rounds.length === 0) {
+      rounds.push(makeBlankRound(0, null));
+    }
+    return rounds;
+  }
+
+  /**
+   * Builds the ordered list of visible panels for a round (Fixed places: Claude, Gemini, GPT, Host).
+   * Rule 3: If only one AI answers, it gets one big solo panel and the others are not shown.
+   */
+  const PHASE = { plan: "Plan", review_plan: "Check", review_build: "Check", check: "Check", build: "Build", fix: "Fix" };
+
+  function buildRoundPanels(round, projectBrief) {
+    const seats = FIXED_AI_ORDER.filter(ag => round.replies.some(m => m.sender === ag));
+    const summary = round.speakerSummary;
+    const gate = round.gateVerdict?.content?.replace(/^MERGE GATE:\s*/i, "") || "";
+    const notices = round.notices.map(m => m.content).filter(Boolean);
+    const solo = seats.length === 1 && !summary && !round.speakerThinking &&
+      !round.speakerError && !gate && !notices.length;
+    const panels = seats.map(seat => {
+      const entries = round.replies.flatMap((msg, order) => {
+        if (msg.sender !== seat) return [];
+        const phase = PHASE[msg.kind];
+        return [{
+          seat, order, solo,
+          title: phase ? SEAT_NAMES[seat] + " · " + phase : SEAT_NAMES[seat],
+          kind: msg.kind || "chat",
+          fullText: String(msg.content || ""),
+          model: msg.model || "",
+          strength: msg.strength || "",
+          firstWordMs: msg.first_word_ms,
+          totalMs: msg.total_ms,
+          isFake: msg.model?.toUpperCase() === "FAKE GPT" || String(msg.content).includes("[FAKE GPT]"),
+          streaming: Boolean(msg.streaming),
+          thinking: Boolean(msg.thinking),
+        }];
+      });
+      return { ...entries.at(-1), entries };
+    });
+    if (solo) return panels;
+
+    const done = panels.filter(p => !p.thinking && !p.streaming && !["error","stopped"].includes(p.kind)).length;
+    const parts = [];
+    const verdict = gate.match(/^(?:NOT SAFE|SAFE(?: TO MERGE)?)\b/i)?.[0];
+    if (gate) parts.push(verdict ? verdict + "." : gate);
+    if (summary) parts.push(summary.content);
+    if (round.speakerThinking) parts.push("Writing the summary…");
+    if (round.speakerError) parts.push(round.speakerError.content || "Speaker summary failed.");
+    parts.push(...notices);
+    if (verdict) {
+      const detail = gate.slice(verdict.length).replace(/^[.\s:\u2014-]+/, "");
+      if (detail) parts.push(detail);
+    }
+    let kind = gate ? "gate_verdict" : summary ? "speaker_summary" : round.speakerError ? "error" : "notice";
+    if (!parts.length && seats.length) {
+      kind = "host_prompt";
+      parts.push(panels.some(p => p.streaming || p.thinking) ? "Waiting for everyone to finish."
+        : done === 3 ? "All three answered." : done === seats.length ? "All answers are in."
+        : "Some answers are missing.");
+    } else if (!parts.length) {
+      kind = "welcome";
+      const user = round.userMessage;
+      const note = user?.kind === "note" || user?.target === "note" || /^@note\b/i.test(user?.content || "");
+      parts.push(note ? "Note saved." : user ? "No answer yet."
+        : projectBrief ? "Ready. " + projectBrief : "Send a message below to start talking with Claude, Gemini, and GPT.");
+    }
+    panels.push({
+      seat: "host", title: summary ? "Host summary" : "Host", kind,
+      fullText: parts.join("\n\n"), model: summary?.model || "", strength: summary?.strength || "",
+      solo: !seats.length,
+      thinking: Boolean(round.speakerThinking && parts.length === 1),
+      needsSummariseButton: !summary && !round.speakerThinking && done > 0 && seats.length >= 2,
+    });
+    return panels;
+  }
+
+  function readerEntries(panels) {
+    const entries = panels.flatMap(p => p.entries || [p]);
+    if (entries.length > panels.length || entries.some(p => PHASE[p.kind])) {
+      entries.sort((a,b) => (a.order ?? Infinity) - (b.order ?? Infinity));
+    }
+    return entries;
+  }
+
+  // ---------------------------------------------------------------------------
+  // SVG Rings Builder (safe DOM, zero hardcoded colors — uses currentColor)
+  // ---------------------------------------------------------------------------
+  function createRingsSvg(className) {
+    const ns = "http://www.w3.org/2000/svg";
+    const svg = document.createElementNS(ns, "svg");
+    svg.setAttribute("class", className);
+    svg.setAttribute("viewBox", "0 0 240 240");
+    svg.setAttribute("aria-hidden", "true");
+    svg.style.color = "var(--panel-accent)";
+    const radii = [58, 76, 94, 110];
+    radii.forEach((r, idx) => {
+      const c = document.createElementNS(ns, "circle");
+      c.setAttribute("cx", "120");
+      c.setAttribute("cy", "120");
+      c.setAttribute("r", String(r));
+      c.setAttribute("fill", "none");
+      c.setAttribute("stroke", "currentColor");
+      c.setAttribute("stroke-width", String(Math.max(1, 2.6 - idx * 0.45)));
+      c.setAttribute("stroke-opacity", String(Math.max(0.15, 0.55 - idx * 0.1)));
+      svg.appendChild(c);
+    });
+    return svg;
+  }
+
+  // ---------------------------------------------------------------------------
+  // Adapt the Alien mockup's panel(), burst() and bubble() to measured DOM
+  // bounds. Only the artwork is clipped. Text and controls stay in normal flow.
+  function svgNode(tag, attrs = {}) {
+    const node = document.createElementNS("http://www.w3.org/2000/svg", tag);
+    for (const [name, value] of Object.entries(attrs)) node.setAttribute(name, value);
+    return node;
+  }
+
+  function drawPanel(article) {
+    const w = article.clientWidth, h = article.clientHeight;
+    if (!w || !h) return;
+    const seat = article.dataset.seat;
+    const phone = matchMedia("(max-width:720px)").matches;
+    const pair = article.parentElement.classList.contains("paired") &&
+      getComputedStyle(article.parentElement).gridTemplateColumns.split(" ").length === 2;
+    const left = pair && seat === "claude", right = pair && seat === "gemini";
+    const dx = left || right ? 18 : 0;
+    const tilt = phone ? 7 : 15;
+    const top = article.previousElementSibling && !right ? tilt : 0;
+    const bottom = article.nextElementSibling || left ? tilt : 0;
+    const points = [
+      [right ? dx : 2, top],
+      [left ? w+dx : w-2, -top],
+      [left ? w-dx : w-2, h-(left ? 0 : bottom)],
+      [right ? -dx : 2, h+(right ? 0 : bottom)],
+    ].map(p => p.join(",")).join(" ");
+    const svg = svgNode("svg", {class:"comic-art", "aria-hidden":true});
+    const id = "comic-cut-" + seat;
+    const clip = svgNode("clipPath", {id});
+    clip.append(svgNode("polygon", {points}));
+    const group = svgNode("g", {"clip-path":"url(#" + id + ")"});
+    const page = article.parentElement.clientWidth;
+    const width = Math.max(page * (phone ? 2.86 : 2.2), h * 3.2);
+    const [ox,oy] = phone ? [60, {claude:300,gemini:420,gpt:500,host:520}[seat]]
+      : {claude:[90,560],gemini:[300,640],gpt:[40,760],host:[120,860]}[seat];
+    const scale = width / (phone ? 1115 : 1995);
+    const shell = getComputedStyle(article).getPropertyValue("--comic-shell").trim();
+    group.append(svgNode("image", {href:shell, x:-ox*scale, y:-Math.min(oy*scale,width*1720/2560-h-tilt),
+      width, height:width*1720/2560, preserveAspectRatio:"none"}));
+    group.append(svgNode("polygon", {points, class:"comic-tint"}));
+    if (article.classList.contains("is-big")) {
+      const box = article.getBoundingClientRect();
+      const orb = article.querySelector(".comic-orb-img").getBoundingClientRect();
+      for (let k=0; k<5; k++) {
+        group.append(svgNode("circle", {cx:orb.left-box.left+orb.width/2, cy:orb.top-box.top+orb.height/2,
+          r:orb.width*.65*(.62+k*.2), fill:"none", stroke:"var(--panel-accent)",
+          "stroke-width":3-k*.5, opacity:.6-k*.1}));
+      }
+    }
+    svg.append(clip,group,svgNode("polygon",{points, class:"comic-outline"}));
+    article.querySelector(".comic-art")?.remove();
+    article.prepend(svg);
+  }
+
+  function drawBubble(bubble) {
+    const w = bubble.offsetWidth, h = bubble.offsetHeight;
+    if (!w || !h) return;
+    const r = Math.min(46,h/2.4,w/4);
+    const d = `M${r} 0 H${w-r*1.3} Q${w} 0 ${w} ${r*1.1}
+      V${h-r} Q${w} ${h} ${w-r} ${h} H${r*1.4}
+      Q0 ${h} 0 ${h-r*1.2} V${r} Q0 0 ${r} 0Z`;
+    const right = bubble.closest('[data-seat="host"],[data-seat="gemini"]');
+    const mid = h*.45, g = Math.min(16,h*.15);
+    const tx = -Math.min(55,bubble.previousElementSibling.offsetWidth*.24);
+    const tail = `M8 ${mid-g} Q${tx/2} ${mid-2} ${tx} ${mid+g+8} Q${tx/2} ${mid+g} 8 ${mid+g}Z`;
+    const svg = svgNode("svg", {class:"comic-paper", "aria-hidden":true});
+    const transform = right ? "translate("+w+" 0) scale(-1 1)" : "";
+    svg.append(svgNode("path",{d:tail,transform}),svgNode("path",{d}),
+      svgNode("path",{d:tail,transform,stroke:"none"}));
+    bubble.querySelector(".comic-paper")?.remove();
+    bubble.prepend(svg);
+  }
+
+  // Live Comic View Controller
+  // ---------------------------------------------------------------------------
+  function createComicController(ctx) {
+    const state = {
+      liveTurn: createEmptyLiveTurn(),
+      rounds: [],
+      roundIndex: 0,
+      pinnedToLatest: true,
+      readerOpen: false,
+      readerSeatIndex: 0,
+      returnFocusEl: null,
+      returnFocusSeat: null,
+      moreOpen: false,
+      lastRenderedProjectId: null,
+      roundKey: null,
+      panelNodesBySeat: {},
+      activeBigAgent: null,
+    };
+
+    const $ = (id) => document.getElementById(id);
+
+    const hostImage = () => ctx.getHost() === "mask" ? "/static/look/mask_host.webp" : "/static/look/alien_host.webp";
+
+    function currentRounds() {
+      const appState = ctx.getState();
+      const msgs = (appState && appState.messages) || [];
+      const rounds = groupMessagesIntoRounds(msgs, state.liveTurn);
+      for (const round of rounds) {
+        const user = round.userMessage;
+        if (user && ctx.isNote(user.id)) round.userMessage = { ...user, target: "note" };
+      }
+      return rounds;
+    }
+
+    function getCurrentRound() {
+      state.rounds = currentRounds();
+      if (state.pinnedToLatest || state.roundIndex >= state.rounds.length) {
+        state.roundIndex = Math.max(0, state.rounds.length - 1);
+      }
+      if (state.roundIndex < 0) state.roundIndex = 0;
+      return state.rounds[state.roundIndex];
+    }
+
+    function setSayContent(sayEl, previewObj) {
+      sayEl.replaceChildren();
+      if (!previewObj.preview) return;
+      if (previewObj.lead) {
+        const strong = document.createElement("strong");
+        strong.textContent = previewObj.lead;
+        sayEl.appendChild(strong);
+        if (previewObj.rest) {
+          sayEl.appendChild(document.createTextNode(" " + previewObj.rest));
+        }
+      } else {
+        sayEl.textContent = previewObj.preview;
+      }
+    }
+
+    function renderNowBar() {
+      const bar = $("comicNowBar");
+      if (!bar) return;
+      const appState = ctx.getState();
+      const approvals = ((appState && appState.approvals) || []).filter((a) => a.status === "pending");
+      const missing = ((appState && appState.missing_cards) || []).filter((c) => !c.resolved);
+      const total = approvals.length + missing.length;
+
+      const key = JSON.stringify([appState?.project?.id, approvals.map(a => [a.id, a.kind, a.summary]),
+        missing.map(m => [m.id, m.raised_by, m.question])]);
+      if (key === state.barKey) return;
+      state.barKey = key;
+      state.approvalObserver?.disconnect();
+      bar.replaceChildren();
+      if (total === 0) {
+        bar.classList.remove("has-items");
+        bar.setAttribute("aria-hidden", "true");
+        return;
+      }
+      bar.classList.add("has-items");
+      bar.setAttribute("aria-hidden", "false");
+
+      // Rule 9: First approvals, then missing facts, each with its existing real buttons
+      for (const ap of approvals) {
+        const row = document.createElement("div");
+        row.className = "comic-now-item";
+        row.dataset.approvalId = String(ap.id);
+
+        const text = document.createElement("div");
+        text.className = "comic-now-text";
+        const lead = document.createElement("strong");
+        lead.textContent = "Do this now: ";
+        text.appendChild(lead);
+        text.appendChild(document.createTextNode(ap.summary || `Approve ${ap.kind}`));
+        row.appendChild(text);
+
+        const actions = document.createElement("div");
+        actions.className = "comic-now-actions";
+
+        const btnOk = document.createElement("button");
+        btnOk.type = "button";
+        btnOk.className = "comic-btn";
+        btnOk.dataset.comicApprove = String(ap.id);
+        btnOk.textContent = "Approve";
+        btnOk.onclick = () => ctx.decideApproval(ap.id, "approved");
+
+        const btnNo = document.createElement("button");
+        btnNo.type = "button";
+        btnNo.className = "comic-btn secondary";
+        btnNo.dataset.comicReject = String(ap.id);
+        btnNo.textContent = "Reject";
+        btnNo.onclick = () => ctx.decideApproval(ap.id, "rejected");
+
+        const more = document.createElement("button");
+        more.type = "button";
+        more.className = "comic-btn secondary";
+        more.textContent = "Read all";
+        more.setAttribute("aria-expanded", "false");
+        more.onclick = () => {
+          const open = text.classList.toggle("expanded");
+          more.setAttribute("aria-expanded", String(open));
+          more.textContent = open ? "Show less" : "Read all";
+          text.scrollTop = 0;
+        };
+        actions.appendChild(more);
+        state.approvalObserver ??= new ResizeObserver(entries => {
+          for (const {target} of entries) {
+            if (!target.classList.contains("expanded")) {
+              target.nextElementSibling.firstElementChild.hidden = target.scrollHeight <= target.clientHeight + 1;
+            }
+          }
+        });
+        state.approvalObserver.observe(text);
+        actions.appendChild(btnOk);
+        actions.appendChild(btnNo);
+        row.appendChild(actions);
+        bar.appendChild(row);
+      }
+
+      for (const card of missing) {
+        const row = document.createElement("div");
+        row.className = "comic-now-item";
+        row.dataset.missingId = String(card.id);
+
+        const text = document.createElement("div");
+        text.className = "comic-now-text";
+        const lead = document.createElement("strong");
+        lead.textContent = `Missing (${card.raised_by}): `;
+        text.appendChild(lead);
+        text.appendChild(document.createTextNode(card.question || ""));
+        row.appendChild(text);
+
+        const actions = document.createElement("div");
+        actions.className = "comic-now-actions";
+
+        const inp = document.createElement("input");
+        inp.type = "text";
+        inp.className = "comic-now-input";
+        inp.placeholder = "Type the real fact...";
+        inp.setAttribute("aria-label", `Answer for ${card.question || "missing fact"}`);
+
+        const btnSave = document.createElement("button");
+        btnSave.type = "button";
+        btnSave.className = "comic-btn";
+        btnSave.dataset.comicSaveMissing = String(card.id);
+        btnSave.textContent = "Save Fact";
+        btnSave.onclick = () => {
+          const val = inp.value.trim();
+          if (!val) return;
+          ctx.resolveMissing(card.id, val);
+        };
+
+        actions.appendChild(inp);
+        actions.appendChild(btnSave);
+        row.appendChild(actions);
+        bar.appendChild(row);
+      }
+    }
+
+    function renderRoundHeader(round) {
+      const capText = $("comicCaptionText");
+      const pageCount = $("comicPageCount");
+      const btnPrev = $("btnComicEarlier");
+      const btnNext = $("btnComicLater");
+      const total = state.rounds.length;
+      const idx = state.roundIndex;
+
+      if (capText) {
+        const appState = ctx.getState();
+        const rawCap =
+          (round.userMessage && round.userMessage.content) ||
+          (appState && appState.project && appState.project.brief) ||
+          "New conversation";
+        if (capText.textContent !== String(rawCap).trim()) {
+          $("comicCaption").setAttribute("aria-expanded", "false");
+          capText.textContent = String(rawCap).trim();
+        }
+        capText.title = String(rawCap).trim();
+      }
+      if (pageCount) {
+        pageCount.textContent = `Page ${idx + 1} of ${total}`;
+      }
+      if (btnPrev) btnPrev.disabled = idx <= 0;
+      if (btnNext) btnNext.disabled = idx >= total - 1;
+    }
+
+    function buildNameTag(panel) {
+      const seat = panel.seat;
+      const wrap = document.createElement("div");
+      wrap.className = "comic-tag-group";
+
+      if (FIXED_AI_ORDER.includes(seat)) {
+        const btn = document.createElement("button");
+        btn.type = "button";
+        btn.className = "comic-tag-picker";
+        btn.dataset.comicModelPicker = seat;
+        btn.setAttribute("aria-haspopup", "dialog");
+        btn.setAttribute("aria-label", `Change ${panel.title} model and strength`);
+
+        const nm = document.createElement("span");
+        nm.textContent = panel.title;
+        btn.appendChild(nm);
+
+        const metaText = ctx.getSeatTagMeta(seat, panel);
+        if (metaText) {
+          const meta = document.createElement("span");
+          meta.className = "comic-tag-meta";
+          meta.textContent = metaText;
+          btn.appendChild(meta);
+        }
+
+        const pct = ctx.getUsagePercent(seat);
+        if (pct !== null) {
+          const u = document.createElement("span");
+          u.className = "comic-tag-usage";
+          u.textContent = `${pct}%`;
+          btn.appendChild(u);
+        }
+
+        btn.onclick = (ev) => {
+          ev.stopPropagation();
+          ctx.openModelPicker(seat);
+        };
+        wrap.appendChild(btn);
+
+        if (panel.entries?.length > 1) {
+          const count = document.createElement("span");
+          count.className = "comic-tag-status";
+          count.textContent = panel.entries.length + " messages";
+          wrap.appendChild(count);
+        }
+        if (panel.isFake) {
+          const fake = document.createElement("span");
+          fake.className = "comic-tag-status";
+          fake.textContent = "FAKE GPT";
+          wrap.appendChild(fake);
+        } else if (panel.streaming) {
+          const st = document.createElement("span");
+          st.className = "comic-tag-status";
+          st.textContent = "talking now";
+          wrap.appendChild(st);
+        } else if (panel.thinking) {
+          const st = document.createElement("span");
+          st.className = "comic-tag-status";
+          st.textContent = "thinking";
+          wrap.appendChild(st);
+        }
+      } else {
+        const tag = document.createElement("span");
+        tag.className = "comic-name-tag";
+        tag.textContent = panel.title;
+        wrap.appendChild(tag);
+      }
+
+      return wrap;
+    }
+
+    function createPanelNode(seat) {
+      const article = document.createElement("article");
+      article.className = "comic-panel";
+      article.dataset.seat = seat;
+      if (!ctx.shouldUseStill()) {
+        article.classList.add("entering");
+        const finish = () => article.classList.remove("entering");
+        article.onanimationend = article.onanimationcancel = finish;
+      }
+      article.setAttribute("tabindex", "0");
+      article.setAttribute("role", "button");
+
+      const head = document.createElement("div");
+      head.className = "comic-panel-head";
+      article.appendChild(head);
+
+      const body = document.createElement("div");
+      body.className = "comic-panel-body";
+
+      const avatarWrap = document.createElement("div");
+      avatarWrap.className = "comic-avatar-wrap";
+      const avatar = document.createElement("img");
+      avatar.className = seat === "host" ? "comic-host-img" : "comic-orb-img";
+      avatar.alt = seat === "host" ? "SplitDeck host" : "";
+      if (seat !== "host") {
+        avatar.dataset.still = ORB_SRC[seat];
+        avatar.dataset.anim = ORB_ANIM[seat];
+      }
+      avatarWrap.appendChild(avatar);
+      body.appendChild(avatarWrap);
+
+      const bubble = document.createElement("div");
+      bubble.className = "comic-bubble";
+
+      const say = document.createElement("div");
+      say.className = "comic-say";
+      const actions = document.createElement("div");
+      actions.className = "comic-bubble-actions";
+      bubble.append(say, actions);
+      body.appendChild(bubble);
+      article.appendChild(body);
+
+      const refs = { article, avatar, head, bubble, say, actions };
+      const activate = () => {
+        if (!refs.panel.thinking) openReader(refs.index, article);
+      };
+      article.onclick = activate;
+      article.onkeydown = ev => {
+        if (ev.target === article && (ev.key === "Enter" || ev.key === " ")) {
+          ev.preventDefault();
+          activate();
+        }
+      };
+      return refs;
+    }
+
+    function updatePanel(refs, panel, index, isBig) {
+      const { article, avatar, head, say, actions } = refs;
+      const old = refs.panel;
+      refs.panel = panel;
+      if (refs.index !== index) {
+        refs.index = index;
+        article.dataset.panelIndex = String(index);
+      }
+      article.classList.toggle("is-solo", panel.solo);
+      article.classList.toggle("is-big", isBig);
+      const src = panel.seat === "host" ? hostImage() :
+        (ctx.shouldUseStill() ? avatar.dataset.still : avatar.dataset.anim);
+      if (avatar.getAttribute("src") !== src) avatar.src = src;
+
+      if (!old || old.fullText !== panel.fullText || old.thinking !== panel.thinking) {
+        const preview = panel.thinking
+          ? { preview: panel.fullText, lead: panel.fullText, rest: "", truncated: false }
+          : makeShortPreview(panel.fullText);
+        if (refs.preview?.preview !== preview.preview) setSayContent(say, preview);
+        refs.preview = preview;
+      }
+
+      // Streaming text changes independently of the buttons and model picker.
+      const ai = panel.seat !== "host";
+      const controls = JSON.stringify([
+        panel.title, panel.kind, panel.streaming, panel.thinking, panel.isFake,
+        panel.entries?.length, Boolean(panel.fullText), panel.needsSummariseButton,
+        panel.needsSummariseButton && ctx.isBusy(),
+        ai && ctx.getSeatTagMeta(panel.seat, panel), ai && ctx.getUsagePercent(panel.seat),
+        ai && panel.kind === "error" && ctx.hasModelOverride(panel.seat),
+      ]);
+      if (refs.controls === controls) {
+        if (refs.readAll && refs.readAll.hidden === refs.preview.truncated) refs.readAll.hidden = !refs.preview.truncated;
+        return;
+      }
+      refs.controls = controls;
+      article.setAttribute("aria-label", "Open " + panel.title + " full answer");
+      head.replaceChildren(buildNameTag(panel));
+      actions.replaceChildren();
+      refs.readAll = null;
+      if (!panel.thinking) {
+        const btnAll = document.createElement("button");
+        btnAll.type = "button";
+        btnAll.className = "comic-btn";
+        btnAll.dataset.readAll = panel.seat;
+        refs.readAll = btnAll;
+        btnAll.hidden = !refs.preview.truncated;
+        btnAll.textContent = "Read all";
+        btnAll.onclick = (ev) => {
+          ev.stopPropagation();
+          openReader(refs.index, article);
+        };
+        actions.appendChild(btnAll);
+      }
+
+      if (panel.needsSummariseButton) {
+        const btnSum = document.createElement("button");
+        btnSum.type = "button";
+        btnSum.className = "comic-btn";
+        btnSum.dataset.comicSummarise = "1";
+        btnSum.textContent = "Summarise";
+        btnSum.disabled = ctx.isBusy();
+        btnSum.onclick = (ev) => {
+          ev.stopPropagation();
+          ctx.triggerSummarise();
+        };
+        actions.appendChild(btnSum);
+      }
+
+      if (
+        panel.kind === "error" &&
+        FIXED_AI_ORDER.includes(panel.seat) &&
+        ctx.hasModelOverride(panel.seat)
+      ) {
+        const btnAuto = document.createElement("button");
+        btnAuto.type = "button";
+        btnAuto.className = "comic-btn secondary";
+        btnAuto.dataset.comicBackAuto = panel.seat;
+        btnAuto.textContent = "Back to Auto";
+        btnAuto.onclick = (ev) => {
+          ev.stopPropagation();
+          ctx.resetToAuto(panel.seat);
+        };
+        actions.appendChild(btnAuto);
+      }
+
+      if (
+        panel.fullText &&
+        !panel.thinking &&
+        panel.kind !== "stopped" &&
+        panel.kind !== "welcome" &&
+        panel.kind !== "host_prompt"
+      ) {
+        const btnPlay = document.createElement("button");
+        btnPlay.type = "button";
+        btnPlay.className = "comic-btn secondary";
+        btnPlay.dataset.comicPlay = panel.seat;
+        btnPlay.setAttribute("aria-label", `Play ${panel.title} answer aloud`);
+        btnPlay.onclick = (ev) => {
+          ev.stopPropagation();
+          ctx.speakText(refs.panel.fullText, { manual: true });
+        };
+        btnPlay.textContent = "▶";
+        btnPlay.classList.add("comic-panel-play");
+        head.appendChild(btnPlay);
+      }
+
+    }
+
+    function applyBigGridClass(grid, bigAgent) {
+      if (state.activeBigAgent === bigAgent) return;
+      grid.classList.remove("big-claude", "big-gemini", "big-gpt");
+      if (bigAgent) grid.classList.add(`big-${bigAgent}`);
+      state.activeBigAgent = bigAgent;
+    }
+
+    function renderComicPage() {
+      const grid = $("comicGrid");
+      if (!grid) return;
+      const appState = ctx.getState();
+      const proj = appState && appState.project;
+      if (proj && proj.id !== state.lastRenderedProjectId) {
+        state.lastRenderedProjectId = proj.id;
+        state.pinnedToLatest = true;
+        closeReader({ restoreFocus: false });
+      }
+
+      const round = getCurrentRound();
+      const panels = buildRoundPanels(round, proj ? proj.brief : "");
+      const bigAgent = round.isLive ? determineBigAgent(state.liveTurn) : null;
+
+      renderNowBar();
+      renderRoundHeader(round);
+      syncComposerTarget();
+      syncMoreMenuState();
+
+      // A live user message and its saved copy share the same ID. Retain each
+      // seat through thinking, streaming, completion and background refreshes.
+      const key = JSON.stringify([proj?.id, round.userMessage?.id ?? round.index]);
+      state.artObserver ??= new ResizeObserver(entries => {
+        for (const {target} of entries) {
+          if (target.classList.contains("comic-panel")) drawPanel(target);
+          else drawBubble(target);
+        }
+      });
+      const nodes = state.panelNodesBySeat;
+      for (const [seat, refs] of Object.entries(nodes)) {
+        if (key !== state.roundKey || !panels.some(p => p.seat === seat)) {
+          state.artObserver.unobserve(refs.article);
+          state.artObserver.unobserve(refs.bubble);
+          refs.article.remove();
+          delete nodes[seat];
+        }
+      }
+      state.roundKey = key;
+      applyBigGridClass(grid, bigAgent);
+      panels.forEach((panel, index) => {
+        let refs = nodes[panel.seat];
+        if (!refs) {
+          refs = nodes[panel.seat] = createPanelNode(panel.seat);
+          // Fixed seat order lets us insert without detaching existing panels.
+          grid.insertBefore(refs.article, grid.children[index] || null);
+          state.artObserver.observe(refs.article);
+          state.artObserver.observe(refs.bubble);
+        }
+        updatePanel(refs, panel, index, panel.seat === bigAgent);
+      });
+      grid.classList.toggle("paired", Boolean(nodes.claude && nodes.gemini));
+
+      if (state.readerOpen) {
+        renderReaderContent(readerEntries(panels));
+      }
+    }
+
+    // -------------------------------------------------------------------------
+    // One at a time Reader (Rule 6)
+    // -------------------------------------------------------------------------
+    function renderReaderContent(panels) {
+      const reader = $("comicReader");
+      const frame = $("comicReaderFrame");
+      const others = $("comicReaderOthers");
+      const speaker = $("comicReaderSpeaker");
+      const bodyEl = $("comicReaderBody");
+      const navEl = $("comicReaderNav");
+      const progEl = $("comicReaderProgress");
+      if (!reader || !frame || !panels.length) return;
+
+      if (state.readerSeatIndex < 0) state.readerSeatIndex = 0;
+      if (state.readerSeatIndex >= panels.length) state.readerSeatIndex = panels.length - 1;
+      const panel = panels[state.readerSeatIndex];
+
+      const previous = state.readerPanel;
+      const same = previous && previous.seat === panel.seat && state.readerIndex === state.readerSeatIndex;
+      const navigation = JSON.stringify([state.readerSeatIndex, panels.map(p => p.title), hostImage()]);
+      const stable = same && navigation === state.readerNavigation;
+      state.readerPanel = panel;
+      state.readerIndex = state.readerSeatIndex;
+      state.readerNavigation = navigation;
+      state.readerEntries = panels;
+      if (!same || previous.fullText !== panel.fullText || previous.streaming !== panel.streaming) {
+        if (same && previous.streaming && panel.streaming && panel.fullText.startsWith(previous.fullText)) {
+          const added = panel.fullText.slice(previous.fullText.length);
+          if (bodyEl.lastChild?.nodeType === Node.TEXT_NODE) bodyEl.lastChild.appendData(added);
+          else bodyEl.append(document.createTextNode(added));
+        } else {
+          const top = same ? bodyEl.scrollTop : 0;
+          ctx.renderSafeBody(bodyEl, panel.fullText, panel.streaming);
+          bodyEl.scrollTop = top;
+        }
+      }
+      if (stable && previous.streaming === panel.streaming && previous.thinking === panel.thinking) return;
+      frame.dataset.seat = panel.seat;
+      frame.querySelector(".comic-reader-host-img").src = hostImage();
+
+      // Top-left: clickable mini seats for the other panels in this round
+      others.replaceChildren();
+      panels.forEach((p, idx) => {
+        if (idx === state.readerSeatIndex) return;
+        const btn = document.createElement("button");
+        btn.type = "button";
+        btn.className = "comic-mini-seat";
+        btn.setAttribute("aria-label", `Jump to ${p.title}`);
+        const im = document.createElement("img");
+        im.src = p.seat === "host" ? hostImage() : ORB_SRC[p.seat];
+        im.alt = "";
+        btn.appendChild(im);
+        const lbl = document.createElement("span");
+        lbl.textContent = p.title;
+        btn.appendChild(lbl);
+        btn.onclick = () => {
+          state.readerSeatIndex = idx;
+          renderReaderContent(state.readerEntries);
+        };
+        others.appendChild(btn);
+      });
+
+      // Top-right: speaker orb + concentric rings + name/model tag
+      speaker.replaceChildren();
+      speaker.appendChild(createRingsSvg("comic-reader-rings"));
+      speaker.appendChild(buildNameTag(panel));
+      const orb = document.createElement("img");
+      orb.className = "comic-reader-orb";
+      orb.src = panel.seat === "host" ? hostImage() : (ctx.shouldUseStill() ? ORB_SRC[panel.seat] : ORB_ANIM[panel.seat]);
+      orb.alt = "";
+      speaker.appendChild(orb);
+
+      if (stable && previous.thinking === panel.thinking) return;
+      const focusId = navEl.contains(document.activeElement) ? document.activeElement.id : null;
+      // Bottom buttons: Play, Back, Next, Close
+      navEl.replaceChildren();
+
+      if (panel.fullText && !panel.thinking) {
+        const btnPlay = document.createElement("button");
+        btnPlay.type = "button";
+        btnPlay.className = "comic-btn";
+        btnPlay.id = "btnReaderPlay";
+        btnPlay.textContent = "▶ Play";
+        btnPlay.onclick = () => ctx.speakText(state.readerPanel.fullText, { manual: true });
+        navEl.appendChild(btnPlay);
+      }
+
+      const btnBack = document.createElement("button");
+      btnBack.type = "button";
+      btnBack.className = "comic-btn secondary";
+      btnBack.id = "btnReaderBack";
+      btnBack.textContent = "Back";
+      btnBack.disabled = state.readerSeatIndex <= 0;
+      btnBack.onclick = () => stepReader(-1);
+      navEl.appendChild(btnBack);
+
+      const btnNext = document.createElement("button");
+      btnNext.type = "button";
+      btnNext.className = "comic-btn";
+      btnNext.id = "btnReaderNext";
+      btnNext.textContent =
+        state.readerSeatIndex < panels.length - 1
+          ? `Next: ${panels[state.readerSeatIndex + 1].title}`
+          : "Next";
+      btnNext.disabled = state.readerSeatIndex >= panels.length - 1;
+      btnNext.onclick = () => stepReader(1);
+      navEl.appendChild(btnNext);
+
+      const btnClose = document.createElement("button");
+      btnClose.type = "button";
+      btnClose.className = "comic-btn dark-pill";
+      btnClose.id = "btnReaderClose";
+      btnClose.textContent = "Close";
+      btnClose.onclick = () => closeReader({ restoreFocus: true });
+      navEl.appendChild(btnClose);
+      if (focusId) $(focusId)?.focus();
+
+      // Progress indicator ("3 of 4" + colored pills)
+      progEl.replaceChildren();
+      panels.forEach((p, idx) => {
+        const dot = document.createElement("span");
+        dot.className = "comic-progress-dot" + (idx === state.readerSeatIndex ? " active" : "");
+        dot.dataset.seat = p.seat;
+        dot.setAttribute("aria-hidden", "true");
+        progEl.appendChild(dot);
+      });
+      const label = document.createElement("span");
+      label.id = "comicReaderCount";
+      label.textContent = `${state.readerSeatIndex + 1} of ${panels.length}`;
+      progEl.appendChild(label);
+    }
+
+    function openReader(panelIdx, triggerEl) {
+      const round = getCurrentRound();
+      const proj = ctx.getState()?.project;
+      const panels = buildRoundPanels(round, proj ? proj.brief : "");
+      if (!panels.length) return;
+      const seat = panels[panelIdx]?.seat;
+      const entries = readerEntries(panels);
+      state.returnFocusEl = triggerEl || document.activeElement;
+      state.readerSeatIndex = Math.max(0, entries.findIndex(p => p.seat === seat));
+      state.returnFocusSeat = seat;
+      state.readerOpen = true;
+      setMoreOpen(false);
+      const reader = $("comicReader");
+      if (reader) {
+        reader.classList.add("open");
+        reader.setAttribute("aria-hidden", "false");
+      }
+      renderReaderContent(entries);
+      const closeBtn = $("btnReaderClose");
+      if (closeBtn) closeBtn.focus();
+    }
+
+    function closeReader({ restoreFocus = true } = {}) {
+      if (!state.readerOpen) return;
+      state.readerOpen = false;
+      state.readerPanel = null;
+      const reader = $("comicReader");
+      if (reader) {
+        reader.classList.remove("open");
+        reader.setAttribute("aria-hidden", "true");
+      }
+      if (restoreFocus) {
+        let target = state.returnFocusEl;
+        if (!target || !document.body.contains(target)) {
+          target =
+            (state.returnFocusSeat && state.panelNodesBySeat[state.returnFocusSeat]?.article) ||
+            (state.returnFocusSeat && document.querySelector(`#comicGrid .comic-panel[data-seat="${state.returnFocusSeat}"]`)) ||
+            null;
+        }
+        if (target && typeof target.focus === "function") {
+          target.focus();
+        }
+      }
+      state.returnFocusEl = null;
+      state.returnFocusSeat = null;
+    }
+
+    function stepReader(delta) {
+      if (!state.readerOpen) return;
+      const round = getCurrentRound();
+      const proj = ctx.getState()?.project;
+      const panels = readerEntries(buildRoundPanels(round, proj ? proj.brief : ""));
+      const next = state.readerSeatIndex + delta;
+      if (next >= 0 && next < panels.length) {
+        state.readerSeatIndex = next;
+        renderReaderContent(panels);
+      }
+    }
+
+    function turnPage(delta) {
+      state.rounds = currentRounds();
+      const next = state.roundIndex + delta;
+      if (next < 0 || next >= state.rounds.length) return;
+      state.roundIndex = next;
+      state.pinnedToLatest = state.roundIndex === state.rounds.length - 1;
+      closeReader({ restoreFocus: false });
+      renderComicPage();
+    }
+
+    // -------------------------------------------------------------------------
+    // Composer target button & More menu (Rule 10)
+    // -------------------------------------------------------------------------
+    function syncComposerTarget() {
+      const btn = $("comicTargetBtn");
+      if (!btn) return;
+      const target = ctx.getTarget();
+      const img = btn.querySelector("img");
+      const span = btn.querySelector("span");
+      if (img) img.src = ORB_SRC[target] || ORB_SRC.all;
+      if (span) span.textContent = target === "all" ? "All" : target === "note" ? "Note" : SEAT_NAMES[target] || target;
+      btn.setAttribute("aria-label", `Target: ${span ? span.textContent : target}. Click to switch.`);
+      const moreSel = $("comicMoreTarget");
+      if (moreSel && moreSel.value !== target) moreSel.value = target;
+    }
+
+    function setMoreOpen(flag) {
+      state.moreOpen = Boolean(flag);
+      const panel = $("comicMorePanel");
+      const btn = $("btnComicMore");
+      if (panel) {
+        panel.classList.toggle("open", state.moreOpen);
+        panel.setAttribute("aria-hidden", String(!state.moreOpen));
+      }
+      if (btn) btn.setAttribute("aria-expanded", String(state.moreOpen));
+      if (state.moreOpen) syncMoreMenuState();
+    }
+
+    function syncMoreMenuState() {
+      const chkTools = $("chkUseTools");
+      const moreTools = $("comicMoreUseTools");
+      if (chkTools && moreTools) moreTools.checked = chkTools.checked;
+      const btnPlan = $("btnPlan");
+      const morePlan = $("comicMorePlan");
+      if (btnPlan && morePlan) morePlan.disabled = btnPlan.disabled;
+      const btnFix = $("btnFix");
+      const moreFix = $("comicMoreFix");
+      if (btnFix && moreFix) moreFix.disabled = btnFix.disabled;
+      const btnSum = $("btnSummarise");
+      const moreSum = $("comicMoreSummarise");
+      if (btnSum && moreSum) moreSum.disabled = btnSum.disabled;
+      const moreCalm = $("comicMoreCalm");
+      if (moreCalm) moreCalm.textContent = ctx.isCalm() ? "Wake up" : "Calm mode";
+    }
+
+    // -------------------------------------------------------------------------
+    // Live streaming hooks (called from app.js regardless of Comic/List mode!)
+    // -------------------------------------------------------------------------
+    function startLiveTurn(target) {
+      state.liveTurn = createEmptyLiveTurn();
+      state.liveTurn.active = true;
+      state.liveTurn.target = target;
+      state.pinnedToLatest = true;
+      closeReader({ restoreFocus: false });
+      renderComicPage();
+    }
+
+    function onLiveEvent(ev) {
+      if (!ev || typeof ev !== "object") return;
+      const lt = state.liveTurn;
+      if (!lt.active && ev.type !== "done") {
+        lt.active = true;
+      }
+
+      if (ev.type === "user_message" && ev.message) {
+        lt.userMessage = ev.message;
+        if (ev.target === "note") ctx.rememberNote(ev.message.id);
+        state.pinnedToLatest = true;
+        renderComicPage();
+      } else if (ev.type === "thinking" && Array.isArray(ev.agents)) {
+        lt.agents = ev.agents.slice();
+        for (const ag of ev.agents) lt.thinking.add(ag);
+        renderComicPage();
+      } else if (ev.type === "agent_delta" && ev.agent && ev.delta) {
+        const ag = ev.agent;
+        lt.thinking.delete(ag);
+        if (!lt.streamQueue.includes(ag) && !lt.done.has(ag)) {
+          lt.streamQueue.push(ag);
+        }
+        lt.textByAgent[ag] = (lt.textByAgent[ag] || "") + ev.delta;
+        renderComicPage();
+      } else if (ev.type === "agent_stopped" && ev.agent) {
+        const ag = ev.agent;
+        lt.thinking.delete(ag);
+        lt.done.add(ag);
+        lt.stopped.add(ag);
+        lt.streamQueue = lt.streamQueue.filter((x) => x !== ag);
+        renderComicPage();
+      } else if (ev.type === "agent_reply" && ev.agent) {
+        const ag = ev.agent;
+        lt.thinking.delete(ag);
+        lt.done.add(ag);
+        lt.streamQueue = lt.streamQueue.filter((x) => x !== ag);
+        if (ev.ok && ev.message) {
+          lt.replyByAgent[ag] = ev.message;
+        } else if (ev.message) {
+          lt.errorByAgent[ag] = ev.message;
+        }
+        renderComicPage();
+      } else if (ev.type === "thinking_speaker") {
+        lt.speakerThinking = true;
+        renderComicPage();
+      } else if (ev.type === "speaker_summary") {
+        lt.speakerThinking = false;
+        if (ev.ok && ev.message) lt.speakerSummary = ev.message;
+        else if (ev.message) lt.speakerError = ev.message;
+        renderComicPage();
+      } else if (ev.type === "done") {
+        state.liveTurn = createEmptyLiveTurn();
+        renderComicPage();
+      }
+    }
+
+    function finishLiveTurn() {
+      state.liveTurn = createEmptyLiveTurn();
+      renderComicPage();
+    }
+
+    function handleKeydown(ev) {
+      if (!ctx.isComicMode()) return false;
+      if (ev.key === "Escape") {
+        if (state.moreOpen) {
+          setMoreOpen(false);
+          return true;
+        }
+        if (state.readerOpen) {
+          // Rule 6: First Esc stops voice if speaking; otherwise closes One at a time & restores focus!
+          if (ctx.isVoiceSpeaking()) {
+            ctx.stopSpeaking();
+          } else {
+            closeReader({ restoreFocus: true });
+          }
+          return true;
+        }
+        return false;
+      }
+
+      const tag = (ev.target && ev.target.tagName) || "";
+      const editable = Boolean(ev.target && ev.target.isContentEditable);
+      if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || editable) {
+        return false;
+      }
+
+      if (ev.key === "ArrowLeft") {
+        ev.preventDefault();
+        if (state.readerOpen) stepReader(-1);
+        else turnPage(-1);
+        return true;
+      }
+      if (ev.key === "ArrowRight") {
+        ev.preventDefault();
+        if (state.readerOpen) stepReader(1);
+        else turnPage(1);
+        return true;
+      }
+      return false;
+    }
+
+    // Bind static comic buttons once
+    function bindControls() {
+      const tail = svgNode("svg", {class:"comic-reader-tail", viewBox:"0 0 64 48", "aria-hidden":true});
+      tail.append(svgNode("path", {d:"M20 48 Q24 24 2 4 Q48 24 56 48"}));
+      $("comicReaderBody").parentElement.prepend(tail);
+      const caption = $("comicCaption");
+      caption.onclick = () => caption.setAttribute("aria-expanded", String(caption.getAttribute("aria-expanded") !== "true"));
+      const btnPrev = $("btnComicEarlier");
+      const btnNext = $("btnComicLater");
+      if (btnPrev) btnPrev.onclick = () => turnPage(-1);
+      if (btnNext) btnNext.onclick = () => turnPage(1);
+
+      const btnMore = $("btnComicMore");
+      if (btnMore) btnMore.onclick = () => setMoreOpen(!state.moreOpen);
+      const btnCloseMore = $("btnCloseComicMore");
+      if (btnCloseMore) btnCloseMore.onclick = () => setMoreOpen(false);
+
+      const targetBtn = $("comicTargetBtn");
+      if (targetBtn) {
+        targetBtn.onclick = () => {
+          const cycle = ["all", "gpt", "claude", "gemini", "note"];
+          const cur = ctx.getTarget();
+          const next = cycle[(cycle.indexOf(cur) + 1) % cycle.length];
+          ctx.pickTarget(next);
+          syncComposerTarget();
+        };
+      }
+
+      const moreActions = [
+        ["comicMoreEnergy", () => { setMoreOpen(false); ctx.toggleEnergy(); }],
+        ["comicMoreSound", () => { setMoreOpen(false); ctx.toggleSound(); }],
+        ["comicMoreControl", () => { setMoreOpen(false); ctx.toggleControl(); }],
+        ["comicMoreCalm", () => { ctx.toggleCalm(); syncMoreMenuState(); }],
+        ["comicMorePlan", () => { setMoreOpen(false); ctx.triggerPlan(); }],
+        ["comicMoreFix", () => { setMoreOpen(false); ctx.triggerFix(); }],
+        ["comicMoreSummarise", () => { setMoreOpen(false); ctx.triggerSummarise(); }],
+        ["comicMoreSwapHost", () => { ctx.swapHost(); }],
+      ];
+      for (const [id, fn] of moreActions) {
+        const b = $(id);
+        if (b) b.onclick = fn;
+      }
+
+      const moreTools = $("comicMoreUseTools");
+      if (moreTools) {
+        moreTools.onchange = () => {
+          const chk = $("chkUseTools");
+          if (chk) chk.checked = moreTools.checked;
+        };
+      }
+
+      const moreTarget = $("comicMoreTarget");
+      if (moreTarget) {
+        moreTarget.onchange = () => {
+          ctx.pickTarget(moreTarget.value);
+          syncComposerTarget();
+        };
+      }
+
+      const btnStopVoice = $("btnComicStopSpeaking");
+      if (btnStopVoice) btnStopVoice.onclick = () => ctx.stopSpeaking();
+    }
+
+    function syncVoiceSpeaking(isSpeaking) {
+      const bar = $("comicStopVoiceBar");
+      if (bar) bar.classList.toggle("active", Boolean(isSpeaking));
+    }
+
+    return {
+      bindControls,
+      render: renderComicPage,
+      startLiveTurn,
+      onLiveEvent,
+      finishLiveTurn,
+      openReader,
+      closeReader,
+      turnPage,
+      setMoreOpen,
+      syncComposerTarget,
+      syncMoreMenuState,
+      syncVoiceSpeaking,
+      handleKeydown,
+      getDebugState: () => ({
+        roundIndex: state.roundIndex,
+        totalRounds: state.rounds.length,
+        readerOpen: state.readerOpen,
+        readerSeatIndex: state.readerSeatIndex,
+        bigAgent: determineBigAgent(state.liveTurn),
+        liveActive: state.liveTurn.active,
+      }),
+    };
+  }
+
+  return {
+    FIXED_AI_ORDER,
+    makeShortPreview,
+    groupMessagesIntoRounds,
+    determineBigAgent,
+    buildRoundPanels,
+    createEmptyLiveTurn,
+    createComicController,
+  };
+});
