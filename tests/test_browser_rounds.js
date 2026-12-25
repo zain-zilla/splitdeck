@@ -384,15 +384,23 @@ async function rounds() {
         formatModelPrefPill("gemini", auto) === "Auto · not reported" &&
         formatModelPrefPill("gpt", auto) === "Auto · low", "honest Auto defaults");
   currentState.messages = [
-    {sender:"gpt", model:"gpt-6.3-astra", strength:"low", kind:"chat"},
-    {sender:"gpt", model:"FAKE GPT", kind:"chat"},
-    {sender:"claude", model:"claude-sonnet-5-6", kind:"chat"},
-    {sender:"claude", model:"haiku", kind:"speaker_summary"}
+    {sender:"gpt", model:"gpt-6.3-astra", strength:"low", kind:"chat", used_auto:1},
+    {sender:"gpt", model:"FAKE GPT", kind:"chat", used_auto:1},
+    {sender:"claude", model:"claude-sonnet-5-6", kind:"chat", used_auto:1},
+    {sender:"claude", model:"haiku", kind:"speaker_summary", used_auto:1},
+    {sender:"claude", model:"opus", strength:"high", used_auto:0},
+    {sender:"gemini", model:"gemini-4-neon-high", strength:"high", used_auto:0}
   ];
   check(formatModelPrefPill("gpt", auto) === "Auto · GPT-6.3 Astra · low", "project Auto report");
   check(formatReportedModelLabel("claude", "claude-sonnet-5-6") === "Sonnet 5.6" &&
         formatModelPrefPill("claude", auto) === "Auto · Sonnet 5.6", "Claude version");
+  check(formatModelPrefPill("gemini", auto) === "Auto · not reported", "manual Neon excluded after reset");
+  currentState.messages.push({sender:"gemini", model:"neon", used_auto:1}, {sender:"gemini", model:"", used_auto:1});
+  check(formatModelPrefPill("gemini", auto) === "Auto · not reported", "newest unnamed Auto wins");
   currentState.messages = savedMessages;
+  await sendLiveChat("sk_" + "x".repeat(32), "gpt");
+  check(el("roundNotice").textContent === "Chat blocked: remove the secret before sending.", "plain blocked notice");
+  el("chatInput").value = "";
   const originalGPT = modelCatalog.gpt;
   modelCatalog.gpt = [{id:"test", strengths:["low","persistent","other","max","ultra"]}];
   populateStrengthSelect("gpt", "test", "auto");

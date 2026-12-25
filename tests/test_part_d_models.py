@@ -146,6 +146,20 @@ class FakePoolWorker:
         )
 
 
+def test_auto_provenance_survives_reload(tmp_path: Path) -> None:
+    path = tmp_path / "auto.db"
+    db = Database(path)
+    db.create_project("Auto", str(tmp_path), [], "Test")
+    client = TestClient(create_app(db=db, runner=RecordingRunner(report_models={"gemini": ""})))
+    for model, strength in [("gemini-4-neon", "high"), ("auto", "auto")]:
+        prefs = {"gemini": {"model": model, "strength": strength}}
+        assert client.patch("/api/projects/1/settings", json={"model_prefs": prefs}).is_success
+        assert client.post("/api/projects/1/chat", json={"target": "gemini", "text": "hello"}).is_success
+    replies = [m for m in Database(path).get_messages(1) if m["sender"] == "gemini"]
+    assert [m["used_auto"] for m in replies] == [0, 1]
+    assert not replies[-1]["model"]
+
+
 def test_catalog_parsers_real_shapes_without_guessing() -> None:
     gem = parse_agy_models_output(SAMPLE_AGY_MODELS)
     neon = next(m for m in gem if m["id"] == "gemini-4-neon")

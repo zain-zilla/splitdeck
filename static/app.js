@@ -1000,14 +1000,13 @@ function formatModelPrefPill(agent, pref) {
   let strength = s;
   if (m === "auto") {
     const last = currentState?.messages?.findLast(msg =>
-      msg.sender === agent && !["error", "speaker_summary", "speaker_error"].includes(msg.kind) &&
-      !PLACEHOLDER_MODELS.has((msg.model || "").trim().toLowerCase()) &&
+      msg.sender === agent && msg.used_auto && !["error", "speaker_summary", "speaker_error"].includes(msg.kind) &&
       !/^fake/i.test(msg.model) && !msg.content?.includes("[FAKE GPT]"));
     const defaults = {claude:"Haiku/Sonnet", gemini:"not reported", gpt:"low"};
     const reported = last && formatReportedModelLabel(agent, last.model, last.strength);
     if (reported) label += " · " + reported;
     else if (s === "auto" || agent !== "gpt") label += " · " + defaults[agent];
-    if (s === "auto" && last?.strength) strength = last.strength;
+    if (s === "auto" && last?.strength && reported !== "not reported") strength = last.strength;
   }
   if (agent === "gemini") {
     label = label.replace(/\bGemini(?:-(?:\d+-)?|\s+)(\w)/i, (_, first) => first.toUpperCase());
@@ -1798,7 +1797,9 @@ async function sendLiveChat(txt, target, draft = txt, useTools = false) {
 
     if (!res.ok || !res.body) {
       const errTxt = await res.text();
-      throw new Error(errTxt || `HTTP ${res.status}`);
+      let detail;
+      try { detail = JSON.parse(errTxt).detail; } catch { /* plain text response */ }
+      throw new Error(typeof detail === "string" ? detail : errTxt || `HTTP ${res.status}`);
     }
 
     streaming = true;

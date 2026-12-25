@@ -87,7 +87,7 @@ class Database:
             if not required_cols.issubset(cols):
                 return True
             msg_cols = {row[1] for row in conn.execute("PRAGMA table_info(messages)").fetchall()}
-            if not {"first_word_ms", "total_ms", "strength"}.issubset(msg_cols):
+            if not {"first_word_ms", "total_ms", "strength", "used_auto"}.issubset(msg_cols):
                 return True
             turn_cols = {row[1] for row in conn.execute("PRAGMA table_info(turns)").fetchall()}
             if "strength" not in turn_cols:
@@ -145,6 +145,7 @@ class Database:
                     kind TEXT NOT NULL DEFAULT 'chat',
                     model TEXT NOT NULL DEFAULT '',
                     strength TEXT NOT NULL DEFAULT '',
+                    used_auto INTEGER,
                     content TEXT NOT NULL,
                     first_word_ms INTEGER,
                     total_ms INTEGER,
@@ -242,6 +243,7 @@ class Database:
                 ("first_word_ms", "INTEGER"),
                 ("total_ms", "INTEGER"),
                 ("strength", "TEXT NOT NULL DEFAULT ''"),
+                ("used_auto", "INTEGER"),
             ):
                 if col_name not in msg_cols:
                     conn.execute(f"ALTER TABLE messages ADD COLUMN {col_name} {col_def}")
@@ -431,15 +433,16 @@ class Database:
         first_word_ms: int | None = None,
         total_ms: int | None = None,
         strength: str = "",
+        used_auto: bool | None = None,
     ) -> dict[str, Any]:
         now = utc_now()
         with self.connect() as conn:
             cur = conn.execute(
                 """
-                INSERT INTO messages (project_id, sender, kind, model, strength, content, first_word_ms, total_ms, created_at)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                INSERT INTO messages (project_id, sender, kind, model, strength, content, first_word_ms, total_ms, created_at, used_auto)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
-                (project_id, sender, kind, model, strength or "", content, first_word_ms, total_ms, now),
+                (project_id, sender, kind, model, strength or "", content, first_word_ms, total_ms, now, used_auto),
             )
             mid = int(cur.lastrowid)
             row = conn.execute("SELECT * FROM messages WHERE id = ?", (mid,)).fetchone()

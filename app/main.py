@@ -264,6 +264,11 @@ def create_app(
         prefs = normalize_model_prefs(proj.get("model_prefs")).get(agent, {})
         return prefs.get("model", "auto") != "auto" or prefs.get("strength", "auto") != "auto"
 
+    def _used_auto(proj: dict[str, Any], agent: str, hint: str) -> bool:
+        # Use the request snapshot, even if the picker changed during the reply.
+        opus_override = agent == "claude" and "@opus" in (hint or proj["brief"] or "").lower()
+        return not opus_override and not _has_model_override(proj, agent)
+
     def _invoke_runner(
         agent: str,
         prompt: str,
@@ -454,6 +459,7 @@ def create_app(
             agent,
             formatted,
             kind=phase,
+            used_auto=_used_auto(proj, agent, hint_text),
             model=effective_model,
             strength=effective_strength,
             first_word_ms=total_ms,
@@ -716,6 +722,7 @@ def create_app(
                 agent,
                 formatted,
                 kind="chat",
+                used_auto=_used_auto(proj, agent, hint_text),
                 model=effective_model,
                 strength=effective_strength,
                 first_word_ms=cres.first_word_ms,
@@ -867,6 +874,7 @@ def create_app(
             agent,
             formatted,
             kind="chat",
+            used_auto=_used_auto(proj, agent, hint_text),
             model=effective_model,
             strength=effective_strength,
             first_word_ms=total_ms,
