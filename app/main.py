@@ -31,7 +31,7 @@ from app.runners import (
     RunResult,
     build_review_snapshot,
     capture_folder_manifest,
-    diff_folder_manifests,
+    diff_folder_manifests_detailed,
 )
 from app.speaker import run_speaker_summary
 
@@ -276,12 +276,16 @@ def create_app(
         proj: dict[str, Any],
         snapshot_label: str,
         changed_files: list[str] | None = None,
+        deleted_files: list[str] | None = None,
+        secret_files_changed: list[str] | None = None,
     ) -> dict[str, Any]:
         pid = proj["id"]
         checkers = enabled_checkers(proj["roles"])
         snap = build_review_snapshot(
             proj["folder"],
             changed_files=changed_files,
+            deleted_files=deleted_files,
+            secret_files_changed=secret_files_changed,
             max_changed_file_chars=max_changed_file_chars,
         )
         extra = f"{snapshot_label} (data only, do not edit):\n{snap.text}"
@@ -304,6 +308,7 @@ def create_app(
             allow_fake_gpt=allow_fake,
             review_incomplete=snap.incomplete,
             incomplete_reason=snap.incomplete_reason,
+            secret_files_changed=snap.secret_files_changed,
         )
 
         scores = [r["score"] for r in results if r.get("score") is not None]
@@ -466,14 +471,23 @@ def create_app(
         store.add_message(project_id, "zilla", "APPROVED plan. Proceed with building inside the project folder.", kind="decision")
         store.update_project(project_id, stage="building")
         before_manifest = capture_folder_manifest(proj["folder"])
+        store.update_project(project_id, baseline_manifest=before_manifest)
         build_res = execute_agent_turn(proj, builder, "build", allow_edits=True)
         if not build_res["ok"]:
             store.update_project(project_id, stage="error")
             return {"state": project_state(project_id), "ok": False}
 
-        changed_files = diff_folder_manifests(before_manifest, capture_folder_manifest(proj["folder"]))
+        changed_files, deleted_files, secret_files_changed = diff_folder_manifests_detailed(
+            before_manifest, capture_folder_manifest(proj["folder"])
+        )
         store.update_project(project_id, stage="reviewing")
-        gate = run_build_checkers(proj, "PROJECT FILES SNAPSHOT", changed_files=changed_files)
+        gate = run_build_checkers(
+            proj,
+            "PROJECT FILES SNAPSHOT",
+            changed_files=changed_files,
+            deleted_files=deleted_files,
+            secret_files_changed=secret_files_changed,
+        )
         store.update_project(project_id, stage="reviewed")
         return {"state": project_state(project_id), "ok": True, "gate": gate}
 
@@ -505,15 +519,26 @@ def create_app(
             kind="fix_request",
         )
         store.update_project(project_id, stage="fixing")
-        before_manifest = capture_folder_manifest(proj["folder"])
+        baseline = proj.get("baseline_manifest")
+        if not isinstance(baseline, dict):
+            baseline = capture_folder_manifest(proj["folder"])
+            store.update_project(project_id, baseline_manifest=baseline)
         fix_res = execute_agent_turn(proj, builder, "fix", allow_edits=True, extra_instruction=extra_fix)
         if not fix_res["ok"]:
             store.update_project(project_id, stage="error")
             return {"state": project_state(project_id), "ok": False}
 
-        changed_files = diff_folder_manifests(before_manifest, capture_folder_manifest(proj["folder"]))
+        changed_files, deleted_files, secret_files_changed = diff_folder_manifests_detailed(
+            baseline, capture_folder_manifest(proj["folder"])
+        )
         store.update_project(project_id, stage="reviewing")
-        gate = run_build_checkers(proj, "UPDATED PROJECT FILES SNAPSHOT", changed_files=changed_files)
+        gate = run_build_checkers(
+            proj,
+            "UPDATED PROJECT FILES SNAPSHOT (ALL CHANGES SINCE APPROVE)",
+            changed_files=changed_files,
+            deleted_files=deleted_files,
+            secret_files_changed=secret_files_changed,
+        )
         store.update_project(project_id, stage="reviewed")
         return {"state": project_state(project_id), "ok": True, "gate": gate}
 

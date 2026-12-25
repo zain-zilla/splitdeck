@@ -31,6 +31,7 @@ class RunResult:
     duration_ms: int = 0
     error: str = ""
     is_fake: bool = False
+    rate_limit_info: dict | None = None
 
     @classmethod
     def from_adapter_result(cls, res: AdapterResult) -> "RunResult":
@@ -46,6 +47,7 @@ class RunResult:
             duration_ms=res.duration_ms,
             error=res.error,
             is_fake=res.is_fake,
+            rate_limit_info=getattr(res, "rate_limit_info", None),
         )
 
 
@@ -55,6 +57,8 @@ class ReviewSnapshot:
     shown_files: list[str] = field(default_factory=list)
     not_shown_files: list[str] = field(default_factory=list)
     cut_or_omitted_changed_files: list[str] = field(default_factory=list)
+    deleted_files: list[str] = field(default_factory=list)
+    secret_files_changed: list[str] = field(default_factory=list)
     incomplete: bool = False
     incomplete_reason: str = ""
 
@@ -133,24 +137,70 @@ def _iter_project_files(root: Path) -> list[Path]:
 
 
 def capture_folder_manifest(folder: str) -> dict[str, str]:
-    """Captures a relative-path -> sha256 manifest of non-secret files before/after a build or fix."""
+    """
+    Captures a relative-path -> signature manifest before/after a build or fix.
+    - Non-secret files: sha256 content digest.
+    - Secret files (.env, *.key, *secret*, etc.): stat-only (size + mtime_ns).
+      NEVER opens or reads a single byte of any secret file!
+    """
     root = Path(folder)
     manifest: dict[str, str] = {}
     for p in _iter_project_files(root):
-        if is_secret_path(str(p)):
-            continue
         rel = p.relative_to(root).as_posix()
+        if is_secret_path(str(p)):
+            try:
+                st = p.stat()
+                manifest[rel] = f"secret:{st.st_size}:{st.st_mtime_ns}"
+            except OSError:
+                continue
+            continue
         try:
             digest = hashlib.sha256(p.read_bytes()).hexdigest()
         except OSError:
             continue
-        manifest[rel] = digest
+        manifest[rel] = f"file:{digest}"
     return manifest
 
 
+def diff_folder_manifests_detailed(
+    before: dict[str, str],
+    after: dict[str, str],
+) -> tuple[list[str], list[str], list[str]]:
+    """
+    Diffs two folder manifests into:
+    - changed_files: non-secret files created or modified
+    - deleted_files: non-secret files removed since `before`
+    - secret_files_changed: secret files created, modified, or deleted since `before` (names only!)
+    """
+    changed: list[str] = []
+    deleted: list[str] = []
+    secrets_changed: list[str] = []
+
+    all_keys = sorted(set(before.keys()) | set(after.keys()))
+    for rel in all_keys:
+        b_val = before.get(rel)
+        a_val = after.get(rel)
+        if b_val == a_val:
+            continue
+        is_sec = (
+            is_secret_path(rel)
+            or (b_val is not None and b_val.startswith("secret:"))
+            or (a_val is not None and a_val.startswith("secret:"))
+        )
+        if is_sec:
+            secrets_changed.append(rel)
+        elif a_val is None:
+            deleted.append(rel)
+        else:
+            changed.append(rel)
+
+    return changed, deleted, secrets_changed
+
+
 def diff_folder_manifests(before: dict[str, str], after: dict[str, str]) -> list[str]:
-    """Returns sorted relative paths created or modified between two folder manifests."""
-    return sorted(rel for rel, digest in after.items() if before.get(rel) != digest)
+    """Backwards-compatible helper returning created/modified non-secret relative paths."""
+    changed, _, _ = diff_folder_manifests_detailed(before, after)
+    return changed
 
 
 def _read_text_safely(path: Path) -> tuple[bool, str, str]:
@@ -172,6 +222,8 @@ def build_review_snapshot(
     folder: str,
     *,
     changed_files: list[str] | None = None,
+    deleted_files: list[str] | None = None,
+    secret_files_changed: list[str] | None = None,
     max_unchanged_files: int = 12,
     max_chars_per_unchanged_file: int = 3500,
     max_changed_file_chars: int | None = None,
@@ -179,9 +231,11 @@ def build_review_snapshot(
     """
     Builds a review snapshot for checkers:
     - Includes the FULL content of every text file the build changed (any text/code type: .cs, .tsx, .py, etc.).
+    - Names every file deleted since Approve under `--- DELETED FILES ---`.
+    - Names any secrets file touched since Approve under `--- SECRETS FILES CHANGED (CONTENTS NEVER SHOWN) ---`
+      without EVER opening or showing its contents.
     - Lists any files not shown in full under `--- FILES NOT SHOWN ---`.
-    - Marks `incomplete=True` if ANY changed file was cut (truncated) or left out (binary/unreadable/secret),
-      so the merge gate stays closed and says 'review incomplete'.
+    - Marks `incomplete=True` if ANY changed file was cut (truncated) or left out (binary/unreadable/secret).
     """
     root = Path(folder)
     if not root.is_dir():
@@ -189,6 +243,8 @@ def build_review_snapshot(
 
     all_files = _iter_project_files(root)
     changed_set = {Path(f).as_posix() for f in (changed_files or [])}
+    deleted_list = sorted({Path(f).as_posix() for f in (deleted_files or [])})
+    secrets_list = sorted({Path(f).as_posix() for f in (secret_files_changed or [])})
 
     changed_paths: list[tuple[str, Path]] = []
     unchanged_paths: list[tuple[str, Path]] = []
@@ -227,17 +283,30 @@ def build_review_snapshot(
         parts.append(f"--- CHANGED FILE: {rel} ---\n{content}")
         shown_files.append(rel)
 
-    # Check if any requested changed file was a secret path or missing on disk
     seen_changed_rels = {rel for rel, _ in changed_paths}
     for rel in sorted(changed_set - seen_changed_rels):
-        if rel in secret_skipped:
-            cut_or_omitted_changed.append(f"{rel} (secret path redacted)")
-            not_shown_files.append(f"{rel} (changed; redacted secret path)")
+        if rel in secret_skipped or is_secret_path(rel):
+            if rel not in secrets_list:
+                secrets_list.append(rel)
+            not_shown_files.append(f"{rel} (changed; secrets file — contents never shown)")
         else:
             cut_or_omitted_changed.append(f"{rel} (missing on disk)")
             not_shown_files.append(f"{rel} (changed; missing on disk)")
 
-    # 2. Unchanged files up to budget; any remaining or truncated unchanged files are listed under FILES NOT SHOWN.
+    # 2. Deleted files (names only)
+    if deleted_list:
+        del_lines = "\n".join(f"- {rel} (deleted)" for rel in deleted_list)
+        parts.append(f"--- DELETED FILES ---\n{del_lines}")
+
+    # 3. Secrets files changed (names only — NEVER contents!)
+    if secrets_list:
+        sec_lines = "\n".join(
+            f"- {rel} (secrets file changed — contents never shown; gate must stay closed)"
+            for rel in sorted(set(secrets_list))
+        )
+        parts.append(f"--- SECRETS FILES CHANGED (CONTENTS NEVER SHOWN) ---\n{sec_lines}")
+
+    # 4. Unchanged files up to budget; any remaining or truncated unchanged files are listed under FILES NOT SHOWN.
     unchanged_shown_count = 0
     for rel, p in unchanged_paths:
         if unchanged_shown_count >= max_unchanged_files:
@@ -274,6 +343,8 @@ def build_review_snapshot(
         shown_files=shown_files,
         not_shown_files=not_shown_files,
         cut_or_omitted_changed_files=cut_or_omitted_changed,
+        deleted_files=deleted_list,
+        secret_files_changed=sorted(set(secrets_list)),
         incomplete=incomplete,
         incomplete_reason=incomplete_reason,
     )

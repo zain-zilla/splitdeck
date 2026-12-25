@@ -178,14 +178,17 @@ def evaluate_merge_gate(
     allow_fake_gpt: bool = False,
     review_incomplete: bool = False,
     incomplete_reason: str = "",
+    secret_files_changed: list[str] | None = None,
 ) -> dict[str, Any]:
     """
     Evaluates the N-of-N (2-of-2) merge gate across all enabled checkers.
     - Passes ONLY if EVERY enabled checker ran ok and emitted the exact `SAFE TO MERGE` line.
     - FakeGPT NEVER counts towards SAFE TO MERGE unless `allow_fake_gpt=True` (tests / Lotus Lane Bakery demo).
+    - If ANY secrets file was changed, gate stays closed and names the file(s) without showing contents.
     - If ANY changed file was cut or left out of the review snapshot, gate stays closed with 'review incomplete'.
     - Missing verdict line or checker error fails closed.
     """
+    secrets_changed = list(secret_files_changed or [])
     if not reviews:
         return {
             "verdict": "NOT SAFE",
@@ -193,7 +196,12 @@ def evaluate_merge_gate(
             "disagreed": False,
             "fake_gpt_blocked": False,
             "review_incomplete": review_incomplete,
-            "summary": "NOT SAFE — review incomplete." if review_incomplete else "No checkers enabled or ran.",
+            "secret_files_changed": secrets_changed,
+            "summary": (
+                f"NOT SAFE — secrets file changed ({', '.join(secrets_changed)}); gate stays closed."
+                if secrets_changed
+                else ("NOT SAFE — review incomplete." if review_incomplete else "No checkers enabled or ran.")
+            ),
             "reviews": [],
         }
 
@@ -240,11 +248,13 @@ def evaluate_merge_gate(
         )
 
     all_checkers_passed = all(r["counts_for_gate"] for r in evaluated)
-    passed = all_checkers_passed and not review_incomplete
+    passed = all_checkers_passed and not review_incomplete and not secrets_changed
     safe_count = sum(1 for r in evaluated if r["verdict"] == "SAFE TO MERGE" and r["counts_for_gate"])
     disagreed = len(evaluated) >= 2 and safe_count > 0 and not all_checkers_passed
 
-    if review_incomplete:
+    if secrets_changed:
+        summary = f"NOT SAFE — secrets file changed ({', '.join(secrets_changed)}); contents never shown and gate stays closed."
+    elif review_incomplete:
         detail = f" ({incomplete_reason})" if incomplete_reason else ""
         summary = f"NOT SAFE — review incomplete{detail}."
     elif passed:
@@ -266,6 +276,7 @@ def evaluate_merge_gate(
         "disagreed": disagreed,
         "fake_gpt_blocked": fake_gpt_blocked,
         "review_incomplete": review_incomplete,
+        "secret_files_changed": secrets_changed,
         "summary": summary,
         "reviews": evaluated,
     }

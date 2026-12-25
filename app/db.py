@@ -77,6 +77,7 @@ class Database:
                 "role_checker_2",
                 "speaker",
                 "last_gate_json",
+                "baseline_manifest_json",
             }
             if not required_cols.issubset(cols):
                 return True
@@ -116,6 +117,7 @@ class Database:
                     role_checker_2 TEXT NOT NULL DEFAULT 'gpt',
                     speaker TEXT NOT NULL DEFAULT 'gemini',
                     last_gate_json TEXT NOT NULL DEFAULT '',
+                    baseline_manifest_json TEXT NOT NULL DEFAULT '',
                     created_at TEXT NOT NULL
                 );
 
@@ -185,6 +187,7 @@ class Database:
                 ("role_checker_2", f"TEXT NOT NULL DEFAULT '{LEGACY_V01_ROLES['checker_2']}'"),
                 ("speaker", f"TEXT NOT NULL DEFAULT '{DEFAULT_SPEAKER}'"),
                 ("last_gate_json", "TEXT NOT NULL DEFAULT ''"),
+                ("baseline_manifest_json", "TEXT NOT NULL DEFAULT ''"),
             ]
             for col_name, col_def in legacy_additions:
                 if col_name not in cols:
@@ -280,6 +283,9 @@ class Database:
         if "last_gate" in fields:
             gate = fields.pop("last_gate")
             fields["last_gate_json"] = json.dumps(gate) if gate is not None else ""
+        if "baseline_manifest" in fields:
+            bm = fields.pop("baseline_manifest")
+            fields["baseline_manifest_json"] = json.dumps(bm) if bm is not None else ""
         allowed = {
             "stage",
             "active_agent",
@@ -292,6 +298,7 @@ class Database:
             "role_checker_2",
             "speaker",
             "last_gate_json",
+            "baseline_manifest_json",
         }
         cols = [k for k in fields if k in allowed]
         if not cols:
@@ -321,6 +328,11 @@ class Database:
             d["last_gate"] = json.loads(raw_gate) if raw_gate else None
         except json.JSONDecodeError:
             d["last_gate"] = None
+        raw_bm = d.get("baseline_manifest_json") or ""
+        try:
+            d["baseline_manifest"] = json.loads(raw_bm) if raw_bm else None
+        except json.JSONDecodeError:
+            d["baseline_manifest"] = None
         return d
 
     # --- Messages & Delta Cursors ---
