@@ -175,6 +175,12 @@ class Database:
                     status TEXT NOT NULL DEFAULT 'pending',
                     created_at TEXT NOT NULL
                 );
+
+                CREATE TABLE IF NOT EXISTS provider_limits (
+                    provider TEXT PRIMARY KEY,
+                    payload_json TEXT NOT NULL,
+                    updated_at TEXT NOT NULL
+                );
                 """
             )
 
@@ -542,3 +548,84 @@ class Database:
             conn.execute("UPDATE approvals SET status = ? WHERE id = ?", (status, approval_id))
             row = conn.execute("SELECT * FROM approvals WHERE id = ?", (approval_id,)).fetchone()
         return dict(row) if row else None
+
+    # --- Provider Limits (passive Claude rate_limit_event storage) & Today Usage ---
+    def save_provider_limit(self, provider: str, payload: dict[str, Any]) -> None:
+        with self.connect() as conn:
+            conn.execute(
+                """
+                INSERT INTO provider_limits (provider, payload_json, updated_at)
+                VALUES (?, ?, ?)
+                ON CONFLICT(provider) DO UPDATE SET
+                    payload_json = excluded.payload_json,
+                    updated_at = excluded.updated_at
+                """,
+                (provider.strip().lower(), json.dumps(payload), utc_now()),
+            )
+
+    def get_provider_limit(self, provider: str) -> dict[str, Any] | None:
+        with self.connect() as conn:
+            row = conn.execute(
+                "SELECT payload_json, updated_at FROM provider_limits WHERE provider = ?",
+                (provider.strip().lower(),),
+            ).fetchone()
+        if not row:
+            return None
+        try:
+            data = json.loads(row["payload_json"])
+            if isinstance(data, dict) and not data.get("written_at"):
+                data["written_at"] = row["updated_at"]
+            return data if isinstance(data, dict) else None
+        except json.JSONDecodeError:
+            return None
+
+    def get_today_usage(self) -> dict[str, dict[str, Any]]:
+        """
+        Aggregates what SplitDeck itself has used per AI today (local calendar day).
+        Keeps FakeGPT turns separate from real GPT usage.
+        """
+        local_today = datetime.now().astimezone().date()
+        summary: dict[str, dict[str, Any]] = {
+            ag: {
+                "turns": 0,
+                "fake_turns": 0,
+                "input_tokens": 0,
+                "cache_read_tokens": 0,
+                "output_tokens": 0,
+                "tokens_reported": False,
+            }
+            for ag in VALID_AGENTS
+        }
+        with self.connect() as conn:
+            rows = conn.execute("SELECT * FROM turns ORDER BY id ASC").fetchall()
+
+        for r in rows:
+            ag = str(r["agent"] or "").strip().lower()
+            if ag not in summary:
+                continue
+            try:
+                dt = datetime.fromisoformat(str(r["created_at"]))
+                if dt.tzinfo is None:
+                    dt = dt.replace(tzinfo=timezone.utc)
+                if dt.astimezone().date() != local_today:
+                    continue
+            except ValueError:
+                continue
+
+            is_fake = str(r["model"] or "").strip().upper() == "FAKE GPT"
+            if is_fake:
+                summary[ag]["fake_turns"] += 1
+                continue
+
+            bucket = summary[ag]
+            bucket["turns"] += 1
+            in_tok = int(r["input_tokens"] or 0)
+            cache_tok = int(r["cache_read_tokens"] or 0)
+            out_tok = int(r["output_tokens"] or 0)
+            bucket["input_tokens"] += in_tok
+            bucket["cache_read_tokens"] += cache_tok
+            bucket["output_tokens"] += out_tok
+            if in_tok > 0 or cache_tok > 0 or out_tok > 0:
+                bucket["tokens_reported"] = True
+
+        return summary

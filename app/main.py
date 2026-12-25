@@ -38,6 +38,7 @@ from app.runners import (
     diff_folder_manifests_detailed,
 )
 from app.speaker import run_speaker_summary
+from app.usage import CliUsageProvider, UsageProvider, parse_claude_rate_limit_event
 
 STATIC_DIR = Path(__file__).resolve().parent.parent / "static"
 
@@ -80,11 +81,13 @@ def create_app(
     gpt_mode: str | None = None,
     allow_fake_gpt_gate: bool = False,
     max_changed_file_chars: int | None = None,
+    usage_provider: UsageProvider | None = None,
 ) -> FastAPI:
     app = FastAPI(title="SplitDeck (Claude + Gemini + GPT)", version="0.2.0")
     store = db or Database()
     effective_gpt_mode = get_gpt_mode(gpt_mode)
     agent_runner: AgentRunner = runner or CliAgentRunner(gpt_mode=effective_gpt_mode)
+    quota_provider: UsageProvider = usage_provider or CliUsageProvider()
 
     # In-memory per-project lock (never persisted to SQLite, so restart always starts unlocked).
     round_lock = threading.Lock()
@@ -214,6 +217,11 @@ def create_app(
 
         is_fake = bool(getattr(res, "is_fake", False))
         effective_model = "FAKE GPT" if is_fake else (res.model or model)
+
+        # Passively persist Claude's rate_limit_event whenever a real reply includes it (never extra calls!).
+        rl_info = getattr(res, "rate_limit_info", None)
+        if agent == "claude" and isinstance(rl_info, dict) and not is_fake:
+            store.save_provider_limit("claude", rl_info)
 
         store.log_turn(
             project_id=pid,
@@ -390,6 +398,23 @@ def create_app(
             "app": "splitdeck",
             "version": "0.2.0",
             "gpt_mode": effective_gpt_mode,
+        }
+
+    @app.get("/api/usage")
+    def get_usage() -> dict[str, Any]:
+        today = store.get_today_usage()
+        claude_saved = store.get_provider_limit("claude")
+        claude_limits = parse_claude_rate_limit_event(claude_saved)
+        gemini_limits = quota_provider.get_gemini_limits()
+        gpt_limits = quota_provider.get_gpt_limits()
+
+        return {
+            "gpt_mode": effective_gpt_mode,
+            "providers": {
+                "claude": {**claude_limits, "today": today["claude"]},
+                "gemini": {**gemini_limits, "today": today["gemini"]},
+                "gpt": {**gpt_limits, "today": today["gpt"]},
+            },
         }
 
     # --- Projects (/new is scripted: 0 tokens!) ---

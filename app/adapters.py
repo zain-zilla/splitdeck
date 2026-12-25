@@ -49,6 +49,7 @@ class AdapterResult:
     duration_ms: int = 0
     error: str = ""
     is_fake: bool = False
+    rate_limit_info: dict[str, Any] | None = None
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -60,6 +61,7 @@ class AdapterResult:
             "duration_ms": self.duration_ms,
             "error": self.error,
             "is_fake": self.is_fake,
+            "rate_limit_info": self.rate_limit_info,
         }
 
 
@@ -201,7 +203,8 @@ class ClaudeAdapter:
             exe,
             "-p",
             "--output-format",
-            "json",
+            "stream-json",
+            "--verbose",
             "--permission-mode",
             perm,
             "--disable-slash-commands",
@@ -247,23 +250,97 @@ class ClaudeAdapter:
             )
 
         raw = proc.stdout.strip()
-        try:
-            data = json.loads(raw)
-            usage = data.get("usage") or {}
+        return self._parse_claude_output(raw, model=model, session_id=session_id, duration_ms=ms)
+
+    @staticmethod
+    def _parse_claude_output(raw: str, *, model: str, session_id: str, duration_ms: int) -> AdapterResult:
+        # 1. Try stream-json (JSONL) first; capture passive rate_limit_event if present.
+        result_event: dict[str, Any] | None = None
+        rate_limit_event: dict[str, Any] | None = None
+        assistant_texts: list[str] = []
+        parsed_any = False
+
+        for line in raw.splitlines():
+            line = line.strip()
+            if not line:
+                continue
+            try:
+                ev = json.loads(line)
+            except json.JSONDecodeError:
+                continue
+            if not isinstance(ev, dict):
+                continue
+            parsed_any = True
+            ev_type = ev.get("type")
+            if ev_type == "rate_limit_event":
+                # Keep only quota fields (no uuid/session_id/tokens)
+                rate_limit_event = {
+                    "written_at": ev.get("written_at"),
+                    "rate_limit_info": ev.get("rate_limit_info") if isinstance(ev.get("rate_limit_info"), dict) else {},
+                }
+            elif ev_type == "result" or ("result" in ev and ev_type is None):
+                result_event = ev
+            elif ev_type == "assistant":
+                msg = ev.get("message") or {}
+                for blk in (msg.get("content") or []):
+                    if isinstance(blk, dict) and blk.get("type") == "text" and blk.get("text"):
+                        assistant_texts.append(str(blk["text"]).strip())
+
+        if result_event is not None:
+            usage = result_event.get("usage") or {}
+            text = str(result_event.get("result") or "").strip() or "\n".join(assistant_texts).strip()
             return AdapterResult(
                 ok=True,
-                text=str(data.get("result") or "").strip(),
+                text=text,
                 usage={
                     "input_tokens": int(usage.get("input_tokens") or 0) + int(usage.get("cache_creation_input_tokens") or 0),
                     "cache_read_tokens": int(usage.get("cache_read_input_tokens") or 0),
                     "output_tokens": int(usage.get("output_tokens") or 0),
                 },
                 model=model,
-                session_id=str(data.get("session_id") or session_id),
-                duration_ms=ms,
+                session_id=str(result_event.get("session_id") or session_id),
+                duration_ms=duration_ms,
+                rate_limit_info=rate_limit_event,
             )
+
+        # 2. Fallback: single JSON object (legacy `--output-format json`)
+        try:
+            data = json.loads(raw)
+            if isinstance(data, dict):
+                usage = data.get("usage") or {}
+                return AdapterResult(
+                    ok=True,
+                    text=str(data.get("result") or "").strip(),
+                    usage={
+                        "input_tokens": int(usage.get("input_tokens") or 0) + int(usage.get("cache_creation_input_tokens") or 0),
+                        "cache_read_tokens": int(usage.get("cache_read_input_tokens") or 0),
+                        "output_tokens": int(usage.get("output_tokens") or 0),
+                    },
+                    model=model,
+                    session_id=str(data.get("session_id") or session_id),
+                    duration_ms=duration_ms,
+                    rate_limit_info=rate_limit_event,
+                )
         except json.JSONDecodeError:
-            return AdapterResult(ok=bool(raw), text=raw, model=model, session_id=session_id, duration_ms=ms)
+            pass
+
+        if parsed_any and assistant_texts:
+            return AdapterResult(
+                ok=True,
+                text="\n".join(assistant_texts).strip(),
+                model=model,
+                session_id=session_id,
+                duration_ms=duration_ms,
+                rate_limit_info=rate_limit_event,
+            )
+        return AdapterResult(
+            ok=bool(raw),
+            text=raw,
+            model=model,
+            session_id=session_id,
+            duration_ms=duration_ms,
+            rate_limit_info=rate_limit_event,
+        )
 
 
 class GeminiAdapter:
