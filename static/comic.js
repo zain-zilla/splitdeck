@@ -24,7 +24,7 @@
     all: "/static/look/orb_all.webp",
     note: "/static/look/orb_all.webp",
   };
-  const HOST_IMG_SRC = "/static/look/alien_host.webp";
+
   const SEAT_NAMES = {
     claude: "Claude",
     gemini: "Gemini",
@@ -420,6 +420,8 @@
 
     const $ = (id) => document.getElementById(id);
 
+    const hostImage = () => ctx.getHost() === "mask" ? "/static/look/mask_host.webp" : "/static/look/alien_host.webp";
+
     function currentRounds() {
       const appState = ctx.getState();
       const msgs = (appState && appState.messages) || [];
@@ -463,6 +465,11 @@
       const missing = ((appState && appState.missing_cards) || []).filter((c) => !c.resolved);
       const total = approvals.length + missing.length;
 
+      const key = JSON.stringify([appState?.project?.id, approvals.map(a => [a.id, a.kind, a.summary]),
+        missing.map(m => [m.id, m.raised_by, m.question])]);
+      if (key === state.barKey) return;
+      state.barKey = key;
+      state.approvalObserver?.disconnect();
       bar.replaceChildren();
       if (total === 0) {
         bar.classList.remove("has-items");
@@ -503,6 +510,26 @@
         btnNo.textContent = "Reject";
         btnNo.onclick = () => ctx.decideApproval(ap.id, "rejected");
 
+        const more = document.createElement("button");
+        more.type = "button";
+        more.className = "comic-btn secondary";
+        more.textContent = "Read all";
+        more.setAttribute("aria-expanded", "false");
+        more.onclick = () => {
+          const open = text.classList.toggle("expanded");
+          more.setAttribute("aria-expanded", String(open));
+          more.textContent = open ? "Show less" : "Read all";
+          text.scrollTop = 0;
+        };
+        actions.appendChild(more);
+        state.approvalObserver ??= new ResizeObserver(entries => {
+          for (const {target} of entries) {
+            if (!target.classList.contains("expanded")) {
+              target.nextElementSibling.firstElementChild.hidden = target.scrollHeight <= target.clientHeight + 1;
+            }
+          }
+        });
+        state.approvalObserver.observe(text);
         actions.appendChild(btnOk);
         actions.appendChild(btnNo);
         row.appendChild(actions);
@@ -563,7 +590,10 @@
           (round.userMessage && round.userMessage.content) ||
           (appState && appState.project && appState.project.brief) ||
           "New conversation";
-        capText.textContent = String(rawCap).trim();
+        if (capText.textContent !== String(rawCap).trim()) {
+          $("comicCaption").setAttribute("aria-expanded", "false");
+          capText.textContent = String(rawCap).trim();
+        }
         capText.title = String(rawCap).trim();
       }
       if (pageCount) {
@@ -645,6 +675,7 @@
     }
 
     function createPanelNode(panel, panelIdx, isBig) {
+      const refs = { panel };
       const article = document.createElement("article");
       article.className = "comic-panel" + (panel.solo ? " is-solo" : "") + (isBig ? " is-big" : "");
       article.dataset.seat = panel.seat;
@@ -670,7 +701,7 @@
       const avatar = document.createElement("img");
       if (panel.seat === "host") {
         avatar.className = "comic-host-img";
-        avatar.src = HOST_IMG_SRC;
+        avatar.src = hostImage();
         avatar.alt = "SplitDeck host";
       } else {
         avatar.className = "comic-orb-img";
@@ -697,11 +728,12 @@
       const actions = document.createElement("div");
       actions.className = "comic-bubble-actions";
 
-      if (preview.truncated && !panel.thinking) {
+      if (!panel.thinking) {
         const btnAll = document.createElement("button");
         btnAll.type = "button";
         btnAll.className = "comic-btn";
         btnAll.dataset.readAll = panel.seat;
+        btnAll.hidden = !preview.truncated;
         btnAll.textContent = "Read all";
         btnAll.onclick = (ev) => {
           ev.stopPropagation();
@@ -756,7 +788,7 @@
         btnPlay.textContent = "▶ Play";
         btnPlay.onclick = (ev) => {
           ev.stopPropagation();
-          ctx.speakText(panel.fullText, { manual: true });
+          ctx.speakText(refs.panel.fullText, { manual: true });
         };
         actions.appendChild(btnPlay);
       }
@@ -773,13 +805,14 @@
       };
       article.onclick = activate;
       article.onkeydown = (ev) => {
+        if (ev.target !== article) return;
         if (ev.key === "Enter" || ev.key === " ") {
           ev.preventDefault();
           activate();
         }
       };
 
-      return { article, say, actions };
+      return Object.assign(refs, { article, say, actions });
     }
 
     function applyBigGridClass(grid, bigAgent) {
@@ -796,7 +829,6 @@
       if (proj && proj.id !== state.lastRenderedProjectId) {
         state.lastRenderedProjectId = proj.id;
         state.pinnedToLatest = true;
-        state.readerOpen = false;
         closeReader({ restoreFocus: false });
       }
 
@@ -816,6 +848,7 @@
         total: state.rounds.length,
         seats: panels.map((p) => [p.seat, p.kind, p.solo, p.isFake, p.streaming, p.thinking, p.needsSummariseButton]),
         big: bigAgent,
+        host: hostImage(),
       });
 
       if (!forceRebuild && sig === state.lastRenderedSignature) {
@@ -827,6 +860,9 @@
             ? { preview: panel.fullText, lead: panel.fullText, rest: "", truncated: false }
             : makeShortPreview(panel.fullText, 160);
           setSayContent(refs.say, prev);
+          const read = refs.actions.querySelector("[data-read-all]");
+          if (read) read.hidden = !prev.truncated;
+          refs.panel = panel;
         });
         if (state.readerOpen) renderReaderContent(readerEntries(panels));
         return;
@@ -867,7 +903,26 @@
       if (state.readerSeatIndex >= panels.length) state.readerSeatIndex = panels.length - 1;
       const panel = panels[state.readerSeatIndex];
 
+      const previous = state.readerPanel;
+      const same = previous && previous.seat === panel.seat && state.readerIndex === state.readerSeatIndex;
+      const navigation = JSON.stringify([state.readerSeatIndex, panels.map(p => p.title), hostImage()]);
+      const stable = same && navigation === state.readerNavigation;
+      state.readerPanel = panel;
+      state.readerIndex = state.readerSeatIndex;
+      state.readerNavigation = navigation;
+      state.readerEntries = panels;
+      if (!same || previous.fullText !== panel.fullText || previous.streaming !== panel.streaming) {
+        if (same && previous.streaming && panel.streaming && panel.fullText.startsWith(previous.fullText)) {
+          bodyEl.append(document.createTextNode(panel.fullText.slice(previous.fullText.length)));
+        } else {
+          const top = same ? bodyEl.scrollTop : 0;
+          ctx.renderSafeBody(bodyEl, panel.fullText, panel.streaming);
+          bodyEl.scrollTop = top;
+        }
+      }
+      if (stable && previous.streaming === panel.streaming && previous.thinking === panel.thinking) return;
       frame.dataset.seat = panel.seat;
+      frame.querySelector(".comic-reader-host-img").src = hostImage();
 
       // Top-left: clickable mini seats for the other panels in this round
       others.replaceChildren();
@@ -878,7 +933,7 @@
         btn.className = "comic-mini-seat";
         btn.setAttribute("aria-label", `Jump to ${p.title}`);
         const im = document.createElement("img");
-        im.src = p.seat === "host" ? HOST_IMG_SRC : ORB_SRC[p.seat];
+        im.src = p.seat === "host" ? hostImage() : ORB_SRC[p.seat];
         im.alt = "";
         btn.appendChild(im);
         const lbl = document.createElement("span");
@@ -886,7 +941,7 @@
         btn.appendChild(lbl);
         btn.onclick = () => {
           state.readerSeatIndex = idx;
-          renderReaderContent(panels);
+          renderReaderContent(state.readerEntries);
         };
         others.appendChild(btn);
       });
@@ -897,15 +952,12 @@
       speaker.appendChild(buildNameTag(panel));
       const orb = document.createElement("img");
       orb.className = "comic-reader-orb";
-      orb.src = panel.seat === "host" ? HOST_IMG_SRC : (ctx.shouldUseStill() ? ORB_SRC[panel.seat] : ORB_ANIM[panel.seat]);
+      orb.src = panel.seat === "host" ? hostImage() : (ctx.shouldUseStill() ? ORB_SRC[panel.seat] : ORB_ANIM[panel.seat]);
       orb.alt = "";
       speaker.appendChild(orb);
 
-      // Full safe formatted answer scrolling inside the cream bubble
-      bodyEl.replaceChildren();
-      ctx.renderSafeBody(bodyEl, panel.fullText, false);
-      bodyEl.scrollTop = 0;
-
+      if (stable && previous.thinking === panel.thinking) return;
+      const focusId = navEl.contains(document.activeElement) ? document.activeElement.id : null;
       // Bottom buttons: Play, Back, Next, Close
       navEl.replaceChildren();
 
@@ -915,7 +967,7 @@
         btnPlay.className = "comic-btn";
         btnPlay.id = "btnReaderPlay";
         btnPlay.textContent = "▶ Play";
-        btnPlay.onclick = () => ctx.speakText(panel.fullText, { manual: true });
+        btnPlay.onclick = () => ctx.speakText(state.readerPanel.fullText, { manual: true });
         navEl.appendChild(btnPlay);
       }
 
@@ -947,6 +999,7 @@
       btnClose.textContent = "Close";
       btnClose.onclick = () => closeReader({ restoreFocus: true });
       navEl.appendChild(btnClose);
+      if (focusId) $(focusId)?.focus();
 
       // Progress indicator ("3 of 4" + colored pills)
       progEl.replaceChildren();
@@ -988,6 +1041,7 @@
     function closeReader({ restoreFocus = true } = {}) {
       if (!state.readerOpen) return;
       state.readerOpen = false;
+      state.readerPanel = null;
       const reader = $("comicReader");
       if (reader) {
         reader.classList.remove("open");
@@ -1191,6 +1245,8 @@
 
     // Bind static comic buttons once
     function bindControls() {
+      const caption = $("comicCaption");
+      caption.onclick = () => caption.setAttribute("aria-expanded", String(caption.getAttribute("aria-expanded") !== "true"));
       const btnPrev = $("btnComicEarlier");
       const btnNext = $("btnComicLater");
       if (btnPrev) btnPrev.onclick = () => turnPage(-1);

@@ -178,6 +178,7 @@ function setViewMode(mode, { persist = true } = {}) {
 function swapHost() {
   hostChoice = hostChoice === "hood" ? "mask" : "hood";
   writeStorage("splitdeck.host", hostChoice);
+  comicView?.render({forceRebuild:true});
   syncHostImages();
 }
 
@@ -2252,6 +2253,7 @@ if (window.SplitDeckComic && typeof window.SplitDeckComic.createComicController 
     triggerPlan: () => triggerPlan(),
     triggerFix: () => triggerFix(),
     triggerSummarise: () => triggerSummarise(),
+    getHost: () => hostChoice,
     swapHost: () => swapHost(),
     // The chat endpoint persists note turns as chat. Remember only their IDs.
     rememberNote: id => writeStorage('splitdeck.note.' + currentProjectId + '.' + id, '1'),
