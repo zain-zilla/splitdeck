@@ -424,18 +424,22 @@ function fmtTok(n) {
   return String(n);
 }
 
-function getTightestLimitPercent(provider) {
-  const wins = provider && Array.isArray(provider.windows) ? provider.windows : [];
-  const valid = wins
-    .filter((w) => w && w.status === "ok" && typeof w.percent_left === "number" && !Number.isNaN(w.percent_left))
-    .map((w) => Math.max(0, Math.min(100, Math.round(w.percent_left))));
-  return valid.length ? Math.min(...valid) : null;
+function tightestLimit(provider) {
+  let limit = null;
+  for (const w of Array.isArray(provider?.windows) ? provider.windows : []) {
+    if (w?.status !== "ok" || !Number.isFinite(w.percent_left)) continue;
+    if (!limit || w.percent_left < limit.percent_left) limit = w;
+  }
+  return limit && {
+    ...limit,
+    percent: Math.max(0, Math.min(100, Math.round(limit.percent_left))),
+  };
 }
 
 function updateOrbRings(providers) {
   for (const key of ["claude", "gemini", "gpt"]) {
     const p = providers && providers[key];
-    const pct = getTightestLimitPercent(p);
+    const pct = tightestLimit(p)?.percent ?? null;
     document.querySelectorAll(`[data-ring="${key}"]`).forEach((svg) => {
       const arc = svg.querySelector(".orb-ring-arc");
       if (pct === null) {
@@ -474,13 +478,14 @@ function renderUsagePanel(data) {
     vials.innerHTML = order
       .map(([key, title, color]) => {
         const p = providers[key] || {};
-        const pct = getTightestLimitPercent(p);
+        const limit = tightestLimit(p);
+        const pct = limit?.percent ?? null;
         const h = pct === null ? 0 : pct;
         const pctText = pct === null ? "—" : `${pct}%`;
         const pctCls = pct === null ? "vial-pct empty" : "vial-pct";
-        const wins = Array.isArray(p.windows) ? p.windows.filter((w) => w.status === "ok") : [];
-        const firstReset = wins.find((w) => w.reset_at_local);
-        const sub = pct === null ? "not available" : firstReset ? `Resets ${firstReset.reset_at_local}` : "100% left";
+        const sub = limit
+          ? [limit.label, limit.reset_at_local && `Resets ${limit.reset_at_local}`].filter(Boolean).join(" · ")
+          : "not available";
         return `<div class="vial-col">
           <div class="vial-tube">
             <div class="vial-level" style="height:${h}%; background:${color};"></div>

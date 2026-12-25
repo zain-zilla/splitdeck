@@ -280,6 +280,16 @@ async function rounds() {
   check(el("energyPanel").classList.contains("open"), "Energy panel opens");
   check(el("usagePanel").innerText.includes("5-hour") && el("usagePanel").innerText.includes("weekly"), "Energy panel shows both windows");
   check(el("usagePanel").innerText.includes("No extra credits"), "Energy panel shows Claude credit note");
+  const vial = () => el("energyVials").firstElementChild;
+  check(vial().innerText.includes("weekly") && vial().innerText.includes("Mon 9:00 AM") &&
+        !vial().innerText.includes("2:00 AM"), "weekly reset belongs to lowest limit");
+  renderUsagePanel({providers:{claude:{windows:[
+    {label:"weekly", status:"ok", percent_left:5.4, reset_at_local:"Monday"},
+    {label:"5-hour", status:"ok", percent_left:5.1}
+  ]}}});
+  const label = getComputedStyle(vial().querySelector(".vial-pct"));
+  check(vial().innerText.includes("5-hour") && !vial().innerText.includes("Monday") &&
+        label.color === "rgb(255, 255, 255)" && label.backgroundColor === "rgb(5, 10, 8)", "5% contrast and no borrowed reset");
   el("btnEnergy").click();
 
   // 9. Safe Markdown formatting + XSS (<script> and <img onerror>)
