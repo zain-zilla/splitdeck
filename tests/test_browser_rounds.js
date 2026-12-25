@@ -518,10 +518,62 @@ async function rounds() {
   check(cues.includes("sent") && cues.includes("reply_gpt"), "live chat plays sent and reply_gpt cues");
 
   // Feed silent MPEG-1 Layer III frames to real Chrome, keeping the response open.
+  const character = el("hostCharacter");
+  const settings = el("hostVoiceSettings");
+  const line = "Host voice: me 40, pitch -1, shadow 16, trio 1, metal 5, mask 25, space 47";
+  check(character.checked && settings.value === line, "lab defaults");
+  const paste = text => {
+    settings.value = text;
+    settings.dispatchEvent(new Event("input"));
+  };
+  const custom = line.replace("me 40", "me 65");
+  paste(custom);
+  check(el("hostVoiceError").hidden && localStorage.getItem("splitdeck.hostVoice.settings") === custom,
+        "accept lab settings");
+  for (const bad of ["", line + ", echo 3", line.replace("mask", "metal"), line.replace("40", "101"),
+                     line.replace("-1", "-8"), line.replace("-1", "6"), line.replace("trio 1", "trio NaN")]) {
+    paste(bad);
+    check(!el("hostVoiceError").hidden && localStorage.getItem("splitdeck.hostVoice.settings") === custom,
+          "reject invalid lab settings " + bad);
+  }
+  paste(custom);
+  const changeVolume = value => {
+    el("voiceVolume").value = String(value);
+    el("voiceVolume").dispatchEvent(new Event("input"));
+  };
+  const makeFx = makeVoiceFx;
+  const connect = AudioNode.prototype.connect;
+  let graph, master, meter, builds = 0;
+  // Observe the real Web Audio output, with a silent sink for the test signal.
+  AudioNode.prototype.connect = function(target, ...args) {
+    if (target === this.context.destination && this instanceof GainNode) {
+      master = this;
+      meter = this.context.createAnalyser();
+      meter.fftSize = 256;
+      const sink = this.context.createGain();
+      sink.gain.value = 0;
+      connect.call(this, meter);
+      connect.call(meter, sink);
+      connect.call(sink, target);
+      return target;
+    }
+    return connect.call(this, target, ...args);
+  };
+  const peak = () => {
+    const samples = new Float32Array(meter.fftSize);
+    meter.getFloatTimeDomainData(samples);
+    return Math.max(...samples.map(Math.abs));
+  };
   const mp3 = new Uint8Array(417 * 100);
   for (let i = 0; i < mp3.length; i += 417) mp3.set([0xff, 0xfb, 0x90, 0x64], i);
   try {
-    for (const cancel of ["stop", "escape", "send"]) {
+    for (const cancel of ["fallback", "stop", "escape", "send"]) {
+      makeVoiceFx = (context, params) => {
+        if (cancel === "fallback") throw Error("test effect unavailable");
+        builds++;
+        graph = makeFx(context, params);
+        return graph;
+      };
       let source, signal;
       window.fetch = (path, opts) => {
         if (path !== "/api/voice/speak") return real(path, opts);
@@ -530,11 +582,53 @@ async function rounds() {
           start(c) { source = c; c.enqueue(mp3); }
         }), {headers: {"Content-Type":"audio/mpeg"}}));
       };
-      const playback = speakText("Stream me");
+      let playback = speakText("Stream me");
       for (let i = 0; i < 60 && !activeVoiceAudio?.currentTime; i++) await wait(50);
+      if (cancel === "send") {
+        const oldAudio = activeVoiceAudio;
+        const oldSignal = signal;
+        const first = playback;
+        playback = speakText("Next answer");
+        check(oldSignal.aborted && oldAudio?.paused && master.gain.value === 0, "new answer cuts off previous voice");
+        await first;
+        for (let i = 0; i < 60 && !activeVoiceAudio?.currentTime; i++) await wait(50);
+        check(activeVoiceAudio !== oldAudio && builds === 1, "sequential answers share the effect");
+      }
       const audio = activeVoiceAudio;
       check(audio?.currentTime > 0, "MP3 plays before EOF " + [cancel, audio?.readyState, el("voiceStatusNote").textContent]);
-      if (cancel === "stop") el("btnStopSpeaking").click();
+      if (cancel === "fallback") {
+        changeVolume(0.5);
+        check(audio?.volume === 0.5, "plain playback when effect construction fails");
+        stopSpeaking();
+      } else {
+        check(audio?.volume === 1 && builds === 1 && hostVoice.tailMs > 0, "reuse one chain " + cancel);
+        check(Math.abs(master.gain.value - 0.745) < 0.001, "compensated slider gain");
+      }
+      if (cancel === "stop") {
+        changeVolume(0);
+        check(master.gain.value === 0 && audio.volume === 1, "mute after effect");
+        changeVolume(0.5);
+        const osc = master.context.createOscillator();
+        osc.connect(graph.input);
+        osc.start();
+        await wait(180);
+        osc.stop();
+        audio.onended();
+        await wait(220);
+        check(peak() > 0.00001 && voiceSpeaking, "natural ending lets room ring");
+        el("btnStopSpeaking").click();
+        await wait(75);
+        check(master.gain.value === 0 && peak() < 0.00001, "Stop cuts room within 100ms");
+      }
+      if (cancel === "escape") {
+        check(peak() < 0.00001, "silent next answer has no old room echo");
+        paste(line);
+        check(Math.abs(master.gain.value - 0.92) < 0.001, "live preset gain at me 40");
+        paste(custom);
+        character.click();
+        check(hostVoice.tailMs === 0 && master.gain.value === 0.5 && audio.volume === 1, "plain bypass");
+        character.click();
+      }
       if (cancel === "escape") document.dispatchEvent(new KeyboardEvent("keydown", {key:"Escape"}));
       if (cancel === "send") {
         window.fetch = real;
@@ -546,8 +640,11 @@ async function rounds() {
       await Promise.race([playback, wait(2000).then(() => { throw Error("voice did not stop on " + cancel); })]);
     }
   } finally {
+    AudioNode.prototype.connect = connect;
+    makeVoiceFx = makeFx;
     window.fetch = real;
     stopSpeaking();
+    if (character.checked) character.click();
     el("voiceVolume").value = "0";
     el("voiceVolume").dispatchEvent(new Event("input"));
   }
@@ -711,13 +808,14 @@ async function main() {
     if (await evaluate(()=>typeof currentState !== "undefined" && !!currentState)) break;
   }
   const persisted = await evaluate(() => ({
+    hostOff: !el("hostCharacter").checked && el("hostVoiceSettings").value.includes("me 65"),
     calm: document.body.classList.contains("calm"),
     maskVisible: !el("hostMask").classList.contains("hidden-host"),
     voiceOn: el("chkVoiceEnabled").checked === true,
     voiceVol: Number(el("voiceVolume").value),
     soundsVol: Number(el("soundsVolume").value),
   }));
-  if (!persisted.calm || !persisted.maskVisible || !persisted.voiceOn || persisted.voiceVol !== 0 || Math.abs(persisted.soundsVol - 0.4) > 0.01) {
+  if (!persisted.hostOff || !persisted.calm || !persisted.maskVisible || !persisted.voiceOn || persisted.voiceVol !== 0 || Math.abs(persisted.soundsVol - 0.4) > 0.01) {
     errors.push("host/calm/voice/sounds not remembered after reload: " + JSON.stringify(persisted));
   }
 
@@ -799,7 +897,7 @@ async function main() {
   }
 
   if (errors.length) throw Error(errors.join("; "));
-  console.log("Chrome: 16 viewports, picker, early MP3 playback, cancellation, local voices, long 1+1 and 2+2 cards, approval clicks, Stop states, Energy, orbs, host/calm persistence, safe Markdown/XSS and streaming passed");
+  console.log("Chrome: 16 viewports, Auto history, blocked messages, host voice settings, gain, bypass, early MP3 playback, echo cancellation, local voices, cards, Stop, Energy, orbs, persistence and safe Markdown passed");
 }
 process.exitCode = 1;
 main().then(()=>process.exitCode=0).catch(console.error).finally(()=>{
