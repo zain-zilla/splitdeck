@@ -14,9 +14,16 @@ let pickerAgent = null;
 let voiceEnabled = readStorage("splitdeck.voice.enabled", "0") === "1";
 const storedVoiceVolume = parseFloat(readStorage("splitdeck.voice.volume", "0.85"));
 let voiceVolume = Number.isFinite(storedVoiceVolume) ? Math.max(0, Math.min(1, storedVoiceVolume)) : 0.85;
+const storedCoachSpeed = parseFloat(readStorage("splitdeck.coach.speed", "1.1"));
+let coachSpeed = Number.isFinite(storedCoachSpeed) ? Math.max(1.0, Math.min(1.3, Math.round(storedCoachSpeed * 20) / 20)) : 1.1;
+let coachStylePref = ["auto", "big_brother", "dry_calm"].includes(readStorage("splitdeck.coach.style", "auto"))
+  ? readStorage("splitdeck.coach.style", "auto")
+  : "auto";
+let coachAutoSpeak = readStorage("splitdeck.coach.autoSpeak", "1") !== "0";
 const hostVoice = createHostVoice(voiceVolume);
 let voiceTailTimer = null;
 let voiceSpeaking = false;
+let activeVoiceSpeaker = "host";
 let voicePlaySeq = 0;
 let activeVoiceAbort = null;
 let activeVoiceAudio = null;
@@ -762,11 +769,37 @@ function pickLocalSpeechVoice() {
   return locals.find((v) => /^en\b/i.test(v.lang || "")) || locals[0];
 }
 
-function withoutVoiceTags(text) {
-  return text.replace(/\[(calm|serious|upbeat)\]/gi, " ").replace(/\s+/g, " ").trim();
+function applyCoachAudioSettings(audio) {
+  if (!audio) return;
+  audio.volume = voiceVolume;
+  if ("preservesPitch" in audio) audio.preservesPitch = true;
+  if ("mozPreservesPitch" in audio) audio.mozPreservesPitch = true;
+  if ("webkitPreservesPitch" in audio) audio.webkitPreservesPitch = true;
+  audio.playbackRate = coachSpeed;
 }
 
-async function speakWithLocalBrowserVoice(cleanedText, seq) {
+function setCoachSpeed(raw) {
+  const v = parseFloat(raw);
+  if (Number.isNaN(v)) return;
+  coachSpeed = Math.max(1.0, Math.min(1.3, Math.round(v * 20) / 20));
+  writeStorage("splitdeck.coach.speed", coachSpeed.toFixed(2));
+  if (activeVoiceAudio && activeVoiceSpeaker === "coach") {
+    applyCoachAudioSettings(activeVoiceAudio);
+  }
+  const lbl = el("coachSpeedValue");
+  if (lbl) lbl.textContent = `${coachSpeed.toFixed(2).replace(/0$/, "")}x`;
+}
+
+function resolveCoachStyle(kind = "explain") {
+  if (coachStylePref === "big_brother" || coachStylePref === "dry_calm") return coachStylePref;
+  return kind === "where" ? "big_brother" : "dry_calm";
+}
+
+function withoutVoiceTags(text) {
+  return String(text || "").replace(/\[\s*[A-Za-z][^\[\]\r\n]*\]/g, " ").replace(/\s+/g, " ").trim();
+}
+
+async function speakWithLocalBrowserVoice(cleanedText, seq, { rate = 1.0 } = {}) {
   cleanedText = withoutVoiceTags(cleanedText);
   if (!cleanedText) return stopSpeaking();
   if (seq !== voicePlaySeq) return;
@@ -810,6 +843,7 @@ async function speakWithLocalBrowserVoice(cleanedText, seq) {
     const utt = new SpeechSynthesisUtterance(cleanedText);
     utt.voice = localVoice;
     utt.volume = voiceVolume;
+    utt.rate = Math.max(0.5, Math.min(2.0, Number(rate) || 1.0));
     utt.onend = () => {
       if (seq === voicePlaySeq) {
         voiceSpeaking = false;
@@ -865,22 +899,28 @@ async function streamMp3(res, media, audio, signal) {
   }
 }
 
-async function speakText(rawText, { manual = false } = {}) {
+async function speakText(rawText, { manual = false, speaker = "host", style = null } = {}) {
   const txt = String(rawText || "").trim();
   if (!txt) return;
+  const isCoach = speaker === "coach";
   // Never allow two voices at once!
   stopSpeaking();
   const seq = voicePlaySeq;
+  activeVoiceSpeaker = isCoach ? "coach" : "host";
   const ctrl = new AbortController();
   activeVoiceAbort = ctrl;
   voiceSpeaking = true;
   syncVoiceUI();
 
+  const payload = isCoach
+    ? { text: txt, speaker: "coach", style: style === "big_brother" ? "big_brother" : "dry_calm" }
+    : { text: txt, speaker: "host", tone: el("voiceTone") ? el("voiceTone").value : "professional" };
+
   try {
     const res = await fetch("/api/voice/speak", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ text: txt, tone: el("voiceTone").value }),
+      body: JSON.stringify(payload),
       signal: ctrl.signal,
     });
     if (seq !== voicePlaySeq) return;
@@ -903,11 +943,19 @@ async function speakText(rawText, { manual = false } = {}) {
       activeVoiceUrl = objUrl;
       const audio = new Audio();
       activeVoiceAudio = audio;
-      await hostVoice.start(audio, ctrl.signal);
-      if (seq !== voicePlaySeq) return;
+      if (isCoach) {
+        // Coach plays clean without Host character effect or echo, with pitch-preserved speed.
+        applyCoachAudioSettings(audio);
+        audio.addEventListener("loadedmetadata", () => {
+          if (seq === voicePlaySeq && activeVoiceAudio === audio) applyCoachAudioSettings(audio);
+        }, { once: true });
+      } else {
+        await hostVoice.start(audio, ctrl.signal);
+        if (seq !== voicePlaySeq) return;
+      }
       audio.onended = () => {
         if (seq !== voicePlaySeq) return;
-        if (!hostVoice.tailMs) return stopSpeaking();
+        if (isCoach || !hostVoice.tailMs) return stopSpeaking();
         voiceTailTimer = setTimeout(() => {
           if (seq === voicePlaySeq) stopSpeaking(true);
         }, hostVoice.tailMs);
@@ -919,6 +967,7 @@ async function speakText(rawText, { manual = false } = {}) {
         }
       };
       audio.src = objUrl;
+      if (isCoach) applyCoachAudioSettings(audio);
       if (media) await streamMp3(res, media, audio, ctrl.signal);
       else await audio.play();
       return;
@@ -937,7 +986,7 @@ async function speakText(rawText, { manual = false } = {}) {
       return;
     }
     if (data.reason) setVoiceNote(data.reason, { once: !manual });
-    await speakWithLocalBrowserVoice(data.spoken_text, seq);
+    await speakWithLocalBrowserVoice(data.spoken_text, seq, { rate: isCoach ? coachSpeed : 1.0 });
   } catch (err) {
     if (err && err.name === "AbortError") return;
     if (seq === voicePlaySeq) {
@@ -2051,6 +2100,9 @@ if (el("voiceVolume")) {
       voiceVolume = Math.max(0, Math.min(1, v));
       writeStorage("splitdeck.voice.volume", String(voiceVolume));
       hostVoice.setVolume(voiceVolume);
+      if (activeVoiceAudio && activeVoiceSpeaker === "coach") {
+        activeVoiceAudio.volume = voiceVolume;
+      }
     }
   };
 }

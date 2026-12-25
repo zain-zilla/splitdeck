@@ -15,20 +15,27 @@ import urllib.request
 from app.protocol import contains_secret_material
 
 DEFAULT_ELEVENLABS_MODEL_ID = "eleven_v4"
+DEFAULT_COACH_VOICE_ID = "wXuDdbP8n96cPgMrD7No"
 DEFAULT_MONTHLY_CHAR_LIMIT = 20_000
 MAX_SPEECH_CHARS = 900
 CUTOFF_SUFFIX = " The rest is on screen."
 ELEVENLABS_OUTPUT_FORMAT = "mp3_44100_128"
 ELEVENLABS_STABILITY_ROBUST = 1.0
+ELEVENLABS_STABILITY_COACH = 0.5
 ELEVENLABS_SIMILARITY_BOOST = 0.75
 
 ALLOWED_SPEECH_TAGS = {"calm", "serious", "upbeat"}
+COACH_DEFAULT_STYLE = "dry_calm"
+COACH_STYLE_TAGS: dict[str, str] = {
+    "big_brother": "[relaxed, teasing, quick]",
+    "dry_calm": "[calm, dry, amused]",
+}
 
 _FENCED_CODE_RE = re.compile(r"(```|~~~).*?(?:\1|\Z)", re.DOTALL)
 _INLINE_CODE_RE = re.compile(r"`[^`\n]+`")
 _MD_LINK_RE = re.compile(r"\[([^\]]+)\]\((https?://[^)\s]+|www\.[^)\s]+)\)")
 _BARE_URL_RE = re.compile(r"(?:https?://|www\.)\S+", re.IGNORECASE)
-_BRACKET_TAG_RE = re.compile(r"\[([A-Za-z][^\[\]\r\n]*)\]")
+_BRACKET_TAG_RE = re.compile(r"\[\s*([A-Za-z][^\[\]\r\n]*)\]")
 _TABLE_SEP_RE = re.compile(r"^\s*\|?[\s:-]+\|[\s|:-]*$")
 _MD_HEADING_RE = re.compile(r"^\s{0,3}#{1,6}\s+")
 _MD_QUOTE_RE = re.compile(r"^\s*>\s?")
@@ -40,16 +47,21 @@ class VoiceConfig:
     api_key: str = ""
     voice_id: str = ""
     model_id: str = DEFAULT_ELEVENLABS_MODEL_ID
+    coach_voice_id: str = DEFAULT_COACH_VOICE_ID
 
     @property
     def configured(self) -> bool:
         return bool(self.api_key and self.voice_id)
 
+    @property
+    def coach_configured(self) -> bool:
+        return bool(self.api_key and self.coach_voice_id)
+
 
 def read_dotenv_voice_config(env_path: Path) -> VoiceConfig:
     """
     Reads ElevenLabs settings fresh from `.env` on every request so users never need a restart.
-    Never reads or returns anything outside the three ELEVENLABS_* keys.
+    Never reads or returns anything outside the allowed ELEVENLABS_* keys.
     """
     values: dict[str, str] = {}
     if env_path.is_file():
@@ -63,7 +75,12 @@ def read_dotenv_voice_config(env_path: Path) -> VoiceConfig:
                 continue
             key, val = s.split("=", 1)
             key = key.strip()
-            if key not in ("ELEVENLABS_API_KEY", "ELEVENLABS_VOICE_ID", "ELEVENLABS_MODEL_ID"):
+            if key not in (
+                "ELEVENLABS_API_KEY",
+                "ELEVENLABS_VOICE_ID",
+                "ELEVENLABS_COACH_VOICE_ID",
+                "ELEVENLABS_MODEL_ID",
+            ):
                 continue
             val = val.strip()
             if len(val) >= 2 and val[0] == val[-1] and val[0] in ("'", '"'):
@@ -74,6 +91,7 @@ def read_dotenv_voice_config(env_path: Path) -> VoiceConfig:
         api_key=values.get("ELEVENLABS_API_KEY", ""),
         voice_id=values.get("ELEVENLABS_VOICE_ID", ""),
         model_id=values.get("ELEVENLABS_MODEL_ID", "") or DEFAULT_ELEVENLABS_MODEL_ID,
+        coach_voice_id=values.get("ELEVENLABS_COACH_VOICE_ID", "") or DEFAULT_COACH_VOICE_ID,
     )
 
 
@@ -89,21 +107,7 @@ _SPEECH_EMOJI = re.compile(
 )
 
 
-def clean_text_for_speech(text: str, *, max_chars: int = MAX_SPEECH_CHARS,
-                          tone: str = "friendly") -> tuple[str, bool, str]:
-    """
-    Cleans AI text before sending to ElevenLabs or local speech.
-    Returns `(cleaned_text, blocked_secret, block_reason)`.
-    - Refuses any text containing secret material.
-    - Strips fenced code blocks, inline code, tables, URLs/links, Markdown marks,
-      and any `[tag]` except `[calm]`, `[serious]`, `[upbeat]`.
-    - Caps at 900 chars, cutting cleanly at the end of a sentence and adding
-      'The rest is on screen.'
-    """
-    raw = str(text or "")
-    if contains_secret_material(raw):
-        return "", True, "Voice blocked: text appears to contain a secret, token, or API key."
-
+def _clean_markdown_body(raw: str, *, allow_speech_tags: bool) -> str:
     # 1. Remove fenced code blocks completely
     s = _FENCED_CODE_RE.sub(" ", raw)
 
@@ -131,17 +135,57 @@ def clean_text_for_speech(text: str, *, max_chars: int = MAX_SPEECH_CHARS,
     s = _MD_LINK_RE.sub(r"\1", s)
     s = _BARE_URL_RE.sub(" ", s)
 
-    # 4. Keep ONLY [calm], [serious], [upbeat] tags; strip all other [tags]
-    def _filter_tag(m: re.Match[str]) -> str:
-        inner = m.group(1).strip().lower()
-        return f"[{inner}]" if inner in ALLOWED_SPEECH_TAGS else " "
-
-    s = _BRACKET_TAG_RE.sub(_filter_tag, s)
+    # 4. Filter or remove [tags]
+    if allow_speech_tags:
+        def _filter_tag(m: re.Match[str]) -> str:
+            inner = m.group(1).strip().lower()
+            return f"[{inner}]" if inner in ALLOWED_SPEECH_TAGS else " "
+        s = _BRACKET_TAG_RE.sub(_filter_tag, s)
+    else:
+        s = _BRACKET_TAG_RE.sub(" ", s)
 
     # 5. Strip remaining Markdown punctuation marks (bold/italic/strikethrough/backticks/hr)
     s = re.sub(r"^\s*[-*_]{3,}\s*$", " ", s, flags=re.MULTILINE)
     s = s.replace("**", "").replace("__", "").replace("~~", "").replace("`", "")
     s = re.sub(r"(?<!\w)[*_](?!\s)|(?<!\s)[*_](?!\w)", "", s)
+    return s
+
+
+def _cap_speech_text(s: str, max_chars: int) -> str:
+    if len(s) <= max_chars:
+        return s
+    budget = max(40, max_chars - len(CUTOFF_SUFFIX))
+    window = s[:budget]
+    # Find the last clean sentence boundary (., !, ?) followed by end or whitespace
+    last_end = -1
+    for m in re.finditer(r"[.!?](?=\s|$)", window):
+        last_end = m.end()
+    if last_end >= 20:
+        cut = window[:last_end].rstrip()
+    else:
+        sp = window.rfind(" ")
+        cut = (window[:sp] if sp >= 20 else window).rstrip(" ,;:-")
+        if cut and cut[-1] not in ".!?":
+            cut += "."
+    return f"{cut}{CUTOFF_SUFFIX}"
+
+
+def clean_text_for_speech(text: str, *, max_chars: int = MAX_SPEECH_CHARS,
+                          tone: str = "friendly") -> tuple[str, bool, str]:
+    """
+    Cleans AI text before sending to ElevenLabs or local speech.
+    Returns `(cleaned_text, blocked_secret, block_reason)`.
+    - Refuses any text containing secret material.
+    - Strips fenced code blocks, inline code, tables, URLs/links, Markdown marks,
+      and any `[tag]` except `[calm]`, `[serious]`, `[upbeat]`.
+    - Caps at 900 chars, cutting cleanly at the end of a sentence and adding
+      'The rest is on screen.'
+    """
+    raw = str(text or "")
+    if contains_secret_material(raw):
+        return "", True, "Voice blocked: text appears to contain a secret, token, or API key."
+
+    s = _clean_markdown_body(raw, allow_speech_tags=True)
 
     # Apply the tone only to speech, before the safety recheck and length cap.
     if tone == "professional":
@@ -161,23 +205,40 @@ def clean_text_for_speech(text: str, *, max_chars: int = MAX_SPEECH_CHARS,
     if contains_secret_material(s):
         return "", True, "Voice blocked: text appears to contain a secret, token, or API key."
 
-    if len(s) <= max_chars:
-        return s, False, ""
+    return _cap_speech_text(s, max_chars), False, ""
 
-    budget = max(40, max_chars - len(CUTOFF_SUFFIX))
-    window = s[:budget]
-    # Find the last clean sentence boundary (., !, ?) followed by end or whitespace
-    last_end = -1
-    for m in re.finditer(r"[.!?](?=\s|$)", window):
-        last_end = m.end()
-    if last_end >= 20:
-        cut = window[:last_end].rstrip()
-    else:
-        sp = window.rfind(" ")
-        cut = (window[:sp] if sp >= 20 else window).rstrip(" ,;:-")
-        if cut and cut[-1] not in ".!?":
-            cut += "."
-    return f"{cut}{CUTOFF_SUFFIX}", False, ""
+
+def clean_text_for_coach(
+    text: str,
+    *,
+    style: str = COACH_DEFAULT_STYLE,
+    max_chars: int = MAX_SPEECH_CHARS,
+) -> tuple[str, str, bool, str]:
+    """
+    Cleans text for the Coach voice.
+    Returns `(display_text, tts_text, blocked_secret, block_reason)`.
+    - Refuses any text containing secret material.
+    - Removes ALL `[tag]` tokens written by an AI or found in the text.
+    - Prepends the server-owned style tag ONLY to `tts_text` (never to `display_text`).
+    """
+    raw = str(text or "")
+    if contains_secret_material(raw):
+        return "", "", True, "Voice blocked: text appears to contain a secret, token, or API key."
+
+    s = _clean_markdown_body(raw, allow_speech_tags=False)
+    s = re.sub(r"\s+", " ", s).strip()
+    s = re.sub(r" ([.,!?])", r"\1", s)
+    if not s:
+        return "", "", False, ""
+
+    if contains_secret_material(s):
+        return "", "", True, "Voice blocked: text appears to contain a secret, token, or API key."
+
+    tag = COACH_STYLE_TAGS.get(style, COACH_STYLE_TAGS[COACH_DEFAULT_STYLE])
+    display_budget = max(40, max_chars - len(tag) - 1)
+    display_text = _cap_speech_text(s, display_budget)
+    tts_text = f"{tag} {display_text}"
+    return display_text, tts_text, False, ""
 
 
 class VoiceAudioCache:
@@ -186,16 +247,16 @@ class VoiceAudioCache:
     def __init__(self, max_items: int = 24) -> None:
         self.max_items = max(1, int(max_items))
         self._lock = threading.Lock()
-        self._items: OrderedDict[tuple[str, str, str, str], bytes] = OrderedDict()
+        self._items: OrderedDict[tuple[str, ...], bytes] = OrderedDict()
 
-    def get(self, key: tuple[str, str, str, str]) -> bytes | None:
+    def get(self, key: tuple[str, ...]) -> bytes | None:
         with self._lock:
             val = self._items.get(key)
             if val is not None:
                 self._items.move_to_end(key)
             return val
 
-    def put(self, key: tuple[str, str, str, str], data: bytes) -> None:
+    def put(self, key: tuple[str, ...], data: bytes) -> None:
         if not data:
             return
         with self._lock:
@@ -220,6 +281,7 @@ def build_elevenlabs_request(
     voice_id: str,
     model_id: str,
     text: str,
+    stability: float = ELEVENLABS_STABILITY_ROBUST,
 ) -> urllib.request.Request:
     safe_voice = urllib.parse.quote(voice_id.strip(), safe="")
     url = f"https://api.elevenlabs.io/v1/text-to-speech/{safe_voice}/stream?output_format={ELEVENLABS_OUTPUT_FORMAT}"
@@ -227,7 +289,7 @@ def build_elevenlabs_request(
         "text": text,
         "model_id": model_id or DEFAULT_ELEVENLABS_MODEL_ID,
         "voice_settings": {
-            "stability": ELEVENLABS_STABILITY_ROBUST,
+            "stability": float(stability),
             "similarity_boost": ELEVENLABS_SIMILARITY_BOOST,
         },
     }
@@ -258,6 +320,8 @@ def fetch_elevenlabs_stream(
     *,
     config: VoiceConfig,
     text: str,
+    voice_id: str | None = None,
+    stability: float = ELEVENLABS_STABILITY_ROBUST,
     timeout_sec: float = 25.0,
     opener: Callable[..., Any] | None = None,
 ) -> ElevenLabsResult:
@@ -267,9 +331,10 @@ def fetch_elevenlabs_stream(
     """
     req = build_elevenlabs_request(
         api_key=config.api_key,
-        voice_id=config.voice_id,
+        voice_id=voice_id or config.voice_id,
         model_id=config.model_id,
         text=text,
+        stability=stability,
     )
     open_fn = opener or urllib.request.urlopen
     try:

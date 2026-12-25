@@ -11,12 +11,12 @@ import threading
 import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
-from typing import Any, Callable
+from typing import Any, Callable, Literal
 
 from fastapi import FastAPI, HTTPException
 from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 
 from app.adapters import AdapterResult, check_adapter_guards, get_gpt_mode, work_cancel
 from app.chat_files import collect_files
@@ -58,8 +58,12 @@ from app.runners import (
 from app.speaker import run_speaker_summary
 from app.usage import CliUsageProvider, UsageProvider, parse_claude_rate_limit_event
 from app.voice import (
+    COACH_DEFAULT_STYLE,
     DEFAULT_MONTHLY_CHAR_LIMIT,
+    ELEVENLABS_STABILITY_COACH,
+    ELEVENLABS_STABILITY_ROBUST,
     VoiceAudioCache,
+    clean_text_for_coach,
     clean_text_for_speech,
     current_month_key,
     fetch_elevenlabs_stream,
@@ -132,8 +136,12 @@ class BoundaryCheckInput(BaseModel):
 
 
 class VoiceSpeakInput(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
     text: str = Field(..., min_length=1)
-    tone: str = Field(default="professional", pattern="^(professional|friendly)$")
+    tone: Literal["professional", "friendly"] = "professional"
+    speaker: Literal["host", "coach"] = "host"
+    style: Literal["big_brother", "dry_calm"] | None = None
 
 
 class VoiceSettingsUpdate(BaseModel):
@@ -1000,6 +1008,7 @@ def create_app(
         month = current_month_key()
         return {
             "configured": cfg.configured,
+            "coach_configured": cfg.coach_configured,
             "has_key": bool(cfg.api_key),
             "has_voice_id": bool(cfg.voice_id),
             "model_id": cfg.model_id,
@@ -1019,13 +1028,22 @@ def create_app(
 
     @app.post("/api/voice/speak")
     def speak_text(body: VoiceSpeakInput):
-        cleaned, blocked, block_reason = clean_text_for_speech(body.text, tone=body.tone)
+        is_coach = body.speaker == "coach"
+        if is_coach:
+            eff_style = body.style or COACH_DEFAULT_STYLE
+            display_text, tts_text, blocked, block_reason = clean_text_for_coach(body.text, style=eff_style)
+        else:
+            eff_style = body.tone
+            cleaned, blocked, block_reason = clean_text_for_speech(body.text, tone=body.tone)
+            display_text = cleaned
+            tts_text = cleaned
+
         if blocked:
             return JSONResponse(
                 status_code=400,
                 content={"mode": "blocked", "spoken_text": "", "reason": block_reason},
             )
-        if not cleaned:
+        if not display_text:
             return JSONResponse(
                 content={
                     "mode": "empty",
@@ -1038,21 +1056,29 @@ def create_app(
         month = current_month_key()
         used = store.get_voice_chars_month(month)
         limit = store.get_voice_monthly_limit(DEFAULT_MONTHLY_CHAR_LIMIT)
-        b64_spoken = base64.b64encode(cleaned.encode("utf-8")).decode("ascii")
+        b64_spoken = base64.b64encode(display_text.encode("utf-8")).decode("ascii")
 
-        if not cfg.configured:
+        speaker_ready = cfg.coach_configured if is_coach else cfg.configured
+        if not speaker_ready:
+            missing_msg = (
+                "Free test voice (no ElevenLabs key in .env)."
+                if is_coach
+                else "Free test voice (no ElevenLabs key/voice ID in .env)."
+            )
             return JSONResponse(
                 content={
                     "mode": "browser",
-                    "spoken_text": cleaned,
-                    "reason": "Free test voice (no ElevenLabs key/voice ID in .env).",
+                    "spoken_text": display_text,
+                    "reason": missing_msg,
                     "chars_used_month": used,
                     "monthly_limit": limit,
                     "cached": False,
                 }
             )
 
-        cache_key = (cfg.voice_id, cfg.model_id, body.tone, cleaned)
+        target_voice_id = cfg.coach_voice_id if is_coach else cfg.voice_id
+        target_stability = ELEVENLABS_STABILITY_COACH if is_coach else ELEVENLABS_STABILITY_ROBUST
+        cache_key = (body.speaker, target_voice_id, cfg.model_id, eff_style, display_text)
         cached_bytes = voice_cache.get(cache_key)
         if cached_bytes is not None:
             return StreamingResponse(
@@ -1071,30 +1097,37 @@ def create_app(
         with voice_lock:
             used = store.get_voice_chars_month(month)
             limit = store.get_voice_monthly_limit(DEFAULT_MONTHLY_CHAR_LIMIT)
-            if used + len(cleaned) > limit:
+            char_cost = len(tts_text)
+            if used + char_cost > limit:
                 return JSONResponse(
                     content={
                         "mode": "browser",
-                        "spoken_text": cleaned,
+                        "spoken_text": display_text,
                         "reason": f"Monthly ElevenLabs limit reached ({used:,} / {limit:,} chars). Using free test voice.",
                         "chars_used_month": used,
                         "monthly_limit": limit,
                         "cached": False,
                     }
                 )
-            el_res = fetch_elevenlabs_stream(config=cfg, text=cleaned, opener=voice_opener)
+            el_res = fetch_elevenlabs_stream(
+                config=cfg,
+                text=tts_text,
+                voice_id=target_voice_id,
+                stability=target_stability,
+                opener=voice_opener,
+            )
             if not el_res.ok or el_res.audio_chunks is None:
                 return JSONResponse(
                     content={
                         "mode": "browser",
-                        "spoken_text": cleaned,
+                        "spoken_text": display_text,
                         "reason": el_res.error or "ElevenLabs unavailable. Using free test voice.",
                         "chars_used_month": used,
                         "monthly_limit": limit,
                         "cached": False,
                     }
                 )
-            new_used = store.add_voice_chars(month, len(cleaned))
+            new_used = store.add_voice_chars(month, char_cost)
 
         chunks_iter = el_res.audio_chunks
 
