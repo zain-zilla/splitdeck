@@ -46,9 +46,9 @@ chrome.stdio[4].setEncoding("utf8").on("data", (chunk) => {
   }
 });
 
-async function evaluate(fn) {
+async function evaluate(fn, argument) {
   const r = await command("Runtime.evaluate", {
-    expression: "(" + fn.toString() + ")()",
+    expression: "(" + fn.toString() + ")(" + JSON.stringify(argument) + ")",
     awaitPromise: true,
     returnByValue: true,
     userGesture: true,
@@ -173,6 +173,31 @@ async function runComicChecks() {
 
   // 3. Who is big when two stream at once (Rule 4)
   await fetch("/_test/gates/reset", { method: "POST" });
+  // Sample every painted frame, including the final saved-state refresh.
+  const seen = new Map();
+  const opacity = {frames:0, samples:0, minimum:1, replacements:0, missing:0};
+  let frameId;
+  function watch() {
+    if (el("comicCaptionText").textContent === "DUAL_STREAM_TEST") {
+      opacity.frames++;
+      const nodes = [...el("comicGrid").children];
+      for (const seat of seen.keys()) {
+        if (!nodes.some(n => n.dataset.seat === seat)) opacity.missing++;
+      }
+      for (const node of nodes) {
+        const seat = node.dataset.seat;
+        if (seen.has(seat) && seen.get(seat) !== node) opacity.replacements++;
+        seen.set(seat, node);
+        opacity.samples++;
+        opacity.minimum = Math.min(opacity.minimum, Number(getComputedStyle(node).opacity));
+      }
+    }
+    frameId = requestAnimationFrame(watch);
+  }
+  async function samplePhase() {
+    for (let i = 0; i < 6; i++) await new Promise(requestAnimationFrame);
+  }
+  watch();
   const dualPromise = sendLiveChat("DUAL_STREAM_TEST", "all");
   // Wait for both Claude and GPT to be actively streaming
   for (let i = 0; i < 60; i++) {
@@ -180,7 +205,8 @@ async function runComicChecks() {
     if (st.claude_started && st.gpt_started) break;
     await wait(50);
   }
-  await wait(80);
+  await samplePhase();
+  const finished = document.querySelector('.comic-panel[data-seat="gemini"] .comic-say')?.firstChild;
   const dbgDuringBoth = comicView.getDebugState();
   const cBig1 = document.querySelector('.comic-panel[data-seat="claude"]')?.classList.contains("is-big");
   const gBig1 = document.querySelector('.comic-panel[data-seat="gpt"]')?.classList.contains("is-big");
@@ -199,9 +225,17 @@ async function runComicChecks() {
     `GPT becomes big once Claude finishes (got ${JSON.stringify(dbgAfterClaude)}, gBig2=${gBig2})`
   );
 
+  await samplePhase();
+  check(finished && finished === document.querySelector('.comic-panel[data-seat="gemini"] .comic-say')?.firstChild,
+    "Finished Gemini text changed during speaker handoff");
   // Release GPT -> round finishes -> NO AI panel is big!
   await fetch("/_test/gates/release/gpt", { method: "POST" });
   await dualPromise;
+  await samplePhase();
+  cancelAnimationFrame(frameId);
+  window.opacityResult = {...opacity, panels:seen.size};
+  check(seen.size === 4 && opacity.frames >= 18 && opacity.minimum === 1 &&
+    opacity.replacements === 0 && opacity.missing === 0, "Panel stability " + JSON.stringify(window.opacityResult));
   const anyBigAfter = [...document.querySelectorAll("#comicGrid .comic-panel.is-big")].length;
   check(anyBigAfter === 0 && comicView.getDebugState().bigAgent === null, "No AI panel big when all done");
 
@@ -344,6 +378,25 @@ function checkFixes() {
   check(3, host().includes("File saved.") && host().includes("Disk full."), "host notices");
   show(msg("system","gate_verdict","MERGE GATE: NOT SAFE — checks failed."),msg("claude","speaker_summary","Try again."));
   check(4, panel("host").querySelector(".comic-say").innerText.startsWith("NOT SAFE") && host().includes("Try again."), "verdict first");
+  const originalSpeak = speakText;
+  const spoken = [];
+  try {
+    speakText = text => spoken.push(text);
+    for (const verdict of ["NOT SAFE", "SAFE", "SAFE TO MERGE"]) {
+      show(msg("system","gate_verdict","MERGE GATE: " + verdict),msg("claude","speaker_summary","Two agree."));
+      const expected = verdict + ". Two agree.";
+      const plain = text => text.replace(/\s+/g, " ").trim();
+      check("2b", plain(panel("host").querySelector(".comic-say").textContent) === expected, "bubble " + verdict);
+      panel("host").querySelector("[data-comic-play]").click();
+      panel("host").click();
+      check("2b", plain(el("comicReaderBody").innerText) === expected, "reader " + verdict);
+      el("btnReaderPlay").click();
+      comicView.closeReader();
+      check("2b", plain(spoken.pop()) === expected && plain(spoken.pop()) === expected, "speech " + verdict);
+    }
+  } finally {
+    speakText = originalSpeak;
+  }
   currentState.missing_cards = [{id:13,question:"Folder?",raised_by:"Claude"}];
   currentState.approvals = [{id:14,status:"pending",summary:"Check the output. ".repeat(90)}];
   show();
@@ -411,6 +464,7 @@ async function main() {
 
   const errors = [];
   errors.push(...(await evaluate(runComicChecks)));
+  console.log("Opacity test", JSON.stringify(await evaluate(() => window.opacityResult)));
 
   await command("Emulation.setDeviceMetricsOverride", {width:907,height:1053,deviceScaleFactor:1,mobile:false});
   errors.push(...await evaluate(checkFixes));
@@ -427,6 +481,33 @@ async function main() {
     currentState.project.last_gate = null;
     renderState();
   });
+
+  // 907px with an approval, short replies and either top speaker on its own row.
+  for (const speaker of ["claude","gemini"]) {
+    const layout = await evaluate(async speaker => {
+      const emit = e => comicView.onLiveEvent(e);
+      comicView.startLiveTurn("all");
+      emit({type:"user_message",message:{id:990,sender:"zilla",content:"Is the mix ready?"}});
+      emit({type:"thinking",agents:["claude","gemini","gpt"]});
+      emit({type:"agent_delta",agent:speaker,delta:"Almost ready. Turn the echo down first."});
+      for (const agent of ["claude","gemini","gpt"].filter(a => a !== speaker)) {
+        emit({type:"agent_reply",agent,ok:true,message:{sender:agent,kind:"chat",content:"The levels sound good."}});
+      }
+      await new Promise(r => setTimeout(r, 350));
+      const stage = document.querySelector(".comic-stage");
+      const panels = [...el("comicGrid").children];
+      return {overflow:stage.scrollHeight-stage.clientHeight,
+        seats:panels.map(p=>p.dataset.seat).join(","),
+        rows:new Set(panels.map(p=>p.offsetTop)).size,
+        big:el("comicGrid").querySelector(".is-big")?.dataset.seat};
+    }, speaker);
+    console.log("907x1053", speaker, JSON.stringify(layout));
+    if (layout.overflow > 1 || layout.rows !== 4 || layout.big !== speaker || layout.seats !== "claude,gemini,gpt,host") {
+      errors.push("Short round does not fit for " + speaker);
+    }
+    if (speaker === "claude") await captureShot("claude-907x1053.png");
+    await evaluate(() => comicView.finishLiveTurn());
+  }
 
   // Check ALL 5 required sizes (Rule 15): 390x660, 390x844, 907x1053, 1280x860, 1920x1000
   const sizes = [
