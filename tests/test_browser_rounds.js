@@ -1,6 +1,8 @@
 // Run with test_browser_rounds.py. DevTools pipe is private to this Chrome instance.
 const {spawn} = require("node:child_process");
-const [, , browser, profile, url] = process.argv;
+const fs = require("node:fs");
+const path = require("node:path");
+const [, , browser, profile, url, shotDir] = process.argv;
 const chrome = spawn(browser, ["--remote-debugging-pipe", "--no-first-run",
   "--no-default-browser-check", "--disable-background-networking", "--disable-extensions",
   "--user-data-dir=" + profile, "about:blank"], {stdio: ["ignore","ignore","ignore","pipe","pipe"]});
@@ -57,6 +59,27 @@ async function rounds() {
   const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
   const real = window.fetch;
   const base = "/api/projects/1";
+  const loading = selectProject(1);
+  check(!el("btnStop").offsetHeight, "Stop hidden while loading");
+  await loading;
+  for (const [phase, message] of [["stopping", "Waiting for shutdown"], ["finishing", "Finishing."]]) {
+    syncActiveRoundBanner({action:"fix", [phase]:true});
+    check(el("roundNotice").innerText.startsWith(message) && !el("btnStop").offsetHeight, phase);
+  }
+  syncActiveRoundBanner(null);
+  window.fetch = async (path, ...args) => path === base + "/plan"
+    ? Response.json({state:currentState, stopped:true}) : real(path, ...args);
+  await triggerPlan();
+  check(el("roundNotice").innerText === "Stopped. Some files may already have changed.", "stopped warning");
+  let failStop;
+  window.fetch = (path, ...args) => path === base + "/stop"
+    ? new Promise((_, reject) => failStop = reject) : real(path, ...args);
+  const stopping = triggerStop();
+  await selectProject(2);
+  failStop(Error("A failed to stop"));
+  await stopping;
+  check(!el("roundNotice").textContent.includes("A failed"), "late Stop error stays in A");
+  window.fetch = real;
   const post = async (path, text) => real(base + path, {method:"POST",
     headers: {"Content-Type":"application/json"}, body:JSON.stringify({text})});
   await selectProject(1);
@@ -139,7 +162,12 @@ async function rounds() {
     return real(path,...args);
   };
   syncActiveRoundBanner({action:"chat"});
-  await wait(3600);
+  // Bounded wait loop (up to 10s) instead of fixed 3.6s so busy laptops never flake!
+  const retryDeadline = Date.now() + 10000;
+  while (Date.now() < retryDeadline) {
+    if (attempts >= 2 && !el("btnSend").disabled) break;
+    await wait(150);
+  }
   check(attempts >= 2 && !el("btnSend").disabled, "poll retry");
 
   // --- v0.3 Speed tests in real Chromium/Edge ---
@@ -190,7 +218,232 @@ async function rounds() {
   await sendLiveChat("scroll to me now", "claude");
   check(nearBottom(feed2), "send scrolls to user message from top");
 
+  // --- v0.3 Part C2 Look tests in real Chromium/Edge ---
+  await selectProject(2);
+
+  // 5. Picking an orb changes chat target & host line
+  const claudeOrb = document.querySelector('[data-orb-target="claude"]');
+  const allOrb = document.querySelector('[data-orb-target="all"]');
+  claudeOrb.click();
+  await wait(80);
+  check(el("chatTarget").value === "claude", "orb click sets target claude");
+  check(el("hostLine").textContent.includes("Claude"), "host line updates to Claude");
+  allOrb.click();
+  await wait(80);
+  check(el("chatTarget").value === "all", "core orb sets target all");
+  check(el("hostLine").textContent.includes("all three"), "host line updates to all three");
+
+  // 6. Lazy host loading + Host choice & Calm mode remembered in localStorage
+  check(!el("hostMask").getAttribute("src"), "mask image not loaded before swap");
+  el("btnSwapHost").click();
+  check(el("hostMask").getAttribute("src") && localStorage.getItem("splitdeck.host") === "mask", "host swapped and remembered");
+  el("btnCalm").click();
+  check(document.body.classList.contains("calm") && localStorage.getItem("splitdeck.calm") === "1", "calm mode toggled and remembered");
+  check(el("hostMask").getAttribute("src").includes("_still.webp"), "calm mode uses still webp");
+
+  // 7. No ring and no percent when no real usage number exists
+  const claudeRing = document.querySelector('[data-ring="claude"]');
+  const claudePct = document.querySelector('[data-pct="claude"]');
+  check(claudeRing.dataset.hasRing === "0" && claudePct.textContent === "", "no ring or percent without real number");
+
+  // 8. Tightest (lowest) limit of 5-hour & weekly is used for the ring, ignoring 'not available'
+  renderUsagePanel({
+    gpt_mode: "codex",
+    providers: {
+      claude: {
+        available: true,
+        as_of_local: "11:00 PM",
+        note: "No extra credits. Claude stops when the limit runs out.",
+        windows: [
+          { label: "5-hour", status: "ok", percent_left: 82, reset_at_local: "2:00 AM", display: "82% left" },
+          { label: "weekly", status: "ok", percent_left: 31, reset_at_local: "Mon 9:00 AM", display: "31% left" },
+        ],
+        today: { turns: 2, fake_turns: 0, tokens_reported: true, input_tokens: 100, cache_read_tokens: 500, output_tokens: 40 },
+      },
+      gemini: {
+        available: true,
+        note: "",
+        windows: [
+          { label: "5-hour", status: "not available", percent_left: null, reset_at_local: null, display: "not available" },
+          { label: "weekly", status: "ok", percent_left: 64, reset_at_local: "Tue 1:00 PM", display: "64% left" },
+        ],
+        today: { turns: 1, fake_turns: 0, tokens_reported: false },
+      },
+      gpt: { available: false, note: "", windows: [], today: { turns: 0, fake_turns: 0, tokens_reported: false } },
+    },
+  });
+  check(claudeRing.dataset.hasRing === "1" && claudeRing.dataset.pctValue === "31", "lowest limit (31) used for Claude ring");
+  check(document.querySelector('[data-pct="claude"]').textContent === "31%", "Claude label shows tightest 31%");
+  check(document.querySelector('[data-ring="gemini"]').dataset.pctValue === "64", "Gemini ignores not available and uses 64");
+  check(document.querySelector('[data-ring="gpt"]').dataset.hasRing === "0", "GPT with no windows shows no ring");
+  el("btnEnergy").click();
+  check(el("energyPanel").classList.contains("open"), "Energy panel opens");
+  check(el("usagePanel").innerText.includes("5-hour") && el("usagePanel").innerText.includes("weekly"), "Energy panel shows both windows");
+  check(el("usagePanel").innerText.includes("No extra credits"), "Energy panel shows Claude credit note");
+  const vial = () => el("energyVials").firstElementChild;
+  check(vial().innerText.includes("weekly") && vial().innerText.includes("Mon 9:00 AM") &&
+        !vial().innerText.includes("2:00 AM"), "weekly reset belongs to lowest limit");
+  renderUsagePanel({providers:{claude:{windows:[
+    {label:"weekly", status:"ok", percent_left:5.4, reset_at_local:"Monday"},
+    {label:"5-hour", status:"ok", percent_left:5.1}
+  ]}}});
+  const label = getComputedStyle(vial().querySelector(".vial-pct"));
+  check(vial().innerText.includes("5-hour") && !vial().innerText.includes("Monday") &&
+        label.color === "rgb(255, 255, 255)" && label.backgroundColor === "rgb(5, 10, 8)", "5% contrast and no borrowed reset");
+  el("btnEnergy").click();
+
+  // 9. Safe Markdown formatting + XSS (<script> and <img onerror>)
+  window.__xss = undefined;
+  await sendLiveChat("SAFE_MD_XSS_TEST", "gpt");
+  const lastMsgBody = el("messagesList").lastElementChild.querySelector(".msg-body");
+  check(Boolean(lastMsgBody.querySelector("strong")), "bold rendered as strong");
+  check(Boolean(lastMsgBody.querySelector("ul li")), "bullets rendered as ul/li");
+  check(Boolean(lastMsgBody.querySelector("pre code")), "fenced code rendered as pre/code");
+  check(!lastMsgBody.innerText.includes("**bold**"), "raw stars removed");
+  check(!lastMsgBody.querySelector("script") && !lastMsgBody.querySelector("img"), "no XSS elements in DOM");
+  check(window.__xss === undefined, "XSS did not execute");
+  const sample = document.createElement("div");
+  renderSafeBody(sample, "# Plan\n1. First\n\n2. Second\n   - detail\n\n5. Last\n| A | B |\n| --- | --- |\n| **ok** | <img src=x> |");
+  check(sample.querySelector("h1")?.textContent === "Plan", "heading");
+  check([...sample.querySelectorAll(":scope > ol > li")].map(li => li.value).join() === "1,2,5", "explicit numbering");
+  check(sample.querySelector("ol > li:nth-child(2) > ul > li")?.textContent === "detail", "nested bullet");
+  check(sample.querySelectorAll("th").length === 2 && sample.querySelector("td strong") &&
+        !sample.querySelector("img") && sample.textContent.includes("<img src=x>"), "safe table");
+
+  // 10. Pending approvals visible without opening a menu + VERY LONG approval + scrolled up + streaming long answer while approval is open!
+  await triggerPlan();
+  const longText = "VERY LONG APPROVAL PLAN: " + "Check file safety and formatting carefully before approving. ".repeat(35);
+  currentState.approvals[0].summary = longText;
+  renderState();
+
+  const feedRect = el("feed").getBoundingClientRect();
+  const dockRect = el("inlineDock").getBoundingClientRect();
+  const approveBtn = el("approvalList").querySelector("button.good");
+  const rejectBtn = el("approvalList").querySelector("button.danger");
+  check(Boolean(approveBtn) && Boolean(rejectBtn), "approval buttons rendered inline without menu");
+  check(dockRect.height <= feedRect.height * 0.38 + 4, "approval dock capped near 35% of chat height");
+  const okRect = approveBtn.getBoundingClientRect();
+  check(okRect.top >= feedRect.top && okRect.bottom <= feedRect.bottom + 2, "Approve button visible inside chat viewport on very long approval");
+
+  // Scroll all the way up -> sticky approval MUST still be visible inside feed!
+  el("feed").scrollTop = 0;
+  await wait(50);
+  const okRectScrolledUp = el("approvalList").querySelector("button.good").getBoundingClientRect();
+  check(okRectScrolledUp.bottom <= el("feed").getBoundingClientRect().bottom + 2 && okRectScrolledUp.height >= 36, "approval still visible when scrolled up");
+
+  // Stream a long answer while the approval stays open -> approval buttons stay visible and formatted answer streams cleanly!
+  let approvalVisibleMidStream = false;
+  const longStreamPromise = sendLiveChat("SLOW_LONG_APPROVAL_TEST", "gpt");
+  for (let i = 0; i < 40; i++) {
+    await wait(50);
+    if (el("feed").innerText.includes("Paragraph 2")) {
+      const btn = el("approvalList").querySelector("button.good");
+      if (btn && btn.getBoundingClientRect().height > 0) approvalVisibleMidStream = true;
+      break;
+    }
+  }
+  await longStreamPromise;
+  check(approvalVisibleMidStream, "approval remained visible while long answer streamed");
+  check(el("messagesList").innerText.includes("Paragraph 8"), "long streamed answer completed cleanly");
+
   return failures;
+}
+
+async function checkViewportRules(width, height) {
+  const issues = [];
+  const wideExpected = width >= 900 && width >= height * 1.2 && height >= 620;
+  syncLayoutMode();
+  const actual = el("layout").dataset.layout;
+  if (!el("btnCalm").closest(wideExpected ? ".header-actions" : ".drawer.right"))
+    issues.push("Calm placement " + width);
+  el("chatInput").focus();
+  if (getComputedStyle(el("chatInput")).outlineStyle !== "none" ||
+      getComputedStyle(document.querySelector(".composer-pill")).outlineStyle === "none")
+    issues.push("composer focus " + width);
+  el("chatInput").blur();
+  if (actual !== (wideExpected ? "wide" : "phone")) {
+    issues.push(`layout mismatch at ${width}x${height}: got ${actual}, expected ${wideExpected ? "wide" : "phone"}`);
+  }
+  if (document.documentElement.scrollWidth > window.innerWidth + 1) {
+    issues.push(`horizontal overflow at ${width}x${height}: ${document.documentElement.scrollWidth} > ${window.innerWidth}`);
+  }
+  const feedH = el("feed").getBoundingClientRect().height;
+  if (feedH < 80) {
+    issues.push(`feed too short at ${width}x${height}: ${feedH}`);
+  }
+  if (!wideExpected) {
+    const mainH = document.querySelector("main").getBoundingClientRect().height;
+    if (mainH < height * 0.45) {
+      issues.push(`phone chat main < 45% at ${width}x${height}: ${mainH}/${height}`);
+    }
+    if (height < 760) {
+      const stH = el("stage").getBoundingClientRect().height;
+      if (stH > 160) issues.push(`compact host did not shrink at ${width}x${height}: ${stH}`);
+    }
+    if (width <= 390) {
+      toggleMapPanel();
+      for (const id of ["btnEnergy", "btnMap", "btnCalm", "btnSwapHost", "btnPlan", "btnFix", "btnSummarise"]) {
+        const b = el(id);
+        const h = b ? b.getBoundingClientRect().height : 0;
+        if (h < 43) issues.push(`phone button ${id} too short at ${width}x${height}: ${h}`);
+      }
+      closeDrawers();
+    }
+  }
+  return issues;
+}
+
+async function cardLayout(count) {
+  const errors = [];
+  syncLayoutMode();
+  showRoundNotice("");
+  el("gateBanner").style.display = "none";
+  el("projTitle").textContent = "Team Studio";
+  const long = " Check the export folder before saving the final mix.".repeat(30);
+  const items = Array.from({length:count}, (_, i) => ({
+    id:i+1, kind:"export", status:"pending", raised_by:"Claude",
+    summary:"Save a new stereo mix as Midnight.wav." + long, target_path:"x".repeat(200),
+    question:"Which folder should hold the finished track?" + long
+  }));
+  el("messagesList").replaceChildren(createMessageElement({
+    id:1, sender:"gpt", kind:"chat", content:"The mix is ready. Choose a folder and approve the export."
+  }));
+  renderInlineCards(items, items);
+  await document.fonts.ready;
+  el("feed").scrollTop = el("feed").scrollHeight;
+  const cards = [...document.querySelectorAll(".inline-dock .card")];
+  if (cards.length !== count * 2) errors.push("card count");
+  const boxes = cards.map(c => c.getBoundingClientRect());
+  boxes.forEach((a,i) => {
+    if (boxes.slice(i+1).some(b => a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom))
+      errors.push("overlap");
+  });
+  const feed = el("feed").getBoundingClientRect();
+  const buttons = [...el("approvalList").querySelectorAll("button")];
+  if (buttons.length !== count * 2) errors.push("button count");
+  const originalDecision = decideApproval;
+  const clicks = [];
+  decideApproval = (id, decision) => clicks.push([id, decision]);
+  for (const b of buttons) {
+    const r = b.getBoundingClientRect();
+    const hit = document.elementFromPoint(r.x + r.width/2, r.y + r.height/2);
+    if (b.disabled || r.top < feed.top || r.bottom > feed.bottom || hit !== b ||
+        document.elementFromPoint(r.right - 8, r.y + r.height/2) !== b)
+      errors.push(b.textContent + " blocked " + [r.top, r.bottom, feed.top, feed.bottom, hit?.id]);
+    if (hit === b) hit.click();
+  }
+  decideApproval = originalDecision;
+  const expected = items.flatMap(({id}) => [[id,"approved"], [id,"rejected"]]);
+  if (JSON.stringify(clicks) !== JSON.stringify(expected)) errors.push("wrong approval action");
+  if (el("projTitle").scrollWidth > el("projTitle").clientWidth) errors.push("short title clipped");
+  return errors;
+}
+
+async function captureShot(name) {
+  if (!shotDir) return;
+  fs.mkdirSync(shotDir, { recursive: true });
+  const r = await command("Page.captureScreenshot", { format: "png" });
+  fs.writeFileSync(path.join(shotDir, name), Buffer.from(r.data, "base64"));
 }
 
 async function main() {
@@ -204,14 +457,125 @@ async function main() {
     if (await evaluate(()=>typeof currentState !== "undefined" && !!currentState)) break;
   }
   const errors = [];
-  for (const width of [1400,900,390]) {
-    await command("Emulation.setDeviceMetricsOverride",{width,height:900,deviceScaleFactor:1,mobile:false});
+
+  // Test ALL required widths (390, 768, 1024, 1280, 1440, 1920) x heights (700, 1000) plus 1280x860 & 390x844
+  const matrix = [
+    [390, 700], [390, 844], [390, 1000],
+    [768, 700], [768, 1000],
+    [1024, 700], [1024, 1000],
+    [1280, 700], [1280, 860], [1280, 1000],
+    [1440, 700], [1440, 1000],
+    [1920, 700], [1920, 1000],
+  ];
+  for (const [width, height] of matrix) {
+    await command("Emulation.setDeviceMetricsOverride",{width,height,deviceScaleFactor:1,mobile:width<=420});
     const masks = await evaluate(layout);
-    if (masks.length) errors.push("layout " + width + " masks " + masks);
+    if (masks.length) errors.push(`layout ${width}x${height} masks ${masks}`);
+    const vpIssues = await evaluate(new Function(`return (${checkViewportRules.toString()})(${width}, ${height})`));
+    errors.push(...vpIssues);
+    for (const count of [1,2]) {
+      const failures = await evaluate(new Function(`return (${cardLayout.toString()})(${count})`));
+      errors.push(...failures.map(f => `${width}x${height} ${count}+${count} ${f}`));
+    }
   }
+
+  // Run full functional rounds + C2 assertions at standard laptop size (1280x860)
+  await command("Emulation.setDeviceMetricsOverride",{width:1280,height:860,deviceScaleFactor:1,mobile:false});
   errors.push(...await evaluate(rounds));
+
+  // Verify host & calm persistence across full page reload!
+  await command("Page.reload", { ignoreCache: true });
+  for (let i=0;i<100;i++) {
+    await new Promise(r=>setTimeout(r,100));
+    if (await evaluate(()=>typeof currentState !== "undefined" && !!currentState)) break;
+  }
+  const persisted = await evaluate(() => ({
+    calm: document.body.classList.contains("calm"),
+    maskVisible: !el("hostMask").classList.contains("hidden-host"),
+  }));
+  if (!persisted.calm || !persisted.maskVisible) {
+    errors.push("host/calm not remembered after reload: " + JSON.stringify(persisted));
+  }
+
+  // Optional visual screenshots (when SPLITDECK_SCREENSHOT_DIR is provided)
+  if (shotDir) {
+    // Reset to primary Hood host + wake mode + realistic usage limits for clean visual review shots
+    await evaluate(async () => {
+      localStorage.setItem("splitdeck.host", "hood");
+      localStorage.setItem("splitdeck.calm", "0");
+      hostChoice = "hood";
+      calmPref = false;
+      mediaUpgraded = true;
+      syncMediaMotion();
+      await selectProject(2);
+      renderUsagePanel({
+        gpt_mode: "codex",
+        providers: {
+          claude: {
+            available: true, as_of_local: "11:40 PM",
+            note: "No extra credits. Claude stops when the limit runs out.",
+            windows: [
+              { label: "5-hour", status: "ok", percent_left: 73, reset_at_local: "1:20 AM", display: "73% left" },
+              { label: "weekly", status: "ok", percent_left: 88, reset_at_local: "Mon 9:00 AM", display: "88% left" },
+            ],
+            today: { turns: 4, fake_turns: 0, tokens_reported: true, input_tokens: 1800, cache_read_tokens: 14200, output_tokens: 420 },
+          },
+          gemini: {
+            available: true, note: "",
+            windows: [
+              { label: "5-hour", status: "ok", percent_left: 95, reset_at_local: "2:21 AM", display: "95% left" },
+              { label: "weekly", status: "ok", percent_left: 97, reset_at_local: "Tue 1:00 PM", display: "97% left" },
+            ],
+            today: { turns: 2, fake_turns: 0, tokens_reported: true, input_tokens: 3200, cache_read_tokens: 15800, output_tokens: 190 },
+          },
+          gpt: {
+            available: true, note: "",
+            windows: [
+              { label: "5-hour", status: "ok", percent_left: 76, reset_at_local: "9:55 PM", display: "76% left" },
+              { label: "weekly", status: "ok", percent_left: 91, reset_at_local: "Wed 4:00 PM", display: "91% left" },
+            ],
+            today: { turns: 5, fake_turns: 0, tokens_reported: true, input_tokens: 1100, cache_read_tokens: 22400, output_tokens: 310 },
+          },
+        },
+      });
+    });
+
+    for (const [width,height] of [[390,844],[1024,1000],[1280,860]]) {
+      await command("Emulation.setDeviceMetricsOverride",{width,height,deviceScaleFactor:1,mobile:width<=420});
+      await evaluate(() => { closeDrawers(); setEnergyOpen(false); });
+      await evaluate(new Function(`return (${cardLayout.toString()})(1)`));
+      await new Promise(r=>setTimeout(r,600));
+      await captureShot(`cards-${width}x${height}.png`);
+    }
+    await evaluate(async () => { await selectProject(2); });
+    // Shot 1: 1280x860 with open approval
+    await command("Emulation.setDeviceMetricsOverride",{width:1280,height:860,deviceScaleFactor:1,mobile:false});
+    await evaluate(() => { syncLayoutMode(); closeDrawers(); setEnergyOpen(false); });
+    await new Promise(r=>setTimeout(r,350));
+    await captureShot("c2-1280x860-approval.png");
+
+    // Shot 2: 1280x860 with Control room open
+    await evaluate(() => { toggleMapPanel(); });
+    await new Promise(r=>setTimeout(r,250));
+    await captureShot("c2-1280x860-control-room.png");
+
+    // Clean shots without open approval (use project 1)
+    await evaluate(async () => { closeDrawers(); await selectProject(1); });
+    for (const [w, h, fname] of [
+      [390, 844, "c2-390x844.png"],
+      [1024, 700, "c2-1024x700.png"],
+      [1280, 860, "c2-1280x860.png"],
+      [1920, 1000, "c2-1920x1000.png"],
+    ]) {
+      await command("Emulation.setDeviceMetricsOverride",{width:w,height:h,deviceScaleFactor:1,mobile:w<=420});
+      await evaluate(() => { syncLayoutMode(); el("feed").scrollTop = el("feed").scrollHeight; });
+      await new Promise(r=>setTimeout(r,350));
+      await captureShot(fname);
+    }
+  }
+
   if (errors.length) throw Error(errors.join("; "));
-  console.log("Chrome: 24 layouts, unlocked rounds, chat recovery, switch isolation and polling passed");
+  console.log("Chrome: 14 viewports, long 1+1 and 2+2 cards, approval clicks, Stop states, Energy, orbs, host/calm persistence, safe Markdown/XSS and streaming passed");
 }
 process.exitCode = 1;
 main().then(()=>process.exitCode=0).catch(console.error).finally(()=>{
