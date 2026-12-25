@@ -486,7 +486,7 @@
       returnFocusSeat: null,
       moreOpen: false,
       lastRenderedProjectId: null,
-      lastRenderedSignature: "",
+      roundKey: null,
       panelNodesBySeat: {},
       activeBigAgent: null,
     };
@@ -747,19 +747,20 @@
       return wrap;
     }
 
-    function createPanelNode(panel, panelIdx, isBig) {
-      const refs = { panel };
+    function createPanelNode(seat) {
       const article = document.createElement("article");
-      article.className = "comic-panel" + (panel.solo ? " is-solo" : "") + (isBig ? " is-big" : "");
-      article.dataset.seat = panel.seat;
-      article.dataset.panelIndex = String(panelIdx);
+      article.className = "comic-panel";
+      article.dataset.seat = seat;
+      if (!ctx.shouldUseStill()) {
+        article.classList.add("entering");
+        const finish = () => article.classList.remove("entering");
+        article.onanimationend = article.onanimationcancel = finish;
+      }
       article.setAttribute("tabindex", "0");
       article.setAttribute("role", "button");
-      article.setAttribute("aria-label", `Open ${panel.title} full answer`);
 
       const head = document.createElement("div");
       head.className = "comic-panel-head";
-      head.appendChild(buildNameTag(panel));
       article.appendChild(head);
 
       const body = document.createElement("div");
@@ -768,17 +769,11 @@
       const avatarWrap = document.createElement("div");
       avatarWrap.className = "comic-avatar-wrap";
       const avatar = document.createElement("img");
-      if (panel.seat === "host") {
-        avatar.className = "comic-host-img";
-        avatar.src = hostImage();
-        avatar.alt = "SplitDeck host";
-      } else {
-        avatar.className = "comic-orb-img";
-        const useStill = ctx.shouldUseStill();
-        avatar.src = useStill ? ORB_SRC[panel.seat] : ORB_ANIM[panel.seat];
-        avatar.dataset.still = ORB_SRC[panel.seat];
-        avatar.dataset.anim = ORB_ANIM[panel.seat];
-        avatar.alt = "";
+      avatar.className = seat === "host" ? "comic-host-img" : "comic-orb-img";
+      avatar.alt = seat === "host" ? "SplitDeck host" : "";
+      if (seat !== "host") {
+        avatar.dataset.still = ORB_SRC[seat];
+        avatar.dataset.anim = ORB_ANIM[seat];
       }
       avatarWrap.appendChild(avatar);
       body.appendChild(avatarWrap);
@@ -788,25 +783,77 @@
 
       const say = document.createElement("div");
       say.className = "comic-say";
-      const preview = panel.thinking
-        ? { preview: panel.fullText, lead: panel.fullText, rest: "", truncated: false }
-        : makeShortPreview(panel.fullText, 160);
-      setSayContent(say, preview);
-      bubble.appendChild(say);
-
       const actions = document.createElement("div");
       actions.className = "comic-bubble-actions";
+      bubble.append(say, actions);
+      body.appendChild(bubble);
+      article.appendChild(body);
 
+      const refs = { article, avatar, head, bubble, say, actions };
+      const activate = () => {
+        if (!refs.panel.thinking) openReader(refs.index, article);
+      };
+      article.onclick = activate;
+      article.onkeydown = ev => {
+        if (ev.target === article && (ev.key === "Enter" || ev.key === " ")) {
+          ev.preventDefault();
+          activate();
+        }
+      };
+      return refs;
+    }
+
+    function updatePanel(refs, panel, index, isBig) {
+      const { article, avatar, head, say, actions } = refs;
+      const old = refs.panel;
+      refs.panel = panel;
+      if (refs.index !== index) {
+        refs.index = index;
+        article.dataset.panelIndex = String(index);
+      }
+      article.classList.toggle("is-solo", panel.solo);
+      article.classList.toggle("is-big", isBig);
+      const src = panel.seat === "host" ? hostImage() :
+        (ctx.shouldUseStill() ? avatar.dataset.still : avatar.dataset.anim);
+      if (avatar.getAttribute("src") !== src) avatar.src = src;
+
+      if (!old || old.fullText !== panel.fullText || old.thinking !== panel.thinking) {
+        const preview = panel.thinking
+          ? { preview: panel.fullText, lead: panel.fullText, rest: "", truncated: false }
+          : makeShortPreview(panel.fullText);
+        if (refs.preview?.preview !== preview.preview) setSayContent(say, preview);
+        refs.preview = preview;
+      }
+
+      // Streaming text changes independently of the buttons and model picker.
+      const ai = panel.seat !== "host";
+      const controls = JSON.stringify([
+        panel.title, panel.kind, panel.streaming, panel.thinking, panel.isFake,
+        panel.entries?.length, Boolean(panel.fullText), panel.needsSummariseButton,
+        panel.needsSummariseButton && ctx.isBusy(),
+        ai && ctx.getSeatTagMeta(panel.seat, panel), ai && ctx.getUsagePercent(panel.seat),
+        ai && panel.kind === "error" && ctx.hasModelOverride(panel.seat),
+      ]);
+      if (refs.controls === controls) {
+        if (refs.readAll && refs.readAll.hidden === refs.preview.truncated) refs.readAll.hidden = !refs.preview.truncated;
+        return;
+      }
+      refs.controls = controls;
+      article.setAttribute("aria-label", "Open " + panel.title + " full answer");
+      head.replaceChildren(buildNameTag(panel));
+      actions.replaceChildren();
+      refs.readAll = null;
       if (!panel.thinking) {
         const btnAll = document.createElement("button");
         btnAll.type = "button";
         btnAll.className = "comic-btn";
         btnAll.dataset.readAll = panel.seat;
-        btnAll.hidden = !preview.truncated;
+        refs.readAll = btnAll;
+        btnAll.hidden = !refs.preview.truncated;
         btnAll.textContent = "Read all";
         btnAll.onclick = (ev) => {
           ev.stopPropagation();
-          openReader(panelIdx, article);
+          openReader(refs.index, article);
         };
         actions.appendChild(btnAll);
       }
@@ -863,35 +910,16 @@
         head.appendChild(btnPlay);
       }
 
-      if (actions.childElementCount > 0) {
-        bubble.appendChild(actions);
-      }
-
-      body.appendChild(bubble);
-      article.appendChild(body);
-
-      const activate = () => {
-        if (!panel.thinking) openReader(panelIdx, article);
-      };
-      article.onclick = activate;
-      article.onkeydown = (ev) => {
-        if (ev.target !== article) return;
-        if (ev.key === "Enter" || ev.key === " ") {
-          ev.preventDefault();
-          activate();
-        }
-      };
-
-      return Object.assign(refs, { article, say, actions });
     }
 
     function applyBigGridClass(grid, bigAgent) {
+      if (state.activeBigAgent === bigAgent) return;
       grid.classList.remove("big-claude", "big-gemini", "big-gpt");
       if (bigAgent) grid.classList.add(`big-${bigAgent}`);
       state.activeBigAgent = bigAgent;
     }
 
-    function renderComicPage({ forceRebuild = false } = {}) {
+    function renderComicPage() {
       const grid = $("comicGrid");
       if (!grid) return;
       const appState = ctx.getState();
@@ -911,54 +939,38 @@
       syncComposerTarget();
       syncMoreMenuState();
 
-      // Compute structural signature so streaming deltas NEVER rebuild DOM and jump!
-      const sig = JSON.stringify({
-        pid: proj ? proj.id : null,
-        rIdx: state.roundIndex,
-        total: state.rounds.length,
-        seats: panels.map((p) => [p.seat, p.kind, p.solo, p.isFake, p.streaming, p.thinking, p.needsSummariseButton]),
-        big: bigAgent,
-        host: hostImage(),
-      });
-
-      if (!forceRebuild && sig === state.lastRenderedSignature) {
-        // In-place text update only — zero layout jump!
-        panels.forEach((panel) => {
-          const refs = state.panelNodesBySeat[panel.seat];
-          if (!refs) return;
-          const prev = panel.thinking
-            ? { preview: panel.fullText, lead: panel.fullText, rest: "", truncated: false }
-            : makeShortPreview(panel.fullText, 160);
-          setSayContent(refs.say, prev);
-          const read = refs.actions.querySelector("[data-read-all]");
-          if (read) read.hidden = !prev.truncated;
-          refs.panel = panel;
-        });
-        if (state.readerOpen) renderReaderContent(readerEntries(panels));
-        return;
-      }
-
-      state.lastRenderedSignature = sig;
-      state.panelNodesBySeat = {};
-      applyBigGridClass(grid, bigAgent);
-
-      const frag = document.createDocumentFragment();
-      panels.forEach((panel, idx) => {
-        const isBig = Boolean(bigAgent && panel.seat === bigAgent);
-        const refs = createPanelNode(panel, idx, isBig);
-        state.panelNodesBySeat[panel.seat] = refs;
-        frag.appendChild(refs.article);
-      });
-      grid.classList.toggle("paired", Boolean(state.panelNodesBySeat.claude && state.panelNodesBySeat.gemini));
+      // A live user message and its saved copy share the same ID. Retain each
+      // seat through thinking, streaming, completion and background refreshes.
+      const key = JSON.stringify([proj?.id, round.userMessage?.id ?? round.index]);
       state.artObserver ??= new ResizeObserver(entries => {
         for (const {target} of entries) {
           if (target.classList.contains("comic-panel")) drawPanel(target);
           else drawBubble(target);
         }
       });
-      state.artObserver.disconnect();
-      grid.replaceChildren(frag);
-      for (const node of grid.querySelectorAll(".comic-panel,.comic-bubble")) state.artObserver.observe(node);
+      const nodes = state.panelNodesBySeat;
+      for (const [seat, refs] of Object.entries(nodes)) {
+        if (key !== state.roundKey || !panels.some(p => p.seat === seat)) {
+          state.artObserver.unobserve(refs.article);
+          state.artObserver.unobserve(refs.bubble);
+          refs.article.remove();
+          delete nodes[seat];
+        }
+      }
+      state.roundKey = key;
+      applyBigGridClass(grid, bigAgent);
+      panels.forEach((panel, index) => {
+        let refs = nodes[panel.seat];
+        if (!refs) {
+          refs = nodes[panel.seat] = createPanelNode(panel.seat);
+          // Fixed seat order lets us insert without detaching existing panels.
+          grid.insertBefore(refs.article, grid.children[index] || null);
+          state.artObserver.observe(refs.article);
+          state.artObserver.observe(refs.bubble);
+        }
+        updatePanel(refs, panel, index, panel.seat === bigAgent);
+      });
+      grid.classList.toggle("paired", Boolean(nodes.claude && nodes.gemini));
 
       if (state.readerOpen) {
         renderReaderContent(readerEntries(panels));
@@ -1163,7 +1175,7 @@
       state.roundIndex = next;
       state.pinnedToLatest = state.roundIndex === state.rounds.length - 1;
       closeReader({ restoreFocus: false });
-      renderComicPage({ forceRebuild: true });
+      renderComicPage();
     }
 
     // -------------------------------------------------------------------------
@@ -1220,7 +1232,7 @@
       state.liveTurn.target = target;
       state.pinnedToLatest = true;
       closeReader({ restoreFocus: false });
-      renderComicPage({ forceRebuild: true });
+      renderComicPage();
     }
 
     function onLiveEvent(ev) {
@@ -1234,11 +1246,11 @@
         lt.userMessage = ev.message;
         if (ev.target === "note") ctx.rememberNote(ev.message.id);
         state.pinnedToLatest = true;
-        renderComicPage({ forceRebuild: true });
+        renderComicPage();
       } else if (ev.type === "thinking" && Array.isArray(ev.agents)) {
         lt.agents = ev.agents.slice();
         for (const ag of ev.agents) lt.thinking.add(ag);
-        renderComicPage({ forceRebuild: true });
+        renderComicPage();
       } else if (ev.type === "agent_delta" && ev.agent && ev.delta) {
         const ag = ev.agent;
         lt.thinking.delete(ag);
@@ -1246,14 +1258,14 @@
           lt.streamQueue.push(ag);
         }
         lt.textByAgent[ag] = (lt.textByAgent[ag] || "") + ev.delta;
-        renderComicPage({ forceRebuild: false });
+        renderComicPage();
       } else if (ev.type === "agent_stopped" && ev.agent) {
         const ag = ev.agent;
         lt.thinking.delete(ag);
         lt.done.add(ag);
         lt.stopped.add(ag);
         lt.streamQueue = lt.streamQueue.filter((x) => x !== ag);
-        renderComicPage({ forceRebuild: true });
+        renderComicPage();
       } else if (ev.type === "agent_reply" && ev.agent) {
         const ag = ev.agent;
         lt.thinking.delete(ag);
@@ -1264,24 +1276,24 @@
         } else if (ev.message) {
           lt.errorByAgent[ag] = ev.message;
         }
-        renderComicPage({ forceRebuild: true });
+        renderComicPage();
       } else if (ev.type === "thinking_speaker") {
         lt.speakerThinking = true;
-        renderComicPage({ forceRebuild: true });
+        renderComicPage();
       } else if (ev.type === "speaker_summary") {
         lt.speakerThinking = false;
         if (ev.ok && ev.message) lt.speakerSummary = ev.message;
         else if (ev.message) lt.speakerError = ev.message;
-        renderComicPage({ forceRebuild: true });
+        renderComicPage();
       } else if (ev.type === "done") {
         state.liveTurn = createEmptyLiveTurn();
-        renderComicPage({ forceRebuild: true });
+        renderComicPage();
       }
     }
 
     function finishLiveTurn() {
       state.liveTurn = createEmptyLiveTurn();
-      renderComicPage({ forceRebuild: true });
+      renderComicPage();
     }
 
     function handleKeydown(ev) {
@@ -1394,7 +1406,7 @@
 
     return {
       bindControls,
-      render: (opts) => renderComicPage(opts),
+      render: renderComicPage,
       startLiveTurn,
       onLiveEvent,
       finishLiveTurn,
