@@ -336,12 +336,16 @@
 
     const done = panels.filter(p => !p.thinking && !p.streaming && !["error","stopped"].includes(p.kind)).length;
     const parts = [];
-    if (gate) parts.push(gate.match(/^(?:NOT SAFE|SAFE(?: TO MERGE)?)\b/i)?.[0] || gate.split("\n")[0]);
+    const verdict = gate.match(/^(?:NOT SAFE|SAFE(?: TO MERGE)?)\b/i)?.[0];
+    if (gate) parts.push(verdict ? verdict + "." : gate);
     if (summary) parts.push(summary.content);
     if (round.speakerThinking) parts.push("Writing the summary…");
     if (round.speakerError) parts.push(round.speakerError.content || "Speaker summary failed.");
     parts.push(...notices);
-    if (gate && gate !== parts[0]) parts.push(gate.slice(parts[0].length).replace(/^ — /, "").trim());
+    if (verdict) {
+      const detail = gate.slice(verdict.length).replace(/^[.\s:\u2014-]+/, "");
+      if (detail) parts.push(detail);
+    }
     let kind = gate ? "gate_verdict" : summary ? "speaker_summary" : round.speakerError ? "error" : "notice";
     if (!parts.length && seats.length) {
       kind = "host_prompt";
