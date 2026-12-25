@@ -4,6 +4,12 @@ let busy = false;
 
 const el = (id) => document.getElementById(id);
 
+if ("serviceWorker" in navigator) {
+  window.addEventListener("load", () => {
+    navigator.serviceWorker.register("/sw.js").catch(() => {});
+  });
+}
+
 async function api(path, opts = {}) {
   const res = await fetch(path, {
     headers: { "Content-Type": "application/json" },
@@ -23,6 +29,22 @@ function setBusy(flag, label = "") {
   el("activeWorkerText").textContent = flag ? label || "Working..." : "Idle";
 }
 
+async function loadHealth() {
+  try {
+    const h = await api("/api/health");
+    const badge = el("gptModeBadge");
+    if (h.gpt_mode === "codex") {
+      badge.textContent = "GPT: CODEX";
+      badge.className = "badge live";
+    } else {
+      badge.textContent = "GPT: FAKE";
+      badge.className = "badge fake";
+    }
+  } catch {
+    // ignore
+  }
+}
+
 async function loadProjects() {
   const projects = await api("/api/projects");
   const list = el("projectList");
@@ -34,8 +56,9 @@ async function loadProjects() {
   for (const p of projects) {
     const div = document.createElement("div");
     div.className = "proj-item" + (p.id === currentProjectId ? " active" : "");
+    const gateTag = p.last_gate ? ` · ${p.last_gate.verdict}` : "";
     div.innerHTML = `<div class="proj-name">${escapeHtml(p.name)}</div>
-      <div class="proj-meta">${escapeHtml(p.stage)}${p.last_review_score != null ? ` · ${p.last_review_score}/10` : ""}</div>`;
+      <div class="proj-meta">${escapeHtml(p.stage)}${p.last_review_score != null ? ` · ${p.last_review_score}/10` : ""}${escapeHtml(gateTag)}</div>`;
     div.onclick = () => selectProject(p.id);
     list.appendChild(div);
   }
@@ -51,6 +74,44 @@ async function selectProject(id) {
   await loadProjects();
 }
 
+function renderGateBanner(gate) {
+  const box = el("gateBanner");
+  if (!gate || !gate.reviews || !gate.reviews.length) {
+    box.style.display = "none";
+    box.innerHTML = "";
+    return;
+  }
+  box.style.display = "block";
+  box.className = "gate-banner " + (gate.passed ? "passed" : "failed");
+  const badgeClass = gate.passed ? "badge live" : "badge danger";
+
+  const cols = gate.reviews
+    .map((r) => {
+      const fakePill = r.is_fake ? ` <span class="badge fake">FAKE GPT</span>` : "";
+      const scoreText = r.score != null ? ` · ${r.score}/10` : "";
+      const vClass = r.counts_for_gate ? "live" : "danger";
+      return `<div class="gate-col">
+        <div class="gate-col-head">
+          <span>${escapeHtml(r.agent.toUpperCase())}${fakePill}${escapeHtml(scoreText)}</span>
+          <span class="badge ${vClass}">${escapeHtml(r.verdict)}</span>
+        </div>
+        <div>${escapeHtml(r.reason || r.text || "")}</div>
+      </div>`;
+    })
+    .join("");
+
+  box.innerHTML = `
+    <div class="gate-head">
+      <div>
+        <strong>2-of-2 Merge Gate:</strong>
+        <span class="${badgeClass}">${escapeHtml(gate.verdict)}</span>
+      </div>
+      <span class="hint">${escapeHtml(gate.summary)}</span>
+    </div>
+    <div class="gate-grid">${cols}</div>
+  `;
+}
+
 function renderState() {
   if (!currentState) return;
   const { project, messages, missing_cards, approvals, stats } = currentState;
@@ -64,19 +125,45 @@ function renderState() {
   el("btnPlan").disabled = busy;
   el("btnFix").disabled = busy || !["reviewed", "building", "fixing"].includes(project.stage);
 
+  // Roles + Speaker bar
+  el("rolesBar").style.display = "flex";
+  const roles = project.roles || {};
+  el("rolePlanner").value = roles.planner || "claude";
+  el("roleBuilder").value = roles.builder || "gemini";
+  el("roleChecker1").value = roles.checker_1 || "claude";
+  el("roleChecker2").value = roles.checker_2 || "gpt";
+  el("roleSpeaker").value = project.speaker || "gemini";
+
+  const warnBox = el("roleWarningBox");
+  const warnings = project.role_warnings || [];
+  if (warnings.length) {
+    warnBox.style.display = "inline-block";
+    warnBox.textContent = "⚠ " + warnings.join(" · ");
+  } else {
+    warnBox.style.display = "none";
+    warnBox.textContent = "";
+  }
+
+  // Side-by-side 2-of-2 gate banner
+  renderGateBanner(project.last_gate);
+
   // Feed
   const feed = el("feed");
   feed.innerHTML = "";
   for (const m of messages) {
     const div = document.createElement("div");
-    div.className = `msg ${m.sender} ${m.kind === "error" ? "error" : ""}`;
-    const meta = `${m.sender.toUpperCase()}${m.kind !== "chat" ? " · " + m.kind : ""}${m.model ? " · " + m.model : ""}`;
-    div.innerHTML = `<div class="msg-head"><span>${escapeHtml(meta)}</span><span>#${m.id}</span></div><div>${escapeHtml(m.content)}</div>`;
+    const kindClass = ["error", "speaker_summary", "speaker_error", "gate_verdict"].includes(m.kind) ? m.kind : "";
+    div.className = `msg ${m.sender} ${kindClass}`.trim();
+    const isFake = (m.model || "").toUpperCase() === "FAKE GPT" || (m.content || "").includes("[FAKE GPT]");
+    const meta = `${m.sender.toUpperCase()}${m.kind !== "chat" ? " · " + m.kind : ""}${m.model && !isFake ? " · " + m.model : ""}`;
+    const fakeBadge = isFake ? `<span class="badge fake">FAKE GPT</span>` : "";
+    const speakerBadge = m.kind === "speaker_summary" ? `<span class="badge live">SPEAKER SUMMARY</span>` : "";
+    div.innerHTML = `<div class="msg-head"><span class="msg-badges"><span>${escapeHtml(meta)}</span>${fakeBadge}${speakerBadge}</span><span>#${m.id}</span></div><div>${escapeHtml(m.content)}</div>`;
     feed.appendChild(div);
   }
   feed.scrollTop = feed.scrollHeight;
 
-  // Stats /map panel
+  // Stats /map panel (unchanged for Part B)
   el("savingsPct").textContent = `${stats.context_savings_pct}%`;
   el("deltaChars").textContent = `${stats.delta_chars.toLocaleString()} chars`;
   el("fullChars").textContent = `${stats.full_chars.toLocaleString()} chars`;
@@ -155,8 +242,28 @@ function renderState() {
   }
 }
 
+async function saveRoles() {
+  if (!currentProjectId) return;
+  try {
+    const r = await api(`/api/projects/${currentProjectId}/settings`, {
+      method: "PATCH",
+      body: JSON.stringify({
+        planner: el("rolePlanner").value,
+        builder: el("roleBuilder").value,
+        checker_1: el("roleChecker1").value,
+        checker_2: el("roleChecker2").value,
+        speaker: el("roleSpeaker").value,
+      }),
+    });
+    currentState = r.state;
+    renderState();
+  } catch (e) {
+    alert(e.message);
+  }
+}
+
 async function decideApproval(approvalId, decision) {
-  setBusy(true, decision === "approved" ? "Claude building → Gemini checking..." : "Rejecting...");
+  setBusy(true, decision === "approved" ? "Building → 2-of-2 checking..." : "Rejecting...");
   try {
     const r = await api(`/api/projects/${currentProjectId}/approve/${approvalId}?decision=${decision}`, { method: "POST" });
     currentState = r.state;
@@ -171,7 +278,7 @@ async function decideApproval(approvalId, decision) {
 
 async function triggerPlan() {
   if (!currentProjectId || busy) return;
-  setBusy(true, "Claude planning → Gemini reviewing...");
+  setBusy(true, "Planning → checking...");
   try {
     const r = await api(`/api/projects/${currentProjectId}/plan`, { method: "POST" });
     currentState = r.state;
@@ -186,7 +293,7 @@ async function triggerPlan() {
 
 async function triggerFix() {
   if (!currentProjectId || busy) return;
-  setBusy(true, "Fix Loop (F): Claude fixing → Gemini re-checking...");
+  setBusy(true, "Fix Loop (F): sending all reviews to builder → re-checking...");
   try {
     const r = await api(`/api/projects/${currentProjectId}/fix`, { method: "POST" });
     currentState = r.state;
@@ -213,6 +320,10 @@ el("cancelNew").onclick = () => el("newModal").close();
 el("btnMap").onclick = () => el("layout").classList.toggle("map-hidden");
 el("btnPlan").onclick = triggerPlan;
 el("btnFix").onclick = triggerFix;
+
+for (const id of ["rolePlanner", "roleBuilder", "roleChecker1", "roleChecker2", "roleSpeaker"]) {
+  el(id).onchange = saveRoles;
+}
 
 el("newForm").onsubmit = async (ev) => {
   ev.preventDefault();
@@ -244,7 +355,7 @@ el("chatForm").onsubmit = async (ev) => {
   if (!currentProjectId) return alert("Create or select a project first (/new).");
 
   const target = el("chatTarget").value;
-  setBusy(true, target === "both" ? "Claude + Gemini working in parallel..." : `${target} thinking...`);
+  setBusy(true, target === "all" ? "Asking Claude, Gemini & GPT + Speaker summary..." : `${target} thinking...`);
   try {
     const r = await api(`/api/projects/${currentProjectId}/chat`, {
       method: "POST",
@@ -269,4 +380,5 @@ document.addEventListener("keydown", (ev) => {
   }
 });
 
+loadHealth();
 loadProjects();

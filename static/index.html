@@ -3,7 +3,10 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>SplitDeck · Claude + Gemini Cockpit</title>
+  <meta name="theme-color" content="#0c0d12" />
+  <link rel="manifest" href="/manifest.webmanifest" />
+  <link rel="icon" type="image/png" href="/static/icon-192.png" />
+  <title>SplitDeck · Claude + Gemini + GPT Cockpit</title>
   <style>
     :root {
       --bg: #0c0d12;
@@ -14,6 +17,8 @@
       --muted: #939bb5;
       --orange: #ff6b2b;
       --violet: #8b5cf6;
+      --teal: #10b981;
+      --cyan: #06b6d4;
       --green: #22c55e;
       --amber: #f59e0b;
       --red: #ef4444;
@@ -30,7 +35,7 @@
       padding: 0 18px; background: var(--panel); border-bottom: 1px solid var(--border);
     }
     .brand { display: flex; align-items: center; gap: 10px; font-weight: 700; letter-spacing: 0.4px; }
-    .dot { width: 10px; height: 10px; border-radius: 50%; background: linear-gradient(135deg, var(--orange), var(--violet)); }
+    .dot { width: 10px; height: 10px; border-radius: 50%; background: linear-gradient(135deg, var(--orange), var(--violet), var(--teal)); }
     .top-actions { display: flex; gap: 8px; align-items: center; }
     .badge {
       font-family: var(--mono); font-size: 12px; padding: 4px 8px; border-radius: 6px;
@@ -38,6 +43,8 @@
     }
     .badge.live { color: var(--green); border-color: #1f4d32; }
     .badge.warn { color: var(--amber); border-color: #5c4314; }
+    .badge.danger { color: #fca5a5; border-color: var(--red); background: #2b1316; }
+    .badge.fake { color: #fde68a; border-color: var(--amber); background: #2c210b; font-weight: 700; }
     button {
       background: var(--panel-2); color: var(--text); border: 1px solid var(--border);
       padding: 7px 12px; border-radius: 7px; cursor: pointer; font-weight: 600; font-size: 13px;
@@ -63,11 +70,38 @@
     .proj-name { font-weight: 600; font-size: 14px; }
     .proj-meta { font-family: var(--mono); font-size: 11px; color: var(--muted); margin-top: 2px; }
 
-    main { display: grid; grid-template-rows: auto 1fr auto; height: 100%; overflow: hidden; }
+    main { display: grid; grid-template-rows: auto auto auto 1fr auto; height: 100%; overflow: hidden; }
     .toolbar {
       padding: 10px 16px; border-bottom: 1px solid var(--border); background: #10121a;
       display: flex; flex-wrap: wrap; gap: 8px; align-items: center; justify-content: space-between;
     }
+    .roles-bar {
+      padding: 8px 16px; border-bottom: 1px solid var(--border); background: #121520;
+      display: flex; flex-wrap: wrap; gap: 10px; align-items: center; font-size: 12px;
+    }
+    .roles-bar label { display: flex; align-items: center; gap: 5px; color: var(--muted); font-family: var(--mono); }
+    .roles-bar select {
+      background: var(--bg); color: var(--text); border: 1px solid var(--border);
+      padding: 4px 7px; border-radius: 6px; font-size: 12px;
+    }
+    .warning-banner {
+      padding: 7px 12px; border-radius: 7px; background: #2c210b; border: 1px solid var(--amber);
+      color: #fde68a; font-size: 12px; font-weight: 700;
+    }
+
+    .gate-banner {
+      padding: 10px 16px; border-bottom: 1px solid var(--border); background: #11161d;
+    }
+    .gate-banner.passed { background: #0f1d14; border-bottom-color: #1f4d32; }
+    .gate-banner.failed { background: #1e1215; border-bottom-color: #5c1e24; }
+    .gate-head { display: flex; justify-content: space-between; align-items: center; gap: 10px; margin-bottom: 8px; }
+    .gate-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 10px; }
+    .gate-col {
+      background: var(--panel); border: 1px solid var(--border); border-radius: 8px; padding: 8px 10px;
+      font-size: 12px; white-space: pre-wrap; max-height: 150px; overflow-y: auto;
+    }
+    .gate-col-head { display: flex; justify-content: space-between; font-family: var(--mono); font-weight: 700; margin-bottom: 5px; }
+
     .feed { padding: 16px; overflow-y: auto; display: flex; flex-direction: column; gap: 12px; }
     .msg {
       background: var(--panel); border: 1px solid var(--border); border-radius: 10px; padding: 12px 14px;
@@ -75,12 +109,16 @@
     }
     .msg.claude { border-left: 3px solid var(--orange); }
     .msg.gemini { border-left: 3px solid var(--violet); }
+    .msg.gpt { border-left: 3px solid var(--teal); }
     .msg.zilla { border-left: 3px solid var(--green); background: #121a18; }
-    .msg.error { border-left: 3px solid var(--red); background: #1e1215; }
+    .msg.speaker_summary { border-left: 3px solid var(--cyan); background: #0f1a22; border-color: #1e4254; }
+    .msg.gate_verdict { border-left: 3px solid var(--amber); background: #171510; }
+    .msg.error, .msg.speaker_error { border-left: 3px solid var(--red); background: #1e1215; }
     .msg-head {
-      display: flex; justify-content: space-between; margin-bottom: 6px;
-      font-family: var(--mono); font-size: 11px; color: var(--muted);
+      display: flex; justify-content: space-between; align-items: center; margin-bottom: 6px;
+      font-family: var(--mono); font-size: 11px; color: var(--muted); gap: 8px;
     }
+    .msg-badges { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
 
     .card {
       background: #1b1710; border: 1px solid var(--amber); border-radius: 10px; padding: 12px; margin-bottom: 10px;
@@ -127,8 +165,9 @@
   <header>
     <div class="brand">
       <div class="dot"></div>
-      <span>SPLITDECK · Claude + Gemini</span>
+      <span>SPLITDECK · Claude + Gemini + GPT</span>
       <span id="stageBadge" class="badge">no project</span>
+      <span id="gptModeBadge" class="badge fake">GPT: FAKE</span>
     </div>
     <div class="top-actions">
       <span class="hint">Keys: <b>F</b> fix loop · <b>/new</b> · <b>/map</b></span>
@@ -150,23 +189,67 @@
           <div id="projFolder" class="hint"></div>
         </div>
         <div style="display:flex; gap:8px;">
-          <button id="btnPlan" disabled>1. Plan + Gemini Check</button>
+          <button id="btnPlan" disabled>1. Plan + Check</button>
           <button id="btnFix" disabled>Fix Loop (F)</button>
         </div>
       </div>
 
+      <div id="rolesBar" class="roles-bar" style="display:none;">
+        <label>Planner
+          <select id="rolePlanner">
+            <option value="claude">Claude</option>
+            <option value="gemini">Gemini</option>
+            <option value="gpt">GPT</option>
+          </select>
+        </label>
+        <label>Builder
+          <select id="roleBuilder">
+            <option value="claude">Claude</option>
+            <option value="gemini">Gemini</option>
+            <option value="gpt">GPT</option>
+          </select>
+        </label>
+        <label>Checker 1
+          <select id="roleChecker1">
+            <option value="claude">Claude</option>
+            <option value="gemini">Gemini</option>
+            <option value="gpt">GPT</option>
+            <option value="none">None</option>
+          </select>
+        </label>
+        <label>Checker 2
+          <select id="roleChecker2">
+            <option value="claude">Claude</option>
+            <option value="gemini">Gemini</option>
+            <option value="gpt">GPT</option>
+            <option value="none">None</option>
+          </select>
+        </label>
+        <label>Speaker
+          <select id="roleSpeaker">
+            <option value="claude">Claude</option>
+            <option value="gemini">Gemini</option>
+            <option value="gpt">GPT</option>
+          </select>
+        </label>
+        <div id="roleWarningBox" class="warning-banner" style="display:none;"></div>
+      </div>
+
+      <div id="gateBanner" class="gate-banner" style="display:none;"></div>
+
       <div id="feed" class="feed">
-        <div class="msg">Welcome to <b>SplitDeck (Claude + Gemini)</b>. Click <b>+ /new</b> (or type <code>/new</code>) to start a project with zero setup tokens.</div>
+        <div class="msg">Welcome to <b>SplitDeck (Claude + Gemini + GPT)</b>. Click <b>+ /new</b> (or type <code>/new</code>) to start a project with zero setup tokens. Messages with no <code>@name</code> go to all three AIs, then your Speaker writes a short summary.</div>
       </div>
 
       <form id="chatForm" class="composer">
         <select id="chatTarget" title="Who should respond?">
+          <option value="all" selected>@all (all 3 + speaker)</option>
           <option value="claude">@claude</option>
           <option value="gemini">@gemini</option>
-          <option value="both">@both (parallel)</option>
-          <option value="note">Note only (0 tokens)</option>
+          <option value="gpt">@gpt</option>
+          <option value="note">@note (0 tokens)</option>
         </select>
-        <input id="chatInput" type="text" placeholder="Message Claude/Gemini, or type /new or /map..." autocomplete="off" />
+        <input id="chatInput" type="text" placeholder="Message all 3 AIs, or start with @claude / @gemini / @gpt / @note, or /new /map..." autocomplete="off" />
         <button type="submit" class="primary">Send</button>
       </form>
     </main>
@@ -210,13 +293,13 @@
       <h2 style="margin:0 0 6px;">/new Project (0 tokens)</h2>
       <div class="hint">Scripted setup: name, project folder, optional extra folders, and brief.</div>
       <label>1. Project Name</label>
-      <input id="newName" required placeholder="e.g. Neon Synth Landing Page" />
+      <input id="newName" required placeholder="e.g. Lotus Lane Bakery" />
       <label>2. Project Folder (agents stay strictly inside)</label>
-      <input id="newFolder" required placeholder="e.g. C:\ai-stack\splitdeck-demo\neon-synth" />
+      <input id="newFolder" required placeholder="e.g. C:\ai-stack\splitdeck-demo\lotus-lane-bakery" />
       <label>3. Extra Read-Only Folders (optional, comma-separated)</label>
       <input id="newExtras" placeholder="Leave blank if none" />
       <label>Project Brief</label>
-      <textarea id="newBrief" rows="4" required placeholder="What should Claude and Gemini build together?"></textarea>
+      <textarea id="newBrief" rows="4" required placeholder="What should Claude, Gemini, and GPT work on together?"></textarea>
       <div style="display:flex; gap:8px; justify-content:flex-end; margin-top:14px;">
         <button type="button" id="cancelNew">Cancel</button>
         <button type="submit" class="primary">Create Project</button>
