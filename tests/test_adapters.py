@@ -262,3 +262,25 @@ def test_merge_gate_agree_disagree_missing_verdict_and_fake_gpt_block():
     )
     assert g_fake_demo["passed"] is True
     assert g_fake_demo["verdict"] == "SAFE TO MERGE"
+
+
+def test_parse_verdict_requires_last_non_empty_line():
+    assert parse_verdict("Notes\nSAFE TO MERGE\n\n   \n") == "SAFE TO MERGE"
+    assert parse_verdict("Issues\nNOT SAFE\n  ") == "NOT SAFE"
+    assert parse_verdict("") == "MISSING_VERDICT"
+    assert parse_verdict("   \n\n") == "MISSING_VERDICT"
+
+    # Verdict NOT on the last non-empty line MUST return MISSING_VERDICT!
+    assert parse_verdict("SAFE TO MERGE\nWait, found a bug on line 40!") == "MISSING_VERDICT"
+    assert parse_verdict("NOT SAFE\nActually maybe ignore that.") == "MISSING_VERDICT"
+    assert parse_verdict("Line 1: SAFE TO MERGE\nSCORE: 9/10") == "MISSING_VERDICT"
+
+    # And evaluate_merge_gate must fail closed when verdict is not on the last non-empty line
+    g = evaluate_merge_gate(
+        [
+            {"agent": "claude", "ok": True, "text": "Clean.\nSAFE TO MERGE", "is_fake": False, "score": 9},
+            {"agent": "gpt", "ok": True, "text": "SAFE TO MERGE\nHold on, check auth.py", "is_fake": False, "score": 7},
+        ]
+    )
+    assert g["passed"] is False
+    assert g["reviews"][1]["verdict"] == "MISSING_VERDICT"

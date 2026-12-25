@@ -151,15 +151,17 @@ def extract_score(text: str) -> int | None:
 def parse_verdict(text: str) -> str:
     """
     Fail-closed verdict parser.
-    Looks for an exact standalone line of `SAFE TO MERGE` or `NOT SAFE` (checking from the bottom up).
-    Returns 'SAFE TO MERGE', 'NOT SAFE', or 'MISSING_VERDICT'.
+    Accepts `SAFE TO MERGE` or `NOT SAFE` ONLY if it is the exact last non-empty line.
+    Otherwise returns 'MISSING_VERDICT'.
     """
-    for line in reversed((text or "").splitlines()):
-        stripped = line.strip()
-        if stripped == "SAFE TO MERGE":
-            return "SAFE TO MERGE"
-        if stripped == "NOT SAFE":
-            return "NOT SAFE"
+    non_empty = [line.strip() for line in (text or "").splitlines() if line.strip()]
+    if not non_empty:
+        return "MISSING_VERDICT"
+    last_line = non_empty[-1]
+    if last_line == "SAFE TO MERGE":
+        return "SAFE TO MERGE"
+    if last_line == "NOT SAFE":
+        return "NOT SAFE"
     return "MISSING_VERDICT"
 
 
