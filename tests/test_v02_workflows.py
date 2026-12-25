@@ -296,13 +296,13 @@ def test_two_of_two_gate_disagree_and_missing_verdict_fail_closed(tmp_path: Path
 
 
 def test_all_chat_default_no_mention_speaker_summary_and_failure_resilience(tmp_path: Path):
-    # 1. Message with NO @name goes to all 3, then speaker writes summary as its own step
+    # 1. @all goes to all 3, then speaker writes summary as its own step
     db = Database(tmp_path / "chat1.db")
     runner, adapters = _make_demo_runner(gpt_mode="fake", use_real_fake_gpt_adapter=True)
     client = TestClient(create_app(db=db, runner=runner, gpt_mode="fake"))
     pid = client.post("/api/projects", json={"name": "Team Chat", "folder": str(tmp_path / "c1"), "brief": "Chat"}).json()["id"]
 
-    r = client.post(f"/api/projects/{pid}/chat", json={"text": "What theme should we pick?"})
+    r = client.post(f"/api/projects/{pid}/chat", json={"text": "What theme should we pick?", "target": "all"})
     assert r.status_code == 200
     body = r.json()
     assert body["target"] == "all"
@@ -326,7 +326,7 @@ def test_all_chat_default_no_mention_speaker_summary_and_failure_resilience(tmp_
     client2 = TestClient(create_app(db=db2, runner=runner2, gpt_mode="fake"))
     pid2 = client2.post("/api/projects", json={"name": "Partial Chat", "folder": str(tmp_path / "c2"), "brief": "Chat"}).json()["id"]
 
-    r2 = client2.post(f"/api/projects/{pid2}/chat", json={"text": "Give me ideas"})
+    r2 = client2.post(f"/api/projects/{pid2}/chat", json={"text": "Give me ideas", "target": "all"})
     assert r2.status_code == 200
     b2 = r2.json()
     assert b2["ok"] is True
@@ -343,7 +343,7 @@ def test_all_chat_default_no_mention_speaker_summary_and_failure_resilience(tmp_
     client3 = TestClient(create_app(db=db3, runner=runner3, gpt_mode="fake"))
     pid3 = client3.post("/api/projects", json={"name": "Speaker Fail", "folder": str(tmp_path / "c3"), "brief": "Chat"}).json()["id"]
 
-    r3 = client3.post(f"/api/projects/{pid3}/chat", json={"text": "Thoughts?"})
+    r3 = client3.post(f"/api/projects/{pid3}/chat", json={"text": "Thoughts?", "target": "all"})
     assert r3.status_code == 200
     b3 = r3.json()
     assert b3["ok"] is True

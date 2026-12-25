@@ -1,6 +1,9 @@
 from __future__ import annotations
 
+from contextlib import asynccontextmanager
+import hashlib
 import json
+import os
 import queue
 import threading
 import time
@@ -13,12 +16,16 @@ from fastapi.responses import FileResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
-from app.adapters import check_adapter_guards, get_gpt_mode
+from app.adapters import AdapterResult, check_adapter_guards, get_gpt_mode
+from app.chat_sessions import ChatSessionPool
 from app.db import Database
 from app.protocol import (
+    DEFAULT_CHAT_TARGET,
+    DEFAULT_SPEAKER,
     VALID_AGENTS,
     VALID_CHECKER_VALUES,
     build_delta_prompt,
+    build_recap_prompt,
     choose_model,
     enabled_checkers,
     evaluate_merge_gate,
@@ -40,7 +47,34 @@ from app.runners import (
 from app.speaker import run_speaker_summary
 from app.usage import CliUsageProvider, UsageProvider, parse_claude_rate_limit_event
 
-STATIC_DIR = Path(__file__).resolve().parent.parent / "static"
+APP_ROOT = Path(__file__).resolve().parent.parent
+STATIC_DIR = APP_ROOT / "static"
+
+
+def compute_code_version(root: Path | None = None) -> str:
+    """
+    Computes a deterministic hash over SplitDeck's backend (`app/*.py`) and frontend (`static/*`) files.
+    Calculated ONCE when the server starts so the launcher can detect stale servers reliably.
+    """
+    base = root or APP_ROOT
+    h = hashlib.sha256()
+    targets: list[Path] = []
+    app_dir = base / "app"
+    if app_dir.is_dir():
+        targets.extend(sorted(p for p in app_dir.rglob("*.py") if "__pycache__" not in p.parts and p.is_file()))
+    static_dir = base / "static"
+    if static_dir.is_dir():
+        targets.extend(sorted(p for p in static_dir.rglob("*") if p.is_file()))
+    for path in targets:
+        rel = path.relative_to(base).as_posix()
+        h.update(rel.encode("utf-8"))
+        h.update(b"\0")
+        try:
+            h.update(path.read_bytes())
+        except OSError:
+            continue
+        h.update(b"\0")
+    return h.hexdigest()[:16]
 
 
 class ProjectCreate(BaseModel):
@@ -58,11 +92,14 @@ class ProjectSettingsUpdate(BaseModel):
     checker_1: str | None = None
     checker_2: str | None = None
     speaker: str | None = None
+    auto_summary: bool | None = None
+    last_chat_target: str | None = None
 
 
 class ChatInput(BaseModel):
     text: str = Field(..., min_length=1)
-    target: str = Field(default="all", pattern="^(claude|gemini|gpt|all|both|note)$")
+    target: str | None = Field(default=None, pattern="^(claude|gemini|gpt|all|both|note)$")
+    use_tools: bool = False
 
 
 class MissingAnswer(BaseModel):
@@ -82,18 +119,36 @@ def create_app(
     allow_fake_gpt_gate: bool = False,
     max_changed_file_chars: int | None = None,
     usage_provider: UsageProvider | None = None,
+    chat_pool: ChatSessionPool | None = None,
 ) -> FastAPI:
-    app = FastAPI(title="SplitDeck (Claude + Gemini + GPT)", version="0.2.0")
+    # Computed ONCE at server startup so a running old server never claims to match edited code on disk.
+    server_code_version = compute_code_version()
     store = db or Database()
     effective_gpt_mode = get_gpt_mode(gpt_mode)
     agent_runner: AgentRunner = runner or CliAgentRunner(gpt_mode=effective_gpt_mode)
     quota_provider: UsageProvider = usage_provider or CliUsageProvider()
 
+    # Keep persistent chat processes only when real runner is active or caller explicitly passes a chat_pool.
+    persistent_pool: ChatSessionPool | None = (
+        chat_pool if chat_pool is not None else (ChatSessionPool(gpt_mode=effective_gpt_mode) if runner is None else None)
+    )
+    custom_chat_pool_injected = chat_pool is not None
+
+    @asynccontextmanager
+    async def lifespan(_app: FastAPI):
+        try:
+            yield
+        finally:
+            if persistent_pool is not None:
+                persistent_pool.close_all()
+
+    app = FastAPI(title="SplitDeck (Claude + Gemini + GPT)", version="0.3.0", lifespan=lifespan)
+
     # In-memory per-project lock (never persisted to SQLite, so restart always starts unlocked).
     round_lock = threading.Lock()
     active_rounds: dict[int, dict[str, Any]] = {}
 
-    def acquire_project_round(project_id: int, action: str, waiting_on: list[str] | None = None) -> None:
+    def acquire_project_round(project_id: int, action: str, waiting_on: list[str] | None = None) -> threading.Event:
         with round_lock:
             existing = active_rounds.get(project_id)
             if existing is not None:
@@ -105,11 +160,14 @@ def create_app(
                         f"(waiting on: {who}). Please wait for it to finish before sending again."
                     ),
                 )
+            cancel_ev = threading.Event()
             active_rounds[project_id] = {
                 "action": action,
                 "waiting_on": list(waiting_on or []),
                 "started_at": time.time(),
+                "cancel_event": cancel_ev,
             }
+            return cancel_ev
 
     def update_project_round(project_id: int, waiting_on: list[str]) -> None:
         with round_lock:
@@ -123,7 +181,13 @@ def create_app(
     def get_active_round(project_id: int) -> dict[str, Any] | None:
         with round_lock:
             cur = active_rounds.get(project_id)
-            return dict(cur) if cur else None
+            if not cur:
+                return None
+            return {k: v for k, v in cur.items() if k != "cancel_event"}
+
+    def has_any_active_round() -> bool:
+        with round_lock:
+            return bool(active_rounds)
 
     if STATIC_DIR.is_dir():
         app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
@@ -194,6 +258,7 @@ def create_app(
         seen_up_to: int | None = None,
         delta_chars: int | None = None,
         full_chars: int | None = None,
+        content_prefix: str = "",
     ) -> dict[str, Any]:
         pid = proj["id"]
         state = store.get_agent_state(pid, agent)
@@ -202,6 +267,7 @@ def create_app(
         f_chars = len(prompt) if full_chars is None else full_chars
 
         store.update_project(pid, active_agent=agent, active_model=model)
+        t0 = time.perf_counter()
         try:
             res = _invoke_runner(
                 agent=agent,
@@ -214,6 +280,8 @@ def create_app(
             )
         finally:
             store.update_project(pid, active_agent="", active_model="")
+        elapsed_ms = max(1, int((time.perf_counter() - t0) * 1000))
+        total_ms = res.duration_ms or elapsed_ms
 
         is_fake = bool(getattr(res, "is_fake", False))
         effective_model = "FAKE GPT" if is_fake else (res.model or model)
@@ -233,7 +301,7 @@ def create_app(
             input_tokens=res.input_tokens,
             cache_read_tokens=res.cache_read_tokens,
             output_tokens=res.output_tokens,
-            duration_ms=res.duration_ms,
+            duration_ms=total_ms,
             ok=res.ok,
             error=res.error,
         )
@@ -260,10 +328,18 @@ def create_app(
                 "error": res.error or "unknown error",
             }
 
-        formatted = _format_reply_text(res.text, is_fake)
-        msg = store.add_message(pid, agent, formatted, kind=phase, model=effective_model)
+        formatted = f"{content_prefix}{_format_reply_text(res.text, is_fake)}"
+        msg = store.add_message(
+            pid,
+            agent,
+            formatted,
+            kind=phase,
+            model=effective_model,
+            first_word_ms=total_ms,
+            total_ms=total_ms,
+        )
         if advance_cursor:
-            # Advance cursor ONLY to the newest message that was actually in this AI's prompt,
+            # Advance WORK cursor ONLY to the newest message that was actually in this AI's prompt,
             # never to its own newly-saved msg["id"] (which would skip parallel replies saved while it worked).
             new_seen = max(state["last_seen_msg_id"], seen_up_to) if seen_up_to is not None else state["last_seen_msg_id"]
             store.set_agent_state(pid, agent, last_seen_msg_id=new_seen, cli_session_id=res.session_id)
@@ -295,18 +371,33 @@ def create_app(
         extra_instruction: str = "",
         hint_text: str = "",
     ) -> dict[str, Any]:
+        """
+        Work turns (plan, review_plan, build, review_build, fix).
+        Always uses the isolated one-shot CLI runner (NEVER the open chat pool) and its own work cursor/session.
+        If the agent has no work session_id to resume (first work turn or Gemini), sends a 12k-capped DB recap
+        including its own earlier answers and recent chat so work never forgets what was discussed!
+        """
         pid = proj["id"]
         all_msgs = store.get_messages(pid)
         state = store.get_agent_state(pid, agent)
         seen_up_to = max((m["id"] for m in all_msgs), default=state["last_seen_msg_id"])
-        prompt, delta_chars, full_chars = build_delta_prompt(
-            agent=agent,
-            phase=phase,
-            project=proj,
-            all_messages=all_msgs,
-            last_seen_msg_id=state["last_seen_msg_id"],
-            extra_instruction=extra_instruction,
-        )
+        if not state["cli_session_id"]:
+            prompt, delta_chars, full_chars = build_recap_prompt(
+                agent=agent,
+                phase=phase,
+                project=proj,
+                all_messages=all_msgs,
+                extra_instruction=extra_instruction,
+            )
+        else:
+            prompt, delta_chars, full_chars = build_delta_prompt(
+                agent=agent,
+                phase=phase,
+                project=proj,
+                all_messages=all_msgs,
+                last_seen_msg_id=state["last_seen_msg_id"],
+                extra_instruction=extra_instruction,
+            )
         return execute_custom_turn(
             proj=proj,
             agent=agent,
@@ -319,6 +410,302 @@ def create_app(
             delta_chars=delta_chars,
             full_chars=full_chars,
         )
+
+    def execute_chat_turn(
+        proj: dict[str, Any],
+        agent: str,
+        hint_text: str = "",
+        *,
+        use_tools: bool = False,
+        on_delta: Callable[[str], None] | None = None,
+        cancel_event: threading.Event | None = None,
+    ) -> dict[str, Any]:
+        """
+        Read-only chat turn with its own `chat_last_seen_msg_id` & `chat_session_id` (separate from work turns).
+        Uses the kept-open ChatSessionPool when `use_tools=False` and available; falls back cleanly to one-shot.
+        """
+        pid = proj["id"]
+        all_msgs = store.get_messages(pid)
+        state = store.get_agent_state(pid, agent)
+        chat_seen = state["chat_last_seen_msg_id"]
+        chat_sess = state["chat_session_id"]
+        seen_up_to = max((m["id"] for m in all_msgs), default=chat_seen)
+        model = choose_model(agent, "chat", hint_text or proj["brief"])
+
+        if cancel_event and cancel_event.is_set():
+            return {"ok": False, "stopped": True, "agent": agent, "message": None, "text": "", "error": "stopped", "is_fake": False}
+
+        can_use_pool = (
+            not use_tools
+            and persistent_pool is not None
+            and (agent != "gpt" or effective_gpt_mode == "codex" or custom_chat_pool_injected)
+        )
+
+        if can_use_pool and persistent_pool is not None:
+            char_box = {"delta": 0, "full": 0}
+
+            def _build_chat_prompt(needs_recap: bool) -> str:
+                if needs_recap:
+                    p, d_c, f_c = build_recap_prompt(
+                        agent=agent,
+                        phase="chat",
+                        project=proj,
+                        all_messages=all_msgs,
+                        quick_chat_no_tools=True,
+                    )
+                else:
+                    p, d_c, f_c = build_delta_prompt(
+                        agent=agent,
+                        phase="chat",
+                        project=proj,
+                        all_messages=all_msgs,
+                        last_seen_msg_id=chat_seen,
+                        quick_chat_no_tools=True,
+                    )
+                char_box["delta"] = d_c
+                char_box["full"] = f_c
+                return p
+
+            def _fallback_one_shot(recap_prompt: str) -> AdapterResult:
+                fb = _invoke_runner(
+                    agent=agent,
+                    prompt=recap_prompt,
+                    model=model,
+                    proj=proj,
+                    allow_edits=False,
+                    session_id="",
+                    phase="chat",
+                )
+                return AdapterResult(
+                    ok=fb.ok,
+                    text=fb.text,
+                    model=fb.model or model,
+                    usage={
+                        "input_tokens": fb.input_tokens,
+                        "cache_read_tokens": fb.cache_read_tokens,
+                        "output_tokens": fb.output_tokens,
+                    },
+                    session_id=fb.session_id,
+                    duration_ms=fb.duration_ms,
+                    error=fb.error,
+                    is_fake=fb.is_fake,
+                    rate_limit_info=fb.rate_limit_info,
+                )
+
+            store.update_project(pid, active_agent=agent, active_model=model)
+            try:
+                cres = persistent_pool.send_chat(
+                    project_id=pid,
+                    agent=agent,
+                    model=model,
+                    prompt_builder=_build_chat_prompt,
+                    work_dir=proj["folder"],
+                    extra_dirs=proj["extra_folders"],
+                    project_folder=proj["folder"],
+                    on_delta=on_delta,
+                    cancel_event=cancel_event,
+                    fallback_fn=_fallback_one_shot,
+                )
+            finally:
+                store.update_project(pid, active_agent="", active_model="")
+
+            effective_model = "FAKE GPT" if cres.is_fake else (cres.model or model)
+            if cres.stopped or (cancel_event and cancel_event.is_set()):
+                store.log_turn(
+                    project_id=pid,
+                    agent=agent,
+                    model=effective_model,
+                    phase="chat",
+                    delta_chars=char_box["delta"],
+                    full_chars=char_box["full"],
+                    duration_ms=cres.total_ms,
+                    ok=False,
+                    error="stopped",
+                )
+                return {"ok": False, "stopped": True, "agent": agent, "message": None, "text": "", "error": "stopped", "is_fake": cres.is_fake}
+
+            if agent == "claude" and isinstance(cres.rate_limit_info, dict) and not cres.is_fake:
+                store.save_provider_limit("claude", cres.rate_limit_info)
+
+            store.log_turn(
+                project_id=pid,
+                agent=agent,
+                model=effective_model,
+                phase="chat",
+                delta_chars=char_box["delta"],
+                full_chars=char_box["full"],
+                input_tokens=int((cres.usage or {}).get("input_tokens") or 0),
+                cache_read_tokens=int((cres.usage or {}).get("cache_read_tokens") or 0),
+                output_tokens=int((cres.usage or {}).get("output_tokens") or 0),
+                duration_ms=cres.total_ms,
+                ok=cres.ok,
+                error=cres.error,
+            )
+
+            if not cres.ok:
+                msg = store.add_message(
+                    pid,
+                    "system",
+                    f"{agent.upper()} did not answer (chat): {cres.error or 'unknown error'}",
+                    kind="error",
+                    model=effective_model,
+                )
+                return {
+                    "ok": False,
+                    "stopped": False,
+                    "agent": agent,
+                    "message": msg,
+                    "text": "",
+                    "missing": [],
+                    "is_fake": cres.is_fake,
+                    "error": cres.error or "unknown error",
+                }
+
+            formatted = _format_reply_text(cres.text, cres.is_fake)
+            msg = store.add_message(
+                pid,
+                agent,
+                formatted,
+                kind="chat",
+                model=effective_model,
+                first_word_ms=cres.first_word_ms,
+                total_ms=cres.total_ms,
+            )
+            new_chat_seen = max(chat_seen, seen_up_to)
+            store.set_agent_state(pid, agent, chat_last_seen_msg_id=new_chat_seen, chat_session_id=cres.session_id)
+            new_missing = []
+            for q in extract_missing_questions(formatted):
+                card = store.add_missing_card(pid, agent, q)
+                if card:
+                    new_missing.append(card)
+            return {
+                "ok": True,
+                "stopped": False,
+                "agent": agent,
+                "message": msg,
+                "text": formatted,
+                "missing": new_missing,
+                "is_fake": cres.is_fake,
+                "error": "",
+            }
+
+        # One-shot read-only chat path (`use_tools=True`, FakeGPT, or test runner without persistent pool)
+        if not chat_sess:
+            prompt, delta_chars, full_chars = build_recap_prompt(
+                agent=agent,
+                phase="chat",
+                project=proj,
+                all_messages=all_msgs,
+                quick_chat_no_tools=not use_tools,
+            )
+        else:
+            prompt, delta_chars, full_chars = build_delta_prompt(
+                agent=agent,
+                phase="chat",
+                project=proj,
+                all_messages=all_msgs,
+                last_seen_msg_id=chat_seen,
+                quick_chat_no_tools=not use_tools,
+            )
+
+        store.update_project(pid, active_agent=agent, active_model=model)
+        t0 = time.perf_counter()
+        try:
+            res = _invoke_runner(
+                agent=agent,
+                prompt=prompt,
+                model=model,
+                proj=proj,
+                allow_edits=False,
+                session_id=chat_sess,
+                phase="chat",
+            )
+        finally:
+            store.update_project(pid, active_agent="", active_model="")
+        elapsed_ms = max(1, int((time.perf_counter() - t0) * 1000))
+        total_ms = res.duration_ms or elapsed_ms
+        is_fake = bool(getattr(res, "is_fake", False))
+        effective_model = "FAKE GPT" if is_fake else (res.model or model)
+
+        if cancel_event and cancel_event.is_set():
+            store.log_turn(
+                project_id=pid,
+                agent=agent,
+                model=effective_model,
+                phase="chat",
+                delta_chars=delta_chars,
+                full_chars=full_chars,
+                duration_ms=total_ms,
+                ok=False,
+                error="stopped",
+            )
+            return {"ok": False, "stopped": True, "agent": agent, "message": None, "text": "", "error": "stopped", "is_fake": is_fake}
+
+        rl_info = getattr(res, "rate_limit_info", None)
+        if agent == "claude" and isinstance(rl_info, dict) and not is_fake:
+            store.save_provider_limit("claude", rl_info)
+
+        store.log_turn(
+            project_id=pid,
+            agent=agent,
+            model=effective_model,
+            phase="chat",
+            delta_chars=delta_chars,
+            full_chars=full_chars,
+            input_tokens=res.input_tokens,
+            cache_read_tokens=res.cache_read_tokens,
+            output_tokens=res.output_tokens,
+            duration_ms=total_ms,
+            ok=res.ok,
+            error=res.error,
+        )
+
+        if not res.ok:
+            msg = store.add_message(
+                pid,
+                "system",
+                f"{agent.upper()} did not answer (chat): {res.error or 'unknown error'}",
+                kind="error",
+                model=effective_model,
+            )
+            return {
+                "ok": False,
+                "stopped": False,
+                "agent": agent,
+                "message": msg,
+                "text": "",
+                "missing": [],
+                "is_fake": is_fake,
+                "error": res.error or "unknown error",
+            }
+
+        formatted = _format_reply_text(res.text, is_fake)
+        msg = store.add_message(
+            pid,
+            agent,
+            formatted,
+            kind="chat",
+            model=effective_model,
+            first_word_ms=total_ms,
+            total_ms=total_ms,
+        )
+        new_chat_seen = max(chat_seen, seen_up_to)
+        store.set_agent_state(pid, agent, chat_last_seen_msg_id=new_chat_seen, chat_session_id=res.session_id)
+        new_missing = []
+        for q in extract_missing_questions(formatted):
+            card = store.add_missing_card(pid, agent, q)
+            if card:
+                new_missing.append(card)
+        return {
+            "ok": True,
+            "stopped": False,
+            "agent": agent,
+            "message": msg,
+            "text": formatted,
+            "missing": new_missing,
+            "is_fake": is_fake,
+            "error": "",
+        }
 
     def run_build_checkers(
         proj: dict[str, Any],
@@ -396,7 +783,10 @@ def create_app(
         return {
             "status": "ok",
             "app": "splitdeck",
-            "version": "0.2.0",
+            "version": "0.3.0",
+            "code_version": server_code_version,
+            "pid": os.getpid(),
+            "busy": has_any_active_round(),
             "gpt_mode": effective_gpt_mode,
         }
 
@@ -451,6 +841,7 @@ def create_app(
             ("checker_1", "role_checker_1", VALID_CHECKER_VALUES),
             ("checker_2", "role_checker_2", VALID_CHECKER_VALUES),
             ("speaker", "speaker", VALID_AGENTS),
+            ("last_chat_target", "last_chat_target", ("claude", "gemini", "gpt", "all")),
         ):
             val = getattr(body, field_name)
             if val is not None:
@@ -458,9 +849,104 @@ def create_app(
                 if clean not in allowed:
                     raise HTTPException(status_code=400, detail=f"Invalid {field_name}: {val}")
                 updates[col_name] = clean
+        if body.auto_summary is not None:
+            updates["auto_summary"] = 1 if body.auto_summary else 0
         if updates:
             store.update_project(project_id, **updates)
         return {"state": project_state(project_id), "ok": True}
+
+    @app.post("/api/projects/{project_id}/warm")
+    def warm_project_chat(project_id: int) -> dict[str, Any]:
+        """Pre-warms ONLY the project's chosen quick-chat AI without sending any message or using tokens."""
+        proj = require_project(project_id)
+        if get_active_round(project_id) is not None or persistent_pool is None:
+            return {"ok": True, "warmed": False}
+        chosen = (proj.get("last_chat_target") or DEFAULT_CHAT_TARGET).strip().lower()
+        if chosen not in VALID_AGENTS:
+            return {"ok": True, "warmed": False}
+        model = choose_model(chosen, "chat", "hi")
+        threading.Thread(
+            target=persistent_pool.warm,
+            args=(project_id, chosen, model),
+            daemon=True,
+        ).start()
+        return {"ok": True, "warmed": True, "agent": chosen}
+
+    @app.post("/api/projects/{project_id}/stop")
+    def stop_project_round(project_id: int) -> dict[str, Any]:
+        """Stops the currently running chat answer for this project cleanly and unlocks once cancelled."""
+        require_project(project_id)
+        had_round = False
+        with round_lock:
+            cur = active_rounds.get(project_id)
+            if cur is not None:
+                had_round = True
+                ev = cur.get("cancel_event")
+                if isinstance(ev, threading.Event):
+                    ev.set()
+        if persistent_pool is not None:
+            persistent_pool.reset(project_id)
+        return {"ok": True, "stopped": had_round}
+
+    @app.post("/api/projects/{project_id}/summarise")
+    def summarise_project_chat(project_id: int) -> dict[str, Any]:
+        """Manual Summarise button: runs a clean standalone speaker summary of the latest chat round."""
+        proj = require_project(project_id)
+        speaker = (proj.get("speaker") or DEFAULT_SPEAKER).strip().lower()
+        acquire_project_round(project_id, "summarise", [f"{speaker} (speaker)"])
+
+        def work() -> dict[str, Any]:
+            msgs = store.get_messages(project_id)
+            user_q = proj["brief"]
+            latest_user_idx = -1
+            for idx in range(len(msgs) - 1, -1, -1):
+                if msgs[idx]["sender"] == "zilla" and msgs[idx]["kind"] == "chat":
+                    user_q = msgs[idx]["content"]
+                    latest_user_idx = idx
+                    break
+            tail = msgs[latest_user_idx + 1 :] if latest_user_idx >= 0 else msgs[-6:]
+            replies: list[dict[str, Any]] = []
+            for m in tail:
+                if m["sender"] in VALID_AGENTS and m["kind"] == "chat":
+                    replies.append(
+                        {
+                            "agent": m["sender"],
+                            "ok": True,
+                            "text": m["content"],
+                            "is_fake": "FAKE GPT" in (m.get("model") or "").upper(),
+                        }
+                    )
+            if not replies:
+                # Fall back to the most recent chat reply from each AI
+                seen_agents: set[str] = set()
+                for m in reversed(msgs):
+                    if m["sender"] in VALID_AGENTS and m["kind"] == "chat" and m["sender"] not in seen_agents:
+                        seen_agents.add(m["sender"])
+                        replies.append(
+                            {
+                                "agent": m["sender"],
+                                "ok": True,
+                                "text": m["content"],
+                                "is_fake": "FAKE GPT" in (m.get("model") or "").upper(),
+                            }
+                        )
+                replies.reverse()
+
+            speaker_res = run_speaker_summary(
+                store=store,
+                execute_custom_turn=execute_custom_turn,
+                project=proj,
+                user_question=user_q,
+                replies=replies,
+            )
+            return {
+                "ok": bool(speaker_res.get("ok")),
+                "speaker": speaker_res.get("speaker", speaker),
+                "message": speaker_res.get("message"),
+                "error": speaker_res.get("error", ""),
+            }
+
+        return finish_round(project_id, work)
 
     @app.get("/api/projects/{project_id}")
     def project_state(project_id: int) -> dict[str, Any]:
@@ -637,11 +1123,20 @@ def create_app(
 
         return finish_round(project_id, work)
 
+    def _resolve_and_remember_chat_target(proj: dict[str, Any], text: str, explicit_target: str | None) -> tuple[str, str]:
+        fallback = explicit_target if explicit_target is not None else (proj.get("last_chat_target") or DEFAULT_CHAT_TARGET)
+        target, clean_text = parse_chat_target(text, explicit_target=fallback)
+        if target in ("claude", "gemini", "gpt", "all") and target != proj.get("last_chat_target"):
+            store.update_project(proj["id"], last_chat_target=target)
+            proj["last_chat_target"] = target
+        return target, clean_text
+
     # --- Live Streaming Chat (NDJSON) — detached worker thread finishes and saves even if window closes ---
     @app.post("/api/projects/{project_id}/chat/stream")
     def post_chat_stream(project_id: int, body: ChatInput) -> StreamingResponse:
         proj = require_project(project_id)
-        target, clean_text = parse_chat_target(body.text, explicit_target=body.target)
+        target, clean_text = _resolve_and_remember_chat_target(proj, body.text, body.target)
+        use_tools = bool(body.use_tools)
 
         if target == "note":
             targets: list[str] = []
@@ -666,27 +1161,54 @@ def create_app(
             remaining = list(targets)
             replies: list[dict[str, Any]] = []
 
+            def _make_delta_cb(ag_name: str) -> Callable[[str], None]:
+                def _cb(chunk: str) -> None:
+                    if chunk and not cancel_ev.is_set():
+                        emit({"type": "agent_delta", "agent": ag_name, "delta": chunk})
+                return _cb
+
+            def _emit_turn_result(ag_name: str, res: dict[str, Any]) -> None:
+                if res.get("stopped"):
+                    emit({"type": "agent_stopped", "agent": ag_name})
+                else:
+                    emit(
+                        {
+                            "type": "agent_reply",
+                            "agent": ag_name,
+                            "ok": res["ok"],
+                            "message": res["message"],
+                            "error": res.get("error", ""),
+                        }
+                    )
+
             if len(targets) == 1:
                 ag = targets[0]
                 try:
-                    res = execute_agent_turn(proj, ag, "chat", allow_edits=False, hint_text=clean_text)
+                    res = execute_chat_turn(
+                        proj,
+                        ag,
+                        hint_text=clean_text,
+                        use_tools=use_tools,
+                        on_delta=_make_delta_cb(ag),
+                        cancel_event=cancel_ev,
+                    )
                 except Exception as exc:
                     msg = store.add_message(project_id, "system", f"{ag.upper()} did not answer (chat): {exc}", kind="error")
-                    res = {"ok": False, "agent": ag, "message": msg, "text": "", "error": str(exc), "is_fake": False}
+                    res = {"ok": False, "stopped": False, "agent": ag, "message": msg, "text": "", "error": str(exc), "is_fake": False}
                 replies.append(res)
-                emit(
-                    {
-                        "type": "agent_reply",
-                        "agent": ag,
-                        "ok": res["ok"],
-                        "message": res["message"],
-                        "error": res.get("error", ""),
-                    }
-                )
+                _emit_turn_result(ag, res)
             else:
                 with ThreadPoolExecutor(max_workers=len(targets)) as pool:
                     fut_map = {
-                        pool.submit(execute_agent_turn, proj, ag, "chat", False, "", clean_text): ag
+                        pool.submit(
+                            execute_chat_turn,
+                            proj,
+                            ag,
+                            clean_text,
+                            use_tools=use_tools,
+                            on_delta=_make_delta_cb(ag),
+                            cancel_event=cancel_ev,
+                        ): ag
                         for ag in targets
                     }
                     for fut in as_completed(fut_map):
@@ -700,24 +1222,17 @@ def create_app(
                                 f"{ag.upper()} did not answer (chat): {exc}",
                                 kind="error",
                             )
-                            res = {"ok": False, "agent": ag, "message": msg, "text": "", "error": str(exc), "is_fake": False}
+                            res = {"ok": False, "stopped": False, "agent": ag, "message": msg, "text": "", "error": str(exc), "is_fake": False}
                         replies.append(res)
                         if ag in remaining:
                             remaining.remove(ag)
                             update_project_round(project_id, list(remaining))
-                        emit(
-                            {
-                                "type": "agent_reply",
-                                "agent": ag,
-                                "ok": res["ok"],
-                                "message": res["message"],
-                                "error": res.get("error", ""),
-                            }
-                        )
+                        _emit_turn_result(ag, res)
 
+            was_stopped = cancel_ev.is_set() or any(r.get("stopped") for r in replies)
             speaker_ok = True
-            failed_agents = [r["agent"] for r in replies if not r["ok"]]
-            if target == "all":
+            failed_agents = [r["agent"] for r in replies if not r["ok"] and not r.get("stopped")]
+            if target == "all" and not was_stopped:
                 if failed_agents:
                     missing_list = ", ".join(a.upper() for a in failed_agents)
                     notice_msg = store.add_message(
@@ -728,31 +1243,35 @@ def create_app(
                     )
                     emit({"type": "notice", "message": notice_msg})
 
-                speaker = (proj.get("speaker") or "gemini").strip().lower()
-                update_project_round(project_id, [f"{speaker} (speaker)"])
-                emit({"type": "thinking_speaker", "speaker": speaker})
-                speaker_res = run_speaker_summary(
-                    store=store,
-                    execute_custom_turn=execute_custom_turn,
-                    project=proj,
-                    user_question=clean_text,
-                    replies=replies,
-                )
-                speaker_ok = bool(speaker_res.get("ok"))
-                emit(
-                    {
-                        "type": "speaker_summary",
-                        "ok": speaker_ok,
-                        "speaker": speaker_res.get("speaker", speaker),
-                        "message": speaker_res.get("message"),
-                        "error": speaker_res.get("error", ""),
-                    }
-                )
+                if bool(proj.get("auto_summary", 1)):
+                    speaker = (proj.get("speaker") or DEFAULT_SPEAKER).strip().lower()
+                    update_project_round(project_id, [f"{speaker} (speaker)"])
+                    emit({"type": "thinking_speaker", "speaker": speaker})
+                    speaker_res = run_speaker_summary(
+                        store=store,
+                        execute_custom_turn=execute_custom_turn,
+                        project=proj,
+                        user_question=clean_text,
+                        replies=replies,
+                    )
+                    speaker_ok = bool(speaker_res.get("ok"))
+                    emit(
+                        {
+                            "type": "speaker_summary",
+                            "ok": speaker_ok,
+                            "speaker": speaker_res.get("speaker", speaker),
+                            "message": speaker_res.get("message"),
+                            "error": speaker_res.get("error", ""),
+                        }
+                    )
 
-            any_ok = any(r["ok"] for r in replies) if target == "all" else all(r["ok"] for r in replies)
+            any_ok = (not was_stopped) and (
+                any(r["ok"] for r in replies) if target == "all" else all(r["ok"] for r in replies)
+            )
             return {
                 "type": "done",
                 "ok": any_ok,
+                "stopped": was_stopped,
                 "target": target,
                 "failed_agents": failed_agents,
                 "speaker_ok": speaker_ok,
@@ -764,7 +1283,7 @@ def create_app(
             finally:
                 ev_queue.put(None)
 
-        acquire_project_round(project_id, "chat", targets or ["note"])
+        cancel_ev = acquire_project_round(project_id, "chat", targets or ["note"])
         try:
             user_msg = store.add_message(project_id, "zilla", body.text.strip(), kind="chat")
             threading.Thread(target=worker, daemon=True).start()
@@ -781,13 +1300,14 @@ def create_app(
 
         return StreamingResponse(event_stream(), media_type="application/x-ndjson")
 
-    # --- Direct Chat / Parallel (@claude, @gemini, @gpt, @all, @both, @note; no @name -> @all) ---
+    # --- Direct Chat / Parallel (Quick mode default = last chosen AI, starts at GPT; @all / @both / @note supported) ---
     @app.post("/api/projects/{project_id}/chat")
     def post_chat(project_id: int, body: ChatInput) -> dict[str, Any]:
         proj = require_project(project_id)
-        target, clean_text = parse_chat_target(body.text, explicit_target=body.target)
+        target, clean_text = _resolve_and_remember_chat_target(proj, body.text, body.target)
+        use_tools = bool(body.use_tools)
         wait_list = list(VALID_AGENTS) if target == "all" else (["claude", "gemini"] if target == "both" else [target])
-        acquire_project_round(project_id, "chat", wait_list)
+        cancel_ev = acquire_project_round(project_id, "chat", wait_list)
 
         def work() -> dict[str, Any]:
             store.add_message(project_id, "zilla", body.text.strip(), kind="chat")
@@ -798,8 +1318,8 @@ def create_app(
             if target == "both":
                 # Backwards-compatible v0.1 parallel turn for Claude + Gemini
                 with ThreadPoolExecutor(max_workers=2) as pool:
-                    f_c = pool.submit(execute_agent_turn, proj, "claude", "chat", False, "", clean_text)
-                    f_g = pool.submit(execute_agent_turn, proj, "gemini", "chat", False, "", clean_text)
+                    f_c = pool.submit(execute_chat_turn, proj, "claude", clean_text, use_tools=use_tools, cancel_event=cancel_ev)
+                    f_g = pool.submit(execute_chat_turn, proj, "gemini", clean_text, use_tools=use_tools, cancel_event=cancel_ev)
                     r_c, r_g = f_c.result(), f_g.result()
                 return {"ok": r_c["ok"] and r_g["ok"], "target": "both"}
 
@@ -808,7 +1328,7 @@ def create_app(
                 replies: list[dict[str, Any]] = []
                 with ThreadPoolExecutor(max_workers=3) as pool:
                     futs = [
-                        (ag, pool.submit(execute_agent_turn, proj, ag, "chat", False, "", clean_text))
+                        (ag, pool.submit(execute_chat_turn, proj, ag, clean_text, use_tools=use_tools, cancel_event=cancel_ev))
                         for ag in VALID_AGENTS
                     ]
                     for ag, fut in futs:
@@ -821,36 +1341,42 @@ def create_app(
                                 f"{ag.upper()} did not answer (chat): {exc}",
                                 kind="error",
                             )
-                            replies.append({"ok": False, "agent": ag, "message": msg, "text": "", "error": str(exc), "is_fake": False})
+                            replies.append({"ok": False, "stopped": False, "agent": ag, "message": msg, "text": "", "error": str(exc), "is_fake": False})
 
-                failed_agents = [r["agent"] for r in replies if not r["ok"]]
-                if failed_agents:
-                    missing_list = ", ".join(a.upper() for a in failed_agents)
-                    store.add_message(
-                        project_id,
-                        "system",
-                        f"Did not answer on @all: {missing_list}. Other answers are shown above.",
-                        kind="notice",
-                    )
+                was_stopped = cancel_ev.is_set() or any(r.get("stopped") for r in replies)
+                failed_agents = [r["agent"] for r in replies if not r["ok"] and not r.get("stopped")]
+                speaker_ok = True
+                if not was_stopped:
+                    if failed_agents:
+                        missing_list = ", ".join(a.upper() for a in failed_agents)
+                        store.add_message(
+                            project_id,
+                            "system",
+                            f"Did not answer on @all: {missing_list}. Other answers are shown above.",
+                            kind="notice",
+                        )
 
-                # Separate speaker summary step (non-fatal if speaker fails)
-                speaker_res = run_speaker_summary(
-                    store=store,
-                    execute_custom_turn=execute_custom_turn,
-                    project=proj,
-                    user_question=clean_text,
-                    replies=replies,
-                )
-                any_ok = any(r["ok"] for r in replies)
+                    if bool(proj.get("auto_summary", 1)):
+                        # Separate speaker summary step (non-fatal if speaker fails)
+                        speaker_res = run_speaker_summary(
+                            store=store,
+                            execute_custom_turn=execute_custom_turn,
+                            project=proj,
+                            user_question=clean_text,
+                            replies=replies,
+                        )
+                        speaker_ok = bool(speaker_res.get("ok"))
+                any_ok = (not was_stopped) and any(r["ok"] for r in replies)
                 return {
                     "ok": any_ok,
+                    "stopped": was_stopped,
                     "target": "all",
                     "failed_agents": failed_agents,
-                    "speaker_ok": bool(speaker_res.get("ok")),
+                    "speaker_ok": speaker_ok,
                 }
 
-            res = execute_agent_turn(proj, target, "chat", allow_edits=False, hint_text=clean_text)
-            return {"ok": res["ok"], "target": target}
+            res = execute_chat_turn(proj, target, hint_text=clean_text, use_tools=use_tools, cancel_event=cancel_ev)
+            return {"ok": res["ok"], "stopped": bool(res.get("stopped")), "target": target}
 
         return finish_round(project_id, work)
 

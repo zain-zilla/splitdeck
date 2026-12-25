@@ -402,6 +402,29 @@ def parse_claude_rate_limit_event(
     }
 
 
+RATE_LIMIT_ERROR_RE = re.compile(
+    r"(rate[\s_-]*limit|usage[\s_-]*limit|limit[\s_-]*reached|out[\s_-]*of[\s_-]*credits|quota|too many requests|\b429\b)",
+    re.I,
+)
+
+
+def is_claude_limit_exhausted(
+    event_payload: dict[str, Any] | None,
+    *,
+    now_epoch: float | None = None,
+) -> bool:
+    """Returns True if Claude's last passive rate_limit_event shows an active (non-expired) window at 0% left."""
+    parsed = parse_claude_rate_limit_event(event_payload, now_epoch=now_epoch)
+    for win in parsed.get("windows") or []:
+        if win.get("status") == "ok" and win.get("percent_left") == 0:
+            return True
+    return False
+
+
+def is_rate_limit_error(error_text: str) -> bool:
+    return bool(RATE_LIMIT_ERROR_RE.search(error_text or ""))
+
+
 class UsageProvider(Protocol):
     def get_gemini_limits(self) -> dict[str, Any]: ...
     def get_gpt_limits(self) -> dict[str, Any]: ...

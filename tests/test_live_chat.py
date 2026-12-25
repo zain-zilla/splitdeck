@@ -193,7 +193,7 @@ def test_closing_window_mid_round_lets_round_finish_saves_answers_and_unlocks(tm
 
     # Client opens stream, reads ONLY the first event (user_message), then closes the window immediately!
     got_first = False
-    with client.stream("POST", f"/api/projects/{pid}/chat/stream", json={"text": "Answer while I close tab"}) as resp:
+    with client.stream("POST", f"/api/projects/{pid}/chat/stream", json={"text": "Answer while I close tab", "target": "all"}) as resp:
         assert resp.status_code == 200
         for line in resp.iter_lines():
             if line.strip():
