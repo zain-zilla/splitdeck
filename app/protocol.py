@@ -29,7 +29,14 @@ DEFAULT_V02_ROLES: dict[str, str] = {
     "checker_1": "claude",
     "checker_2": "gpt",
 }
-DEFAULT_SPEAKER = "gemini"
+DEFAULT_SPEAKER = "claude"
+LEGACY_DEFAULT_SPEAKER = "gemini"
+DEFAULT_CHAT_TARGET = "gpt"
+RECAP_MAX_CHARS = 12_000
+QUICK_CHAT_NO_TOOLS_RULE = (
+    "4. Quick chat has no web or file tools. If you need to read a file or check the web "
+    "to answer accurately, say so clearly instead of guessing.\n"
+)
 
 LEGACY_V01_ROLES: dict[str, str] = {
     "planner": "claude",
@@ -292,22 +299,14 @@ def format_messages(messages: list[dict[str, Any]]) -> str:
     return "\n\n".join(lines)
 
 
-def build_delta_prompt(
+def _build_role_rules(
     agent: str,
     phase: str,
     project: dict[str, Any],
-    all_messages: list[dict[str, Any]],
-    last_seen_msg_id: int,
     extra_instruction: str = "",
-) -> tuple[str, int, int]:
-    """
-    Builds a delta-only prompt containing ONLY messages this agent has not seen yet.
-    Returns (prompt_text, delta_chars, full_history_chars) so savings are measured honestly.
-    """
-    unseen = [m for m in all_messages if m["id"] > last_seen_msg_id and m["sender"] != agent]
-    delta_block = format_messages(unseen) if unseen else "(No new messages since your last turn.)"
-    full_block = format_messages(all_messages)
-
+    *,
+    quick_chat_no_tools: bool = False,
+) -> str:
     role_rules = (
         f"You are {agent.upper()} working inside SplitDeck with Zilla and the other AIs (Claude, Gemini, GPT).\n"
         f"Project: {project['name']}\n"
@@ -318,6 +317,8 @@ def build_delta_prompt(
         "2. Never read, print, or touch .env files, passwords, or API keys.\n"
         "3. Keep answers concise, structured, and plain English.\n"
     )
+    if quick_chat_no_tools:
+        role_rules += QUICK_CHAT_NO_TOOLS_RULE
 
     if phase == "plan":
         role_rules += (
@@ -354,6 +355,103 @@ def build_delta_prompt(
 
     if extra_instruction:
         role_rules += f"\nEXTRA CONTEXT:\n{extra_instruction.strip()}\n"
+    return role_rules
+
+
+def _history_messages(all_messages: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Filters out stopped/incomplete or transient error notices so they are never treated as finished answers."""
+    return [m for m in all_messages if m.get("kind") not in ("stopped", "speaker_error")]
+
+
+def build_recap_prompt(
+    agent: str,
+    phase: str,
+    project: dict[str, Any],
+    all_messages: list[dict[str, Any]],
+    extra_instruction: str = "",
+    *,
+    max_chars: int = RECAP_MAX_CHARS,
+    quick_chat_no_tools: bool = False,
+) -> tuple[str, int, int]:
+    """
+    Builds a fresh-session recap prompt from the database INCLUDING this AI's own earlier answers.
+    Keeps newest messages first up to `max_chars` (~12,000 chars) and explicitly notes if older messages were omitted.
+    """
+    valid = _history_messages(all_messages)
+    full_block = format_messages(valid)
+
+    kept_reversed: list[str] = []
+    used = 0
+    omitted_any = False
+
+    for m in reversed(valid):
+        entry = format_messages([m])
+        sep = 2 if kept_reversed else 0
+        if used + sep + len(entry) <= max_chars:
+            kept_reversed.append(entry)
+            used += sep + len(entry)
+        else:
+            if not kept_reversed and max_chars > 60:
+                kept_reversed.append(entry[-max_chars:])
+            omitted_any = True
+            break
+
+    kept = list(reversed(kept_reversed))
+    recap_body = "\n\n".join(kept) if kept else "(No prior messages yet.)"
+    if omitted_any:
+        recap_body = (
+            f"(Older messages were omitted to stay within the {max_chars:,}-character recap limit.)\n\n"
+            + recap_body
+        )
+
+    role_rules = _build_role_rules(
+        agent,
+        phase,
+        project,
+        extra_instruction=extra_instruction,
+        quick_chat_no_tools=quick_chat_no_tools,
+    )
+    prompt = (
+        f"{role_rules}\n"
+        f"===== CONVERSATION RECAP (recent history, newest kept) =====\n"
+        f"{recap_body}\n"
+        f"===== END RECAP =====\n"
+    )
+    full_prompt_equivalent = (
+        f"{role_rules}\n"
+        f"===== FULL HISTORY =====\n"
+        f"{full_block}\n"
+        f"===== END FULL HISTORY =====\n"
+    )
+    return prompt, len(prompt), len(full_prompt_equivalent)
+
+
+def build_delta_prompt(
+    agent: str,
+    phase: str,
+    project: dict[str, Any],
+    all_messages: list[dict[str, Any]],
+    last_seen_msg_id: int,
+    extra_instruction: str = "",
+    *,
+    quick_chat_no_tools: bool = False,
+) -> tuple[str, int, int]:
+    """
+    Builds a delta-only prompt containing ONLY messages this agent has not seen yet.
+    Returns (prompt_text, delta_chars, full_history_chars) so savings are measured honestly.
+    """
+    valid = _history_messages(all_messages)
+    unseen = [m for m in valid if m["id"] > last_seen_msg_id and m["sender"] != agent]
+    delta_block = format_messages(unseen) if unseen else "(No new messages since your last turn.)"
+    full_block = format_messages(valid)
+
+    role_rules = _build_role_rules(
+        agent,
+        phase,
+        project,
+        extra_instruction=extra_instruction,
+        quick_chat_no_tools=quick_chat_no_tools,
+    )
 
     prompt = (
         f"{role_rules}\n"

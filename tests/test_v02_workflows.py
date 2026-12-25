@@ -313,10 +313,10 @@ def test_all_chat_default_no_mention_speaker_summary_and_failure_resilience(tmp_
     assert {"zilla", "claude", "gemini", "gpt"}.issubset(chat_senders)
     summaries = [m for m in msgs if m["kind"] == "speaker_summary"]
     assert len(summaries) == 1
-    assert summaries[0]["sender"] == "gemini"
+    assert summaries[0]["sender"] == "claude"
     assert "nothing decided yet" in summaries[0]["content"]
     # Verify speaker prompt explicitly instructs never inventing a decision
-    sp_calls = [c for c in adapters["gemini"].calls if c["role"] == "speaker_summary"]
+    sp_calls = [c for c in adapters["claude"].calls if c["role"] == "speaker_summary"]
     assert len(sp_calls) == 1
     assert "nothing decided yet" in sp_calls[0]["prompt"]
 

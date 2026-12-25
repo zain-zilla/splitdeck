@@ -4,7 +4,7 @@ import sqlite3
 from pathlib import Path
 
 from app.db import Database
-from app.protocol import DEFAULT_SPEAKER, DEFAULT_V02_ROLES, LEGACY_V01_ROLES, SELF_CHECK_WARNING
+from app.protocol import DEFAULT_SPEAKER, DEFAULT_V02_ROLES, LEGACY_DEFAULT_SPEAKER, LEGACY_V01_ROLES, SELF_CHECK_WARNING
 
 
 def _create_v01_db(db_path: Path) -> None:
@@ -97,11 +97,11 @@ def test_v01_migration_creates_dated_backup_preserves_roles_and_adds_gpt_cursor(
     assert db.last_backup_path.exists()
     assert db.last_backup_path.name.startswith("splitdeck.db.bak-")
 
-    # 2. Existing v0.1 project keeps its exact v0.1 roles (claude builds, gemini checks, checker_2 = none)
+    # 2. Existing v0.1 project keeps its exact v0.1 roles and legacy speaker ('gemini')
     old_proj = db.get_project(1)
     assert old_proj is not None
     assert old_proj["roles"] == LEGACY_V01_ROLES
-    assert old_proj["speaker"] == DEFAULT_SPEAKER
+    assert old_proj["speaker"] == LEGACY_DEFAULT_SPEAKER
     assert old_proj["role_warnings"] == []
 
     # 3. Existing cursors untouched; gpt cursor backfilled at 0
@@ -114,10 +114,10 @@ def test_v01_migration_creates_dated_backup_preserves_roles_and_adds_gpt_cursor(
     db2 = Database(db_path)
     assert db2.last_backup_path is None
 
-    # 5. New projects get the new v0.2 defaults (planner=claude, builder=gemini, checker_1=claude, checker_2=gpt, speaker=gemini)
+    # 5. New projects get the new defaults (planner=claude, builder=gemini, checker_1=claude, checker_2=gpt, speaker=claude)
     new_proj = db2.create_project("Fresh v0.2 Project", str(tmp_path / "fresh"), [], "Build a demo")
     assert new_proj["roles"] == DEFAULT_V02_ROLES
-    assert new_proj["speaker"] == "gemini"
+    assert new_proj["speaker"] == DEFAULT_SPEAKER
     assert new_proj["role_warnings"] == []
     assert db2.get_agent_state(new_proj["id"], "gpt")["last_seen_msg_id"] == 0
 

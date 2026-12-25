@@ -9,8 +9,10 @@ from pathlib import Path
 from typing import Any, Iterator
 
 from app.protocol import (
+    DEFAULT_CHAT_TARGET,
     DEFAULT_SPEAKER,
     DEFAULT_V02_ROLES,
+    LEGACY_DEFAULT_SPEAKER,
     LEGACY_V01_ROLES,
     VALID_AGENTS,
     VALID_CHECKER_VALUES,
@@ -78,8 +80,16 @@ class Database:
                 "speaker",
                 "last_gate_json",
                 "baseline_manifest_json",
+                "last_chat_target",
+                "auto_summary",
             }
             if not required_cols.issubset(cols):
+                return True
+            msg_cols = {row[1] for row in conn.execute("PRAGMA table_info(messages)").fetchall()}
+            if not {"first_word_ms", "total_ms"}.issubset(msg_cols):
+                return True
+            ag_cols = {row[1] for row in conn.execute("PRAGMA table_info(agent_state)").fetchall()}
+            if not {"chat_last_seen_msg_id", "chat_session_id"}.issubset(ag_cols):
                 return True
             missing_gpt = conn.execute(
                 """
@@ -115,9 +125,11 @@ class Database:
                     role_builder TEXT NOT NULL DEFAULT 'gemini',
                     role_checker_1 TEXT NOT NULL DEFAULT 'claude',
                     role_checker_2 TEXT NOT NULL DEFAULT 'gpt',
-                    speaker TEXT NOT NULL DEFAULT 'gemini',
+                    speaker TEXT NOT NULL DEFAULT 'claude',
                     last_gate_json TEXT NOT NULL DEFAULT '',
                     baseline_manifest_json TEXT NOT NULL DEFAULT '',
+                    last_chat_target TEXT NOT NULL DEFAULT 'gpt',
+                    auto_summary INTEGER NOT NULL DEFAULT 1,
                     created_at TEXT NOT NULL
                 );
 
@@ -128,6 +140,8 @@ class Database:
                     kind TEXT NOT NULL DEFAULT 'chat',
                     model TEXT NOT NULL DEFAULT '',
                     content TEXT NOT NULL,
+                    first_word_ms INTEGER,
+                    total_ms INTEGER,
                     created_at TEXT NOT NULL
                 );
 
@@ -136,6 +150,8 @@ class Database:
                     agent TEXT NOT NULL,
                     last_seen_msg_id INTEGER NOT NULL DEFAULT 0,
                     cli_session_id TEXT NOT NULL DEFAULT '',
+                    chat_last_seen_msg_id INTEGER NOT NULL DEFAULT 0,
+                    chat_session_id TEXT NOT NULL DEFAULT '',
                     PRIMARY KEY (project_id, agent)
                 );
 
@@ -184,20 +200,35 @@ class Database:
                 """
             )
 
-            # Idempotent v0.1 -> v0.2 migration: existing v0.1 projects keep v0.1 roles.
+            # Idempotent migrations: existing projects keep their existing roles and speaker!
             cols = {row[1] for row in conn.execute("PRAGMA table_info(projects)").fetchall()}
             legacy_additions = [
                 ("role_planner", f"TEXT NOT NULL DEFAULT '{LEGACY_V01_ROLES['planner']}'"),
                 ("role_builder", f"TEXT NOT NULL DEFAULT '{LEGACY_V01_ROLES['builder']}'"),
                 ("role_checker_1", f"TEXT NOT NULL DEFAULT '{LEGACY_V01_ROLES['checker_1']}'"),
                 ("role_checker_2", f"TEXT NOT NULL DEFAULT '{LEGACY_V01_ROLES['checker_2']}'"),
-                ("speaker", f"TEXT NOT NULL DEFAULT '{DEFAULT_SPEAKER}'"),
+                ("speaker", f"TEXT NOT NULL DEFAULT '{LEGACY_DEFAULT_SPEAKER}'"),
                 ("last_gate_json", "TEXT NOT NULL DEFAULT ''"),
                 ("baseline_manifest_json", "TEXT NOT NULL DEFAULT ''"),
+                ("last_chat_target", f"TEXT NOT NULL DEFAULT '{DEFAULT_CHAT_TARGET}'"),
+                ("auto_summary", "INTEGER NOT NULL DEFAULT 1"),
             ]
             for col_name, col_def in legacy_additions:
                 if col_name not in cols:
                     conn.execute(f"ALTER TABLE projects ADD COLUMN {col_name} {col_def}")
+
+            msg_cols = {row[1] for row in conn.execute("PRAGMA table_info(messages)").fetchall()}
+            for col_name, col_def in (("first_word_ms", "INTEGER"), ("total_ms", "INTEGER")):
+                if col_name not in msg_cols:
+                    conn.execute(f"ALTER TABLE messages ADD COLUMN {col_name} {col_def}")
+
+            ag_cols = {row[1] for row in conn.execute("PRAGMA table_info(agent_state)").fetchall()}
+            for col_name, col_def in (
+                ("chat_last_seen_msg_id", "INTEGER NOT NULL DEFAULT 0"),
+                ("chat_session_id", "TEXT NOT NULL DEFAULT ''"),
+            ):
+                if col_name not in ag_cols:
+                    conn.execute(f"ALTER TABLE agent_state ADD COLUMN {col_name} {col_def}")
 
             # Backfill per-model delta cursors for all 3 seats without altering existing cursors.
             proj_ids = [int(r[0]) for r in conn.execute("SELECT id FROM projects").fetchall()]
@@ -305,6 +336,8 @@ class Database:
             "speaker",
             "last_gate_json",
             "baseline_manifest_json",
+            "last_chat_target",
+            "auto_summary",
         }
         cols = [k for k in fields if k in allowed]
         if not cols:
@@ -349,15 +382,17 @@ class Database:
         content: str,
         kind: str = "chat",
         model: str = "",
+        first_word_ms: int | None = None,
+        total_ms: int | None = None,
     ) -> dict[str, Any]:
         now = utc_now()
         with self.connect() as conn:
             cur = conn.execute(
                 """
-                INSERT INTO messages (project_id, sender, kind, model, content, created_at)
-                VALUES (?, ?, ?, ?, ?, ?)
+                INSERT INTO messages (project_id, sender, kind, model, content, first_word_ms, total_ms, created_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?)
                 """,
-                (project_id, sender, kind, model, content, now),
+                (project_id, sender, kind, model, content, first_word_ms, total_ms, now),
             )
             mid = int(cur.lastrowid)
             row = conn.execute("SELECT * FROM messages WHERE id = ?", (mid,)).fetchone()
@@ -378,7 +413,14 @@ class Database:
                 (project_id, agent),
             ).fetchone()
         if not row:
-            return {"project_id": project_id, "agent": agent, "last_seen_msg_id": 0, "cli_session_id": ""}
+            return {
+                "project_id": project_id,
+                "agent": agent,
+                "last_seen_msg_id": 0,
+                "cli_session_id": "",
+                "chat_last_seen_msg_id": 0,
+                "chat_session_id": "",
+            }
         return dict(row)
 
     def set_agent_state(
@@ -387,20 +429,30 @@ class Database:
         agent: str,
         last_seen_msg_id: int | None = None,
         cli_session_id: str | None = None,
+        *,
+        chat_last_seen_msg_id: int | None = None,
+        chat_session_id: str | None = None,
     ) -> None:
         current = self.get_agent_state(project_id, agent)
         new_seen = current["last_seen_msg_id"] if last_seen_msg_id is None else last_seen_msg_id
         new_sess = current["cli_session_id"] if cli_session_id is None else cli_session_id
+        new_chat_seen = current["chat_last_seen_msg_id"] if chat_last_seen_msg_id is None else chat_last_seen_msg_id
+        new_chat_sess = current["chat_session_id"] if chat_session_id is None else chat_session_id
         with self.connect() as conn:
             conn.execute(
                 """
-                INSERT INTO agent_state (project_id, agent, last_seen_msg_id, cli_session_id)
-                VALUES (?, ?, ?, ?)
+                INSERT INTO agent_state (
+                    project_id, agent, last_seen_msg_id, cli_session_id,
+                    chat_last_seen_msg_id, chat_session_id
+                )
+                VALUES (?, ?, ?, ?, ?, ?)
                 ON CONFLICT(project_id, agent) DO UPDATE SET
                     last_seen_msg_id = excluded.last_seen_msg_id,
-                    cli_session_id = excluded.cli_session_id
+                    cli_session_id = excluded.cli_session_id,
+                    chat_last_seen_msg_id = excluded.chat_last_seen_msg_id,
+                    chat_session_id = excluded.chat_session_id
                 """,
-                (project_id, agent, new_seen, new_sess),
+                (project_id, agent, new_seen, new_sess, new_chat_seen, new_chat_sess),
             )
 
     # --- Turns & Usage Stats ---

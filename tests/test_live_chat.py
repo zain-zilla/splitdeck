@@ -25,12 +25,14 @@ class ControlledAdapter:
         delay_sec: float = 0.0,
         gate: threading.Event | None = None,
         started: threading.Event | None = None,
+        on_done: threading.Event | None = None,
         fail: bool = False,
     ) -> None:
         self.name = name
         self.delay_sec = delay_sec
         self.gate = gate
         self.started = started
+        self.on_done = on_done
         self.fail = fail
         self.is_fake = False
 
@@ -41,6 +43,8 @@ class ControlledAdapter:
             self.gate.wait(timeout=5)
         if self.delay_sec > 0:
             time.sleep(self.delay_sec)
+        if self.on_done and role == "chat":
+            self.on_done.set()
         if self.fail:
             raise RuntimeError(f"{self.name} boom")
         if role == "speaker_summary":
@@ -63,11 +67,13 @@ class ControlledAdapter:
 
 
 def test_live_chat_stream_emits_user_thinking_arrival_order_and_speaker(tmp_path: Path):
-    # GPT finishes fastest (0.01s), Gemini second (0.08s), Claude last (0.16s).
+    # Deterministic event barriers (no flaky tiny sleeps): gpt -> gemini -> claude.
+    gpt_done = threading.Event()
+    gemini_done = threading.Event()
     adapters = {
-        "claude": ControlledAdapter("claude", delay_sec=0.16),
-        "gemini": ControlledAdapter("gemini", delay_sec=0.08),
-        "gpt": ControlledAdapter("gpt", delay_sec=0.01),
+        "gpt": ControlledAdapter("gpt", on_done=gpt_done),
+        "gemini": ControlledAdapter("gemini", gate=gpt_done, on_done=gemini_done),
+        "claude": ControlledAdapter("claude", gate=gemini_done),
     }
     runner = CliAgentRunner(registry=AdapterRegistry(adapters=adapters, gpt_mode="codex"))
     client = TestClient(create_app(db=Database(tmp_path / "stream.db"), runner=runner, gpt_mode="codex"))
@@ -75,7 +81,7 @@ def test_live_chat_stream_emits_user_thinking_arrival_order_and_speaker(tmp_path
     pid = client.post("/api/projects", json={"name": "Live Chat", "folder": str(tmp_path / "p1"), "brief": "Brief"}).json()["id"]
 
     events = []
-    with client.stream("POST", f"/api/projects/{pid}/chat/stream", json={"text": "Hello team"}) as resp:
+    with client.stream("POST", f"/api/projects/{pid}/chat/stream", json={"text": "Hello team", "target": "all"}) as resp:
         assert resp.status_code == 200
         for line in resp.iter_lines():
             if line.strip():
@@ -87,7 +93,7 @@ def test_live_chat_stream_emits_user_thinking_arrival_order_and_speaker(tmp_path
     assert types[1] == "thinking"
     assert events[1]["agents"] == ["claude", "gemini", "gpt"]
 
-    # Answers MUST arrive as soon as each finishes: gpt -> gemini -> claude!
+    # Answers MUST arrive in deterministic order: gpt -> gemini -> claude!
     reply_agents = [e["agent"] for e in events if e["type"] == "agent_reply"]
     assert reply_agents == ["gpt", "gemini", "claude"]
 
