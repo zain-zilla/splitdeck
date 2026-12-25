@@ -1,4 +1,4 @@
-const CACHE_NAME = "splitdeck-shell-v0.3-logo-v2";
+const CACHE_NAME = "splitdeck-shell-v0.4-voice";
 
 self.addEventListener("install", (event) => {
   self.skipWaiting();

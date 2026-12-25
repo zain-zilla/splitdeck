@@ -3,7 +3,7 @@ const {spawn} = require("node:child_process");
 const fs = require("node:fs");
 const path = require("node:path");
 const [, , browser, profile, url, shotDir] = process.argv;
-const chrome = spawn(browser, ["--remote-debugging-pipe", "--no-first-run",
+const chrome = spawn(browser, ["--headless=new", "--remote-debugging-pipe", "--no-first-run",
   "--no-default-browser-check", "--disable-background-networking", "--disable-extensions",
   "--user-data-dir=" + profile, "about:blank"], {stdio: ["ignore","ignore","ignore","pipe","pipe"]});
 const pending = new Map();
@@ -29,7 +29,7 @@ chrome.stdio[4].setEncoding("utf8").on("data", chunk => {
 });
 async function evaluate(fn) {
   const r = await command("Runtime.evaluate", {
-    expression: "(" + fn.toString() + ")()", awaitPromise: true, returnByValue: true
+    expression: "(" + fn.toString() + ")()", awaitPromise: true, returnByValue: true, userGesture: true
   });
   if (r.exceptionDetails) throw Error(r.exceptionDetails.exception?.description || r.exceptionDetails.text);
   return r.result.value;
@@ -346,6 +346,203 @@ async function rounds() {
   check(approvalVisibleMidStream, "approval remained visible while long answer streamed");
   check(el("messagesList").innerText.includes("Paragraph 8"), "long streamed answer completed cleanly");
 
+  // --- v0.4 Part D (Model/Strength Picker, Voice, Sounds) tests in real Chromium/Edge ---
+  await selectProject(2);
+
+  // 11. Model & strength picker under orb: opens, shows warning, saves, updates orb label, Back to Auto works
+  const claudePickerBtn = document.querySelector('[data-model-picker="claude"]');
+  check(Boolean(claudePickerBtn) && claudePickerBtn.textContent.startsWith("Auto · "), "Claude orb starts Auto");
+  claudePickerBtn.click();
+  await wait(50);
+  check(el("modelPickerPanel").classList.contains("open"), "model picker opens");
+  check(
+    el("modelPickerNote").textContent.includes("High thinks longer, answers slower and uses more of your limit."),
+    "model picker shows exact strength warning"
+  );
+  el("pickerModelSelect").value = "sonnet";
+  el("pickerModelSelect").dispatchEvent(new Event("change"));
+  el("pickerStrengthSelect").value = "high";
+  await el("btnPickerSave").onclick();
+  check(!el("modelPickerPanel").classList.contains("open"), "model picker closes on save");
+  check(document.querySelector('[data-model-picker="claude"]').textContent.includes("Sonnet") &&
+        document.querySelector('[data-model-picker="claude"]').textContent.includes("high"), "orb shows Sonnet · high");
+  // Error card for overridden AI shows "Back to Auto" button
+  const fakeErrEl = createMessageElement({
+    id: 9999, sender: "system", kind: "error", content: "CLAUDE did not answer (chat): model refused"
+  });
+  check(Boolean(fakeErrEl.querySelector('[data-back-to-auto="claude"]')), "error card shows Back to Auto for overridden AI");
+  // Reset Claude back to Auto
+  claudePickerBtn.click();
+  await wait(40);
+  await el("btnPickerResetAuto").onclick();
+  check(claudePickerBtn.textContent.startsWith("Auto · "), "Back to Auto restores Auto");
+
+  const auto = {model:"auto", strength:"auto"};
+  const savedMessages = currentState.messages;
+  currentState.messages = [];
+  check(formatModelPrefPill("claude", auto) === "Auto · Haiku/Sonnet" &&
+        formatModelPrefPill("gemini", auto) === "Auto · not reported" &&
+        formatModelPrefPill("gpt", auto) === "Auto · low", "honest Auto defaults");
+  currentState.messages = [
+    {sender:"gpt", model:"gpt-6.3-astra", strength:"low", kind:"chat"},
+    {sender:"gpt", model:"FAKE GPT", kind:"chat"},
+    {sender:"claude", model:"claude-sonnet-5-6", kind:"chat"},
+    {sender:"claude", model:"haiku", kind:"speaker_summary"}
+  ];
+  check(formatModelPrefPill("gpt", auto) === "Auto · GPT-6.3 Astra · low", "project Auto report");
+  check(formatReportedModelLabel("claude", "claude-sonnet-5-6") === "Sonnet 5.6" &&
+        formatModelPrefPill("claude", auto) === "Auto · Sonnet 5.6", "Claude version");
+  currentState.messages = savedMessages;
+  const originalGPT = modelCatalog.gpt;
+  modelCatalog.gpt = [{id:"test", strengths:["low","persistent","other","max","ultra"]}];
+  populateStrengthSelect("gpt", "test", "auto");
+  const choices = [...el("pickerStrengthSelect").options];
+  check(choices.map(o => o.value).join() === "auto,low,max,ultra" &&
+        choices.slice(-2).every(o => o.text.includes("Can use a lot of your limit.")), "safe effort options");
+  check(!allowedStrengthsForSelection("gpt", "auto").length, "no guessed default effort list");
+  modelCatalog.gpt = originalGPT;
+
+  const originalCatalog = modelCatalog;
+  modelCatalog = {...modelCatalog, loaded:true, loading:false, gemini:[]};
+  window.fetch = (path, opts) => path === "/api/models?retry=true"
+    ? Promise.resolve(Response.json({...modelCatalog, gemini:[{id:"neon",label:"Neon"}]})) : real(path, opts);
+  await openModelPicker("gemini");
+  check(Boolean(el("pickerModelSelect").querySelector('option[value="neon"]')), "empty catalog retries on open");
+  closeModelPicker();
+  modelCatalog = originalCatalog;
+  window.fetch = real;
+
+  const answer = sendLiveChat("SLOW_STREAM_TEST", "gpt");
+  for (let i=0; i<60 && !el("think-gpt")?.dataset.rawText; i++) await wait(15);
+  const partial = el("think-gpt");
+  await saveAgentModelPref("claude", "sonnet", "high");
+  check(partial && el("think-gpt") === partial && !el("roundNotice").offsetHeight,
+        "model save preserves live reply");
+  await answer;
+  await saveAgentModelPref("claude", "auto", "auto");
+
+  // 12. Unified Sound panel (Voice starts OFF, Sounds starts ON at 0.25) + persistence
+  check(el("chkVoiceEnabled").checked === false, "voice starts OFF");
+  check(el("chkSoundsEnabled").checked === true, "sounds start ON");
+  el("btnSound").click();
+  await wait(80);
+  check(el("soundPanel").classList.contains("open"), "Sound panel opens with Voice + Sounds");
+  check(Boolean(el("voiceSection")) && Boolean(el("soundsSection")), "Voice and Sounds together in Sound panel");
+  el("chkVoiceEnabled").checked = true;
+  el("chkVoiceEnabled").dispatchEvent(new Event("change"));
+  el("soundsVolume").value = "0.4";
+  el("soundsVolume").dispatchEvent(new Event("input"));
+  check(localStorage.getItem("splitdeck.voice.enabled") === "1", "voice toggle saved");
+  check(localStorage.getItem("splitdeck.sounds.volume") === "0.4", "sounds volume saved");
+
+  // 13. Voice Play + localService only + Stop / Escape / never two voices at once
+  let synthSpoken = [];
+  let synthCancels = 0;
+  const origSynth = window.speechSynthesis;
+  const origUtt = window.SpeechSynthesisUtterance;
+  try {
+    window.SpeechSynthesisUtterance = function FakeUtterance(text) {
+      this.text = text;
+      this.voice = null;
+      this.volume = 1;
+    };
+    Object.defineProperty(window, "speechSynthesis", {
+      configurable: true,
+      value: {
+        getVoices: () => [
+          { name: "Cloud Voice", lang: "en-US", localService: false },
+          { name: "Microsoft David", lang: "en-US", localService: true },
+        ],
+        speak: (u) => { synthSpoken.push({ text: u.text, voice: u.voice?.name, local: u.voice?.localService }); },
+        cancel: () => { synthCancels += 1; },
+      },
+    });
+    const playBtn = el("messagesList").querySelector(".msg-play-btn");
+    check(Boolean(playBtn), "Play button rendered on AI answers");
+    await speakText("Hello [calm] [badtag] world! Check https://example.com", { manual: true });
+    check(synthSpoken.length === 1 && synthSpoken[0].local === true, "fallback uses localService Windows voice only");
+    check(synthSpoken.length === 1 && !synthSpoken[0].text.includes("badtag") && !synthSpoken[0].text.includes("https://"), "voice text cleaned before speaking");
+    check(!synthSpoken[0].text.includes("[calm]") && el("voiceWhatRead").textContent === synthSpoken[0].text,
+          "free voice omits allowed tags");
+    check(el("btnStopSpeaking").style.display !== "none", "Stop speaking button visible while speaking");
+    // Second play cancels first (never two voices at once)
+    const cancelsBefore = synthCancels;
+    await speakText("Second answer.", { manual: true });
+    check(synthCancels > cancelsBefore, "starting second voice cancels first");
+    // Escape stops speaking
+    document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }));
+    check(el("btnStopSpeaking").style.display === "none", "Escape stops speaking");
+    const synth = window.speechSynthesis;
+    const events = new EventTarget();
+    synth.addEventListener = events.addEventListener.bind(events);
+    synth.removeEventListener = events.removeEventListener.bind(events);
+    const before = synthSpoken.length;
+    synth.getVoices = () => [];
+    const pending = speakWithLocalBrowserVoice("Delayed", voicePlaySeq);
+    check(synthSpoken.length === before, "never speak with browser default");
+    synth.getVoices = () => [{name:"Local", localService:true, lang:"en"}];
+    events.dispatchEvent(new Event("voiceschanged"));
+    await pending;
+    check(synthSpoken.at(-1)?.voice === "Local", "wait for local voice");
+    synth.getVoices = () => [];
+    await speakWithLocalBrowserVoice("Unavailable", voicePlaySeq);
+    check(synthSpoken.length === before + 1 && el("voiceStatusNote").textContent.includes("No local"),
+          "empty voice list stays silent");
+    const late = speakWithLocalBrowserVoice("Cancelled", voicePlaySeq);
+    stopSpeaking();
+    synth.getVoices = () => [{name:"Late", localService:true}];
+    events.dispatchEvent(new Event("voiceschanged"));
+    await late;
+    check(synthSpoken.length === before + 1, "cancel delayed voice");
+  } finally {
+    window.SpeechSynthesisUtterance = origUtt;
+    Object.defineProperty(window, "speechSynthesis", { configurable: true, value: origSynth });
+  }
+  setSoundOpen(false);
+
+  // 14. Sounds never play for old messages when switching projects, only for live actions!
+  window.SplitDeckSounds.clearHistory();
+  await selectProject(1);
+  await selectProject(2);
+  check(window.SplitDeckSounds.getHistory().length === 0, "zero sounds played when switching projects");
+  await sendLiveChat("sound check live", "gpt");
+  const cues = window.SplitDeckSounds.getHistory().map((h) => h.name);
+  check(cues.includes("sent") && cues.includes("reply_gpt"), "live chat plays sent and reply_gpt cues");
+
+  // Feed silent MPEG-1 Layer III frames to real Chrome, keeping the response open.
+  const mp3 = new Uint8Array(417 * 100);
+  for (let i = 0; i < mp3.length; i += 417) mp3.set([0xff, 0xfb, 0x90, 0x64], i);
+  try {
+    for (const cancel of ["stop", "escape", "send"]) {
+      let source, signal;
+      window.fetch = (path, opts) => {
+        if (path !== "/api/voice/speak") return real(path, opts);
+        signal = opts.signal;
+        return Promise.resolve(new Response(new ReadableStream({
+          start(c) { source = c; c.enqueue(mp3); }
+        }), {headers: {"Content-Type":"audio/mpeg"}}));
+      };
+      const playback = speakText("Stream me");
+      for (let i = 0; i < 60 && !activeVoiceAudio?.currentTime; i++) await wait(50);
+      const audio = activeVoiceAudio;
+      check(audio?.currentTime > 0, "MP3 plays before EOF " + [cancel, audio?.readyState, el("voiceStatusNote").textContent]);
+      if (cancel === "stop") el("btnStopSpeaking").click();
+      if (cancel === "escape") document.dispatchEvent(new KeyboardEvent("keydown", {key:"Escape"}));
+      if (cancel === "send") {
+        window.fetch = real;
+        el("chatInput").value = "@note next";
+        await el("chatForm").onsubmit({preventDefault(){}});
+      }
+      check(signal.aborted && audio?.paused && !activeVoiceAudio, "stream cancelled on " + cancel);
+      try { source.close(); } catch { /* cancelled reader */ }
+      await Promise.race([playback, wait(2000).then(() => { throw Error("voice did not stop on " + cancel); })]);
+    }
+  } finally {
+    window.fetch = real;
+    stopSpeaking();
+    el("voiceVolume").value = "0";
+    el("voiceVolume").dispatchEvent(new Event("input"));
+  }
   return failures;
 }
 
@@ -354,6 +551,21 @@ async function checkViewportRules(width, height) {
   const wideExpected = width >= 900 && width >= height * 1.2 && height >= 620;
   syncLayoutMode();
   const actual = el("layout").dataset.layout;
+  const picker = document.querySelector(wideExpected ? ".wide-orb-slot [data-model-picker=claude]" :
+    ".phone-orb-slot [data-model-picker=gemini]");
+  const saved = modelCatalog.gemini;
+  modelCatalog.gemini = [{id:"gemini-4-neon",label:"Gemini Neon"}];
+  picker.textContent = wideExpected ? "Auto · Sonnet 5.6 · high" :
+    formatModelPrefPill("gemini", {model:"gemini-4-neon",strength:"high"});
+  const bounds = picker.getBoundingClientRect();
+  const core = document.querySelector(".core-orb-btn").getBoundingClientRect();
+  if (bounds.height < 32 || picker.scrollWidth > picker.clientWidth || picker.scrollHeight > picker.clientHeight ||
+      document.elementFromPoint(bounds.x + bounds.width/2, bounds.y + bounds.height/2) !== picker ||
+      (!wideExpected && picker.textContent !== "Neon · high") ||
+      (wideExpected && bounds.right > core.left && bounds.left < core.right &&
+       bounds.bottom > core.top && bounds.top < core.bottom)) issues.push("model picker overlap or clipping " + width);
+  modelCatalog.gemini = saved;
+  syncModelTriggers();
   if (!el("btnCalm").closest(wideExpected ? ".header-actions" : ".drawer.right"))
     issues.push("Calm placement " + width);
   el("chatInput").focus();
@@ -382,7 +594,7 @@ async function checkViewportRules(width, height) {
     }
     if (width <= 390) {
       toggleMapPanel();
-      for (const id of ["btnEnergy", "btnMap", "btnCalm", "btnSwapHost", "btnPlan", "btnFix", "btnSummarise"]) {
+      for (const id of ["btnSound", "btnEnergy", "btnMap", "btnCalm", "btnSwapHost", "btnPlan", "btnFix", "btnSummarise"]) {
         const b = el(id);
         const h = b ? b.getBoundingClientRect().height : 0;
         if (h < 43) issues.push(`phone button ${id} too short at ${width}x${height}: ${h}`);
@@ -458,10 +670,11 @@ async function main() {
   }
   const errors = [];
 
-  // Test ALL required widths (390, 768, 1024, 1280, 1440, 1920) x heights (700, 1000) plus 1280x860 & 390x844
+  // Test ALL required widths/heights including Part D required 390x660, 390x844, 907x1053, 1920x1000
   const matrix = [
-    [390, 700], [390, 844], [390, 1000],
+    [390, 660], [390, 700], [390, 844], [390, 1000],
     [768, 700], [768, 1000],
+    [907, 1053],
     [1024, 700], [1024, 1000],
     [1280, 700], [1280, 860], [1280, 1000],
     [1440, 700], [1440, 1000],
@@ -492,9 +705,12 @@ async function main() {
   const persisted = await evaluate(() => ({
     calm: document.body.classList.contains("calm"),
     maskVisible: !el("hostMask").classList.contains("hidden-host"),
+    voiceOn: el("chkVoiceEnabled").checked === true,
+    voiceVol: Number(el("voiceVolume").value),
+    soundsVol: Number(el("soundsVolume").value),
   }));
-  if (!persisted.calm || !persisted.maskVisible) {
-    errors.push("host/calm not remembered after reload: " + JSON.stringify(persisted));
+  if (!persisted.calm || !persisted.maskVisible || !persisted.voiceOn || persisted.voiceVol !== 0 || Math.abs(persisted.soundsVol - 0.4) > 0.01) {
+    errors.push("host/calm/voice/sounds not remembered after reload: " + JSON.stringify(persisted));
   }
 
   // Optional visual screenshots (when SPLITDECK_SCREENSHOT_DIR is provided)
@@ -575,7 +791,7 @@ async function main() {
   }
 
   if (errors.length) throw Error(errors.join("; "));
-  console.log("Chrome: 14 viewports, long 1+1 and 2+2 cards, approval clicks, Stop states, Energy, orbs, host/calm persistence, safe Markdown/XSS and streaming passed");
+  console.log("Chrome: 16 viewports, picker, early MP3 playback, cancellation, local voices, long 1+1 and 2+2 cards, approval clicks, Stop states, Energy, orbs, host/calm persistence, safe Markdown/XSS and streaming passed");
 }
 process.exitCode = 1;
 main().then(()=>process.exitCode=0).catch(console.error).finally(()=>{

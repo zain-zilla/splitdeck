@@ -24,6 +24,7 @@ class RunResult:
     ok: bool
     text: str
     model: str
+    strength: str = ""
     session_id: str = ""
     input_tokens: int = 0
     cache_read_tokens: int = 0
@@ -40,6 +41,7 @@ class RunResult:
             ok=res.ok,
             text=res.text,
             model=res.model,
+            strength=getattr(res, "strength", "") or "",
             session_id=res.session_id,
             input_tokens=int(usage.get("input_tokens") or 0),
             cache_read_tokens=int(usage.get("cache_read_tokens") or 0),
@@ -105,6 +107,7 @@ class CliAgentRunner:
         *,
         role: str = "chat",
         project_folder: str | None = None,
+        effort: str = "",
     ) -> RunResult:
         mode = "write" if allow_edits else "read-only"
         res = self.registry.send(
@@ -118,6 +121,7 @@ class CliAgentRunner:
             extra_dirs=extra_dirs,
             timeout_sec=timeout_sec,
             project_folder=project_folder,
+            effort=effort,
         )
         return RunResult.from_adapter_result(res)
 

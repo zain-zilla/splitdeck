@@ -8,6 +8,7 @@ SECRETS_RE = re.compile(r"(^|[\\/])(\.env(\.|$)|.*secret.*|.*credential.*|.*\.(p
 SECRET_VALUE_RE = re.compile(
     r"("
     r"\bsk-(?:proj-|ant-)?[A-Za-z0-9_-]{16,}\b"
+    r"|\bsk_[A-Za-z0-9_-]{16,}\b"
     r"|\bAIza[0-9A-Za-z_-]{20,}\b"
     r"|\bgh[pousr]_[A-Za-z0-9]{20,}\b"
     r"|\bxox[baprs]-[A-Za-z0-9-]{16,}\b"

@@ -6,8 +6,21 @@ let activeRoundPollTimer = null;
 let stoppedAgentsNotice = [];
 let answeringAgents = new Set();
 let energyOpen = false;
+let soundOpen = false;
 let mediaUpgraded = false;
 let lastUsageData = null;
+let modelCatalog = { claude: [], gemini: [], gpt: [], loading: false, loaded: false };
+let pickerAgent = null;
+let voiceEnabled = readStorage("splitdeck.voice.enabled", "0") === "1";
+const storedVoiceVolume = parseFloat(readStorage("splitdeck.voice.volume", "0.85"));
+let voiceVolume = Number.isFinite(storedVoiceVolume) ? Math.max(0, Math.min(1, storedVoiceVolume)) : 0.85;
+let voiceSpeaking = false;
+let voicePlaySeq = 0;
+let activeVoiceAbort = null;
+let activeVoiceAudio = null;
+let activeVoiceUrl = null;
+let lastVoiceStatus = null;
+let lastVoiceErrorShown = "";
 
 const AGENT_META = {
   claude: { name: "Claude", color: "#ffb594" },
@@ -59,6 +72,14 @@ function syncLayoutMode() {
   const calm = el("btnCalm");
   const slot = wide ? el("btnEnergy").parentElement : el("controlOptions");
   if (calm.parentElement !== slot) slot.prepend(calm);
+  const soundBtn = el("btnSound");
+  if (soundBtn) {
+    const soundSlot = wide ? el("btnEnergy").parentElement : el("btnSwapHost").parentElement;
+    if (soundBtn.parentElement !== soundSlot) {
+      if (wide) soundSlot.insertBefore(soundBtn, el("btnEnergy"));
+      else soundSlot.appendChild(soundBtn);
+    }
+  }
   const vv = window.visualViewport;
   const keyboardOpen = Boolean(vv && vv.height < window.innerHeight * 0.78);
   const stacked = window.innerWidth <= 680 && el("missingList").childElementCount &&
@@ -132,6 +153,10 @@ function toggleCalm() {
 
 function setEnergyOpen(flag) {
   energyOpen = Boolean(flag);
+  if (energyOpen) {
+    setSoundOpen(false);
+    closeModelPicker();
+  }
   const panel = el("energyPanel");
   const btn = el("btnEnergy");
   if (panel) {
@@ -148,6 +173,28 @@ function toggleEnergy() {
   setEnergyOpen(!energyOpen);
 }
 
+function setSoundOpen(flag) {
+  soundOpen = Boolean(flag);
+  if (soundOpen) {
+    setEnergyOpen(false);
+    closeModelPicker();
+    loadVoiceStatus();
+  }
+  const panel = el("soundPanel");
+  const btn = el("btnSound");
+  if (panel) {
+    panel.classList.toggle("open", soundOpen);
+    panel.setAttribute("aria-hidden", String(!soundOpen));
+  }
+  if (btn) {
+    btn.setAttribute("aria-expanded", String(soundOpen));
+  }
+}
+
+function toggleSoundPanel() {
+  setSoundOpen(!soundOpen);
+}
+
 function closeDrawers() {
   const layout = el("layout");
   if (layout) layout.classList.remove("map-drawer-open", "projects-drawer-open");
@@ -162,6 +209,8 @@ function toggleMapPanel() {
   const open = !layout.classList.contains("map-drawer-open");
   closeDrawers();
   setEnergyOpen(false);
+  setSoundOpen(false);
+  closeModelPicker();
   if (open) {
     layout.classList.add("map-drawer-open");
     el("drawerBackdrop").classList.add("open");
@@ -174,6 +223,8 @@ function toggleProjectsDrawer() {
   const open = !layout.classList.contains("projects-drawer-open");
   closeDrawers();
   setEnergyOpen(false);
+  setSoundOpen(false);
+  closeModelPicker();
   if (open) {
     layout.classList.add("projects-drawer-open");
     el("drawerBackdrop").classList.add("open");
@@ -545,6 +596,320 @@ function renderUsagePanel(data) {
   panel.innerHTML = html || "not available";
 }
 
+function playCue(name) {
+  if (window.SplitDeckSounds && typeof window.SplitDeckSounds.play === "function") {
+    window.SplitDeckSounds.play(name);
+  }
+}
+
+function syncSoundsUI() {
+  const s = window.SplitDeckSounds;
+  if (!s) return;
+  const chk = el("chkSoundsEnabled");
+  if (chk) chk.checked = Boolean(s.isEnabled());
+  const vol = el("soundsVolume");
+  if (vol) vol.value = String(s.getVolume());
+}
+
+function syncVoiceUI() {
+  const chk = el("chkVoiceEnabled");
+  if (chk) chk.checked = Boolean(voiceEnabled);
+  const vol = el("voiceVolume");
+  if (vol) vol.value = String(voiceVolume);
+  const btnBar = el("btnStopSpeaking");
+  if (btnBar) btnBar.style.display = voiceSpeaking ? "inline-flex" : "none";
+  const btnPanel = el("btnPanelStopSpeaking");
+  if (btnPanel) btnPanel.disabled = !voiceSpeaking;
+  if (window.SplitDeckSounds && typeof window.SplitDeckSounds.setDucked === "function") {
+    window.SplitDeckSounds.setDucked(voiceSpeaking);
+  }
+}
+
+function setVoiceNote(msg, { once = false } = {}) {
+  const box = el("voiceStatusNote");
+  if (!box) return;
+  const clean = String(msg || "").trim();
+  if (!clean) {
+    box.style.display = "none";
+    box.textContent = "";
+    return;
+  }
+  if (once && clean === lastVoiceErrorShown) return;
+  if (once) lastVoiceErrorShown = clean;
+  box.style.display = "block";
+  box.textContent = clean;
+}
+
+function setVoiceModeBadge(modeText, isLive = false) {
+  const badge = el("voiceModeBadge");
+  if (!badge) return;
+  badge.textContent = modeText;
+  badge.className = isLive ? "badge live" : "badge";
+}
+
+function updateVoiceUsageDisplay(used, limit) {
+  const txt = el("voiceUsageText");
+  if (txt) txt.textContent = `${Number(used || 0).toLocaleString()} / ${Number(limit || 0).toLocaleString()} chars`;
+  const inp = el("voiceLimitInput");
+  if (inp && document.activeElement !== inp && limit != null) {
+    inp.value = String(limit);
+  }
+}
+
+async function loadVoiceStatus() {
+  try {
+    const st = await api("/api/voice/status");
+    lastVoiceStatus = st;
+    updateVoiceUsageDisplay(st.chars_used_month, st.monthly_limit);
+    if (st.configured) {
+      setVoiceModeBadge(`ElevenLabs (${st.model_id || "eleven_v4"})`, true);
+    } else {
+      setVoiceModeBadge("Free test voice", false);
+    }
+  } catch {
+    setVoiceModeBadge("Free test voice", false);
+  }
+}
+
+function stopSpeaking() {
+  voicePlaySeq += 1;
+  if (activeVoiceAbort) {
+    try { activeVoiceAbort.abort(); } catch { /* ignore */ }
+    activeVoiceAbort = null;
+  }
+  if (activeVoiceAudio) {
+    try {
+      activeVoiceAudio.pause();
+      activeVoiceAudio.src = "";
+    } catch { /* ignore */ }
+    activeVoiceAudio = null;
+  }
+  if (activeVoiceUrl) {
+    try { URL.revokeObjectURL(activeVoiceUrl); } catch { /* ignore */ }
+    activeVoiceUrl = null;
+  }
+  if (window.speechSynthesis && typeof window.speechSynthesis.cancel === "function") {
+    try { window.speechSynthesis.cancel(); } catch { /* ignore */ }
+  }
+  voiceSpeaking = false;
+  syncVoiceUI();
+}
+
+function decodeBase64Utf8(b64) {
+  try {
+    const bin = atob(b64);
+    const bytes = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+    return new TextDecoder("utf-8").decode(bytes);
+  } catch {
+    return "";
+  }
+}
+
+function pickLocalSpeechVoice() {
+  if (!window.speechSynthesis || typeof window.speechSynthesis.getVoices !== "function") return null;
+  const voices = window.speechSynthesis.getVoices() || [];
+  // Strictly local Windows/OS voices only — never a cloud/remote browser voice!
+  const locals = voices.filter((v) => v && v.localService === true);
+  if (!locals.length) return null;
+  return locals.find((v) => /^en\b/i.test(v.lang || "")) || locals[0];
+}
+
+async function speakWithLocalBrowserVoice(cleanedText, seq) {
+  cleanedText = cleanedText.replace(/\[(calm|serious|upbeat)\]/gi, " ").replace(/\s+/g, " ").trim();
+  if (!cleanedText) return stopSpeaking();
+  if (seq !== voicePlaySeq) return;
+  const whatBox = el("voiceWhatRead");
+  if (whatBox) whatBox.textContent = cleanedText || "Nothing to read.";
+  setVoiceModeBadge("Free test voice", false);
+
+  if (!window.speechSynthesis || typeof window.SpeechSynthesisUtterance !== "function") {
+    voiceSpeaking = false;
+    syncVoiceUI();
+    setVoiceNote("Free test voice is not available in this browser.", { once: true });
+    return;
+  }
+  const synth = window.speechSynthesis;
+  let localVoice = pickLocalSpeechVoice();
+  if (!localVoice && !synth.getVoices?.().length) {
+    const signal = activeVoiceAbort?.signal;
+    await new Promise(resolve => {
+      const finish = () => {
+        clearTimeout(timer);
+        synth.removeEventListener?.("voiceschanged", changed);
+        signal?.removeEventListener("abort", finish);
+        resolve();
+      };
+      const changed = () => { if (pickLocalSpeechVoice()) finish(); };
+      const timer = setTimeout(finish, 2000);
+      synth.addEventListener?.("voiceschanged", changed);
+      signal?.addEventListener("abort", finish);
+      changed();
+    });
+    if (seq !== voicePlaySeq) return;
+    localVoice = pickLocalSpeechVoice();
+  }
+  if (!localVoice) {
+    stopSpeaking();
+    setVoiceNote("No local Windows voice found (cloud browser voices are disabled).");
+    return;
+  }
+  try {
+    window.speechSynthesis.cancel();
+    const utt = new SpeechSynthesisUtterance(cleanedText);
+    utt.voice = localVoice;
+    utt.volume = voiceVolume;
+    utt.onend = () => {
+      if (seq === voicePlaySeq) {
+        voiceSpeaking = false;
+        syncVoiceUI();
+      }
+    };
+    utt.onerror = () => {
+      if (seq === voicePlaySeq) {
+        voiceSpeaking = false;
+        syncVoiceUI();
+      }
+    };
+    voiceSpeaking = true;
+    syncVoiceUI();
+    window.speechSynthesis.speak(utt);
+  } catch {
+    voiceSpeaking = false;
+    syncVoiceUI();
+  }
+}
+
+function mediaEvent(target, event, signal) {
+  return new Promise((resolve, reject) => {
+    const done = (e) => {
+      target.removeEventListener(event, done);
+      target.removeEventListener("error", done);
+      signal.removeEventListener("abort", done);
+      if (e.type === event) resolve();
+      else reject(signal.reason || Error("Audio decoding failed"));
+    };
+    target.addEventListener(event, done);
+    target.addEventListener("error", done);
+    signal.addEventListener("abort", done);
+  });
+}
+
+async function streamMp3(res, media, audio, signal) {
+  await mediaEvent(media, "sourceopen", signal);
+  const buffer = media.addSourceBuffer("audio/mpeg");
+  const reader = res.body.getReader();
+  signal.addEventListener("abort", () => reader.cancel().catch(() => {}), {once:true});
+  // Playback can wait for multiple frames. Do not block the next append on play().
+  audio.play().catch(() => { if (!signal.aborted) audio.onerror(); });
+  while (!signal.aborted) {
+    const {done, value} = await reader.read();
+    if (signal.aborted) return;
+    if (done) {
+      media.endOfStream();
+      return;
+    }
+    buffer.appendBuffer(value);
+    await mediaEvent(buffer, "updateend", signal);
+  }
+}
+
+async function speakText(rawText, { manual = false } = {}) {
+  const txt = String(rawText || "").trim();
+  if (!txt) return;
+  // Never allow two voices at once!
+  stopSpeaking();
+  const seq = voicePlaySeq;
+  const ctrl = new AbortController();
+  activeVoiceAbort = ctrl;
+  voiceSpeaking = true;
+  syncVoiceUI();
+
+  try {
+    const res = await fetch("/api/voice/speak", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ text: txt }),
+      signal: ctrl.signal,
+    });
+    if (seq !== voicePlaySeq) return;
+    const ctype = (res.headers.get("Content-Type") || "").toLowerCase();
+
+    if (ctype.includes("audio/")) {
+      const spokenB64 = res.headers.get("X-Voice-Spoken-B64") || "";
+      const spoken = spokenB64 ? decodeBase64Utf8(spokenB64) : "";
+      const used = res.headers.get("X-Voice-Chars-Used");
+      const limit = res.headers.get("X-Voice-Monthly-Limit");
+      if (used != null && limit != null) updateVoiceUsageDisplay(used, limit);
+      if (spoken && el("voiceWhatRead")) el("voiceWhatRead").textContent = spoken;
+      setVoiceModeBadge("ElevenLabs", true);
+      setVoiceNote("");
+
+      const media = res.body && window.MediaSource?.isTypeSupported("audio/mpeg") ? new MediaSource() : null;
+      const source = media || await res.blob();
+      if (seq !== voicePlaySeq) return;
+      const objUrl = URL.createObjectURL(source);
+      activeVoiceUrl = objUrl;
+      const audio = new Audio(objUrl);
+      audio.volume = voiceVolume;
+      activeVoiceAudio = audio;
+      audio.onended = () => {
+        if (seq === voicePlaySeq) stopSpeaking();
+      };
+      audio.onerror = () => {
+        if (seq === voicePlaySeq) {
+          stopSpeaking();
+          setVoiceNote("Could not play audio in this browser.", { once: true });
+        }
+      };
+      if (media) await streamMp3(res, media, audio, ctrl.signal);
+      else await audio.play();
+      return;
+    }
+
+    let data = {};
+    try { data = await res.json(); } catch { data = {}; }
+    if (seq !== voicePlaySeq) return;
+    if (data.chars_used_month != null && data.monthly_limit != null) {
+      updateVoiceUsageDisplay(data.chars_used_month, data.monthly_limit);
+    }
+    if (data.mode === "blocked" || data.mode === "empty" || !data.spoken_text) {
+      voiceSpeaking = false;
+      syncVoiceUI();
+      if (data.reason) setVoiceNote(data.reason, { once: !manual });
+      return;
+    }
+    if (data.reason) setVoiceNote(data.reason, { once: !manual });
+    await speakWithLocalBrowserVoice(data.spoken_text, seq);
+  } catch (err) {
+    if (err && err.name === "AbortError") return;
+    if (seq === voicePlaySeq) {
+      stopSpeaking();
+      setVoiceNote("Voice request failed. Text is still on screen.", { once: true });
+    }
+  } finally {
+    if (activeVoiceAbort === ctrl) activeVoiceAbort = null;
+  }
+}
+
+async function saveVoiceLimit() {
+  const inp = el("voiceLimitInput");
+  if (!inp) return;
+  const val = parseInt(inp.value, 10);
+  if (Number.isNaN(val) || val < 0) return;
+  try {
+    const st = await api("/api/voice/settings", {
+      method: "PATCH",
+      body: JSON.stringify({ monthly_limit: val }),
+    });
+    lastVoiceStatus = st;
+    updateVoiceUsageDisplay(st.chars_used_month, st.monthly_limit);
+    setVoiceNote("");
+  } catch (e) {
+    setVoiceNote(e.message || "Could not save voice limit.");
+  }
+}
+
 async function loadUsage() {
   const btn = el("btnRefreshUsage");
   if (btn) btn.disabled = true;
@@ -556,6 +921,232 @@ async function loadUsage() {
     if (el("usagePanel")) el("usagePanel").textContent = "Usage: not available";
   } finally {
     if (btn) btn.disabled = false;
+  }
+}
+
+const PLACEHOLDER_MODELS = new Set(["", "gemini-default", "gpt-default", "codex-default"]);
+const CLAUDE_AUTO_STRENGTHS = ["low", "medium", "high", "xhigh", "max"];
+const GEMINI_AUTO_STRENGTHS = ["low", "medium", "high", "xhigh", "max"];
+
+async function loadModels(retry = false) {
+  try {
+    const data = await api(retry ? "/api/models?retry=true" : "/api/models");
+    if (data && typeof data === "object") {
+      modelCatalog = {
+        claude: Array.isArray(data.claude) ? data.claude : [],
+        gemini: Array.isArray(data.gemini) ? data.gemini : [],
+        gpt: Array.isArray(data.gpt) ? data.gpt : [],
+        loading: Boolean(data.loading),
+        loaded: Boolean(data.loaded),
+      };
+      syncModelTriggers();
+      if (pickerAgent) populateModelPicker(pickerAgent);
+      if (modelCatalog.loading) {
+        setTimeout(loadModels, 1800);
+      }
+    }
+  } catch {
+    modelCatalog.loading = false;
+  }
+}
+
+function getAgentModelPref(agent) {
+  const prefs = currentState?.project?.model_prefs || {};
+  const entry = prefs[agent] || {};
+  return {
+    model: String(entry.model || "auto").trim() || "auto",
+    strength: String(entry.strength || "auto").trim().toLowerCase() || "auto",
+  };
+}
+
+function findCatalogModel(agent, modelId) {
+  const list = Array.isArray(modelCatalog[agent]) ? modelCatalog[agent] : [];
+  const low = String(modelId || "").toLowerCase();
+  return list.find((m) => String(m.id || "").toLowerCase() === low) || null;
+}
+
+function shortModelName(agent, modelId) {
+  if (!modelId || modelId === "auto") return "Auto";
+  const version = /^claude-(haiku|sonnet|opus|fable)-(\d+)(?:-(\d{1,2})\b)?/i.exec(modelId);
+  if (version) return shortModelName("claude", version[1]) + " " + version.slice(2).filter(Boolean).join(".");
+  const gpt = /^gpt-([\d.]+)-([a-z]+)$/i.exec(modelId);
+  if (gpt) return `GPT-${gpt[1]} ${gpt[2][0].toUpperCase() + gpt[2].slice(1)}`;
+  const found = findCatalogModel(agent, modelId);
+  if (found && found.label) return found.label;
+  if (agent === "claude") {
+    const low = modelId.toLowerCase();
+    if (low === "haiku" || low.includes("haiku")) return "Haiku";
+    if (low === "sonnet" || low.includes("sonnet")) return "Sonnet";
+    if (low === "opus" || low.includes("opus")) return "Opus";
+    if (low === "fable" || low.includes("fable")) return "Fable";
+  }
+  return modelId;
+}
+
+function formatReportedModelLabel(agent, rawModel, rawStrength) {
+  const clean = String(rawModel || "").trim();
+  if (PLACEHOLDER_MODELS.has(clean.toLowerCase())) return "not reported";
+  let base = clean;
+  if (rawStrength && base.toLowerCase().endsWith("-" + rawStrength.toLowerCase())) {
+    base = base.slice(0, -(rawStrength.length + 1));
+  }
+  return shortModelName(agent, base);
+}
+
+function formatModelPrefPill(agent, pref) {
+  const m = pref.model || "auto";
+  const s = pref.strength || "auto";
+  let label = shortModelName(agent, m);
+  let strength = s;
+  if (m === "auto") {
+    const last = currentState?.messages?.findLast(msg =>
+      msg.sender === agent && !["error", "speaker_summary", "speaker_error"].includes(msg.kind) &&
+      !PLACEHOLDER_MODELS.has((msg.model || "").trim().toLowerCase()) &&
+      !/^fake/i.test(msg.model) && !msg.content?.includes("[FAKE GPT]"));
+    const defaults = {claude:"Haiku/Sonnet", gemini:"not reported", gpt:"low"};
+    const reported = last && formatReportedModelLabel(agent, last.model, last.strength);
+    if (reported) label += " · " + reported;
+    else if (s === "auto" || agent !== "gpt") label += " · " + defaults[agent];
+    if (s === "auto" && last?.strength) strength = last.strength;
+  }
+  if (agent === "gemini") {
+    label = label.replace(/\bGemini(?:-(?:\d+-)?|\s+)(\w)/i, (_, first) => first.toUpperCase());
+  }
+  return strength === "auto" ? label : `${label} · ${strength}`;
+}
+
+function syncModelTriggers() {
+  for (const ag of ["claude", "gemini", "gpt"]) {
+    const pref = getAgentModelPref(ag);
+    const text = formatModelPrefPill(ag, pref);
+    const isCustom = pref.model !== "auto" || pref.strength !== "auto";
+    document.querySelectorAll(`[data-model-picker="${ag}"]`).forEach((btn) => {
+      btn.textContent = text;
+      btn.classList.toggle("custom", isCustom);
+      btn.title = `${AGENT_META[ag].name}: ${text}`;
+    });
+  }
+}
+
+function allowedStrengthsForSelection(agent, selectedModel) {
+  if (selectedModel !== "auto") {
+    const found = findCatalogModel(agent, selectedModel);
+    if (found && Array.isArray(found.strengths)) {
+      if (found.strengths.length > 0) return found.strengths;
+      return agent === "gemini" ? GEMINI_AUTO_STRENGTHS : [];
+    }
+    if (agent === "claude") return CLAUDE_AUTO_STRENGTHS;
+    if (agent === "gemini") return GEMINI_AUTO_STRENGTHS;
+    return [];
+  }
+  if (agent === "claude") return CLAUDE_AUTO_STRENGTHS;
+  if (agent === "gemini") return GEMINI_AUTO_STRENGTHS;
+  if (agent === "gpt") {
+    const list = Array.isArray(modelCatalog.gpt) ? modelCatalog.gpt : [];
+    const def = list.find((m) => m.is_default);
+    return def && Array.isArray(def.strengths) ? def.strengths : [];
+  }
+  return [];
+}
+
+function populateStrengthSelect(agent, selectedModel, preferredStrength) {
+  const sSel = el("pickerStrengthSelect");
+  if (!sSel) return;
+  const strengths = allowedStrengthsForSelection(agent, selectedModel)
+    .filter(st => ["low", "medium", "high", "xhigh", "max", "ultra"].includes(st));
+  sSel.replaceChildren();
+  const optAuto = document.createElement("option");
+  optAuto.value = "auto";
+  optAuto.textContent = "Auto";
+  sSel.appendChild(optAuto);
+  for (const st of strengths) {
+    const opt = document.createElement("option");
+    opt.value = st;
+    opt.textContent = ["max", "ultra"].includes(st) ? st + " — Can use a lot of your limit." : st;
+    sSel.appendChild(opt);
+  }
+  if (preferredStrength && strengths.includes(preferredStrength)) {
+    sSel.value = preferredStrength;
+  } else {
+    sSel.value = "auto";
+  }
+}
+
+function populateModelPicker(agent) {
+  const title = el("modelPickerTitle");
+  const mSel = el("pickerModelSelect");
+  if (!title || !mSel) return;
+  const pref = getAgentModelPref(agent);
+  const pretty = AGENT_META[agent] ? AGENT_META[agent].name : agent;
+  title.textContent = `${pretty} · model & strength`;
+
+  const models = Array.isArray(modelCatalog[agent]) ? modelCatalog[agent] : [];
+  mSel.replaceChildren();
+  const optAuto = document.createElement("option");
+  optAuto.value = "auto";
+  optAuto.textContent = "Auto";
+  mSel.appendChild(optAuto);
+  const seen = new Set(["auto"]);
+  for (const m of models) {
+    if (!m || !m.id || seen.has(m.id)) continue;
+    seen.add(m.id);
+    const opt = document.createElement("option");
+    opt.value = m.id;
+    opt.textContent = m.label && m.label !== m.id ? `${m.label} (${m.id})` : m.id;
+    mSel.appendChild(opt);
+  }
+  if (pref.model !== "auto" && !seen.has(pref.model)) {
+    const optCustom = document.createElement("option");
+    optCustom.value = pref.model;
+    optCustom.textContent = shortModelName(agent, pref.model);
+    mSel.appendChild(optCustom);
+  }
+  mSel.value = pref.model;
+  populateStrengthSelect(agent, mSel.value, pref.strength);
+}
+
+function openModelPicker(agent) {
+  if (!["claude", "gemini", "gpt"].includes(agent)) return;
+  closeDrawers();
+  setEnergyOpen(false);
+  setSoundOpen(false);
+  pickerAgent = agent;
+  populateModelPicker(agent);
+  const panel = el("modelPickerPanel");
+  if (panel) {
+    panel.classList.add("open");
+    panel.setAttribute("aria-hidden", "false");
+  }
+  if (!modelCatalog.loading && !modelCatalog[agent].length) {
+    return loadModels(true);
+  }
+}
+
+function closeModelPicker() {
+  pickerAgent = null;
+  const panel = el("modelPickerPanel");
+  if (panel) {
+    panel.classList.remove("open");
+    panel.setAttribute("aria-hidden", "true");
+  }
+}
+
+async function saveAgentModelPref(agent, model, strength) {
+  if (!currentProjectId || !["claude", "gemini", "gpt"].includes(agent)) return;
+  const view = selection;
+  try {
+    const r = await api(`/api/projects/${currentProjectId}/settings`, {
+      method: "PATCH",
+      body: JSON.stringify({ model_prefs: { [agent]: { model, strength } } }),
+    });
+    if (view !== selection) return;
+    if (r.state && currentState) {
+      currentState.project.model_prefs = r.state.project.model_prefs;
+      syncModelTriggers();
+    }
+    closeModelPicker();
+  } catch (e) {
+    if (view === selection) showRoundNotice(e.message);
   }
 }
 
@@ -594,10 +1185,12 @@ async function loadProjects() {
 }
 
 async function selectProject(id) {
+  stopSpeaking();
   const view = ++selection;
   stopActiveRoundPoll();
   currentProjectId = id;
   currentState = null;
+  syncModelTriggers();
   stoppedAgentsNotice = [];
   answeringAgents.clear();
   setBusy(true, "Loading...");
@@ -664,16 +1257,29 @@ function createMessageElement(m) {
   badges.appendChild(nameEl);
 
   const isFake = (m.model || "").toUpperCase() === "FAKE GPT" || (m.content || "").includes("[FAKE GPT]");
+  const isAiSender = ["claude", "gemini", "gpt"].includes(m.sender);
   if (m.kind && !["chat", "speaker_summary"].includes(m.kind)) {
     const kindSpan = document.createElement("span");
     kindSpan.className = "badge";
     kindSpan.textContent = m.kind;
     badges.appendChild(kindSpan);
   }
-  if (m.model && !isFake) {
+  if (isAiSender && !isFake) {
+    const rawModel = String(m.model || "").trim();
+    const rawStrength = String(m.strength || "").trim().toLowerCase();
+    const modelLabel = formatReportedModelLabel(m.sender, rawModel, rawStrength);
+    const metaText = rawStrength ? `${modelLabel} · ${rawStrength}` : modelLabel;
+    const modelSpan = document.createElement("span");
+    modelSpan.className = "msg-time msg-model-meta";
+    modelSpan.textContent = metaText;
+    if (rawModel && !PLACEHOLDER_MODELS.has(rawModel.toLowerCase())) {
+      modelSpan.title = rawStrength ? `${rawModel} (${rawStrength})` : rawModel;
+    }
+    badges.appendChild(modelSpan);
+  } else if (m.model && !isFake && !PLACEHOLDER_MODELS.has(String(m.model).trim().toLowerCase())) {
     const modelSpan = document.createElement("span");
     modelSpan.className = "msg-time";
-    modelSpan.textContent = m.model;
+    modelSpan.textContent = m.strength ? `${m.model} · ${m.strength}` : m.model;
     badges.appendChild(modelSpan);
   }
   if (isFake) {
@@ -699,10 +1305,27 @@ function createMessageElement(m) {
 
   head.appendChild(badges);
 
+  const rightMeta = document.createElement("span");
+  rightMeta.style.display = "inline-flex";
+  rightMeta.style.alignItems = "center";
+  rightMeta.style.gap = "6px";
+
+  if (isAiSender && m.content) {
+    const playBtn = document.createElement("button");
+    playBtn.type = "button";
+    playBtn.className = "msg-play-btn";
+    playBtn.dataset.playMsg = String(m.id ?? "");
+    playBtn.setAttribute("aria-label", `Read ${metaInfo.name} answer aloud`);
+    playBtn.textContent = "▶ Play";
+    playBtn.onclick = () => speakText(m.content, { manual: true });
+    rightMeta.appendChild(playBtn);
+  }
+
   const idSpan = document.createElement("span");
   idSpan.className = "msg-time";
   idSpan.textContent = `#${m.id}`;
-  head.appendChild(idSpan);
+  rightMeta.appendChild(idSpan);
+  head.appendChild(rightMeta);
 
   const body = document.createElement("div");
   body.className = "msg-body";
@@ -710,6 +1333,27 @@ function createMessageElement(m) {
 
   article.appendChild(head);
   article.appendChild(body);
+
+  if (m.kind === "error") {
+    const errMatch = String(m.content || "").match(/^(CLAUDE|GEMINI|GPT)\s+did not answer/i);
+    if (errMatch) {
+      const failedAg = errMatch[1].toLowerCase();
+      const pref = getAgentModelPref(failedAg);
+      if (pref.model !== "auto" || pref.strength !== "auto") {
+        const actions = document.createElement("div");
+        actions.className = "msg-error-actions";
+        const btnBack = document.createElement("button");
+        btnBack.type = "button";
+        btnBack.className = "d plate drawer-close";
+        btnBack.dataset.backToAuto = failedAg;
+        btnBack.textContent = "Back to Auto";
+        btnBack.onclick = () => saveAgentModelPref(failedAg, "auto", "auto");
+        actions.appendChild(btnBack);
+        article.appendChild(actions);
+      }
+    }
+  }
+
   return article;
 }
 
@@ -961,6 +1605,7 @@ function renderState(opts = {}) {
   }
   el("chkAutoSummary").checked = project.auto_summary !== 0 && project.auto_summary !== false;
   syncOrbStates();
+  syncModelTriggers();
 
   // Roles + Speaker bar inside Control room
   el("rolesBar").style.display = "flex";
@@ -1075,6 +1720,7 @@ function triggerSummarise() {
 }
 
 async function triggerStop() {
+  stopSpeaking();
   const view = selection;
   if (!currentProjectId) return;
   const stopBtn = el("btnStop");
@@ -1092,6 +1738,9 @@ async function triggerStop() {
 async function runRound(path, label) {
   if (!currentProjectId || busy) return;
   const view = selection;
+  const prevPendingIds = new Set(
+    ((currentState && currentState.approvals) || []).filter((a) => a.status === "pending").map((a) => a.id)
+  );
   stoppedAgentsNotice = [];
   setBusy(true, label);
   showRoundNotice("");
@@ -1100,11 +1749,18 @@ async function runRound(path, label) {
     if (view !== selection) return;
     currentState = r.state;
     renderState();
+    const newPending = ((r.state && r.state.approvals) || []).some(
+      (a) => a.status === "pending" && !prevPendingIds.has(a.id)
+    );
+    if (newPending) playCue("approve");
     if (r.stopped) showRoundNotice("Stopped. Some files may already have changed.");
     await loadProjects();
     loadUsage();
   } catch (e) {
-    if (view === selection) showRoundNotice(e.message);
+    if (view === selection) {
+      showRoundNotice(e.message);
+      playCue("error");
+    }
   } finally {
     if (view === selection) setBusy(false);
   }
@@ -1156,6 +1812,7 @@ async function sendLiveChat(txt, target, draft = txt, useTools = false) {
       let forceScroll = false;
       if (ev.type === "user_message" && ev.message) {
         msgList.appendChild(createMessageElement(ev.message));
+        playCue("sent");
         // Always scroll to the user's own message right after Send; after that follow only if near bottom!
         forceScroll = true;
       } else if (ev.type === "thinking" && Array.isArray(ev.agents)) {
@@ -1195,6 +1852,11 @@ async function sendLiveChat(txt, target, draft = txt, useTools = false) {
       } else if (ev.type === "agent_reply") {
         answeringAgents.delete(ev.agent);
         syncOrbStates();
+        if (ev.ok && ["claude", "gemini", "gpt"].includes(ev.agent)) {
+          playCue(`reply_${ev.agent}`);
+        } else if (!ev.ok) {
+          playCue("error");
+        }
         const placeholder = el(`think-${ev.agent}`);
         const msgEl = ev.message ? createMessageElement(ev.message) : null;
         if (placeholder && msgEl) {
@@ -1224,9 +1886,15 @@ async function sendLiveChat(txt, target, draft = txt, useTools = false) {
         } else if (msgEl) {
           msgList.appendChild(msgEl);
         }
+        if (voiceEnabled && target === "all" && ev.ok && ev.message && ev.message.content) {
+          speakText(ev.message.content, { manual: false });
+        }
       } else if (ev.type === "done" && ev.state) {
         completed = true;
         currentState = ev.state;
+        if (ev.ok && !ev.stopped && ev.target === "all") {
+          playCue("all_done");
+        }
         loadUsage();
       }
       if (forceScroll || follow) feed.scrollTop = feed.scrollHeight;
@@ -1300,6 +1968,41 @@ el("drawerBackdrop").onclick = closeDrawers;
 el("btnRefreshUsage").onclick = loadUsage;
 el("btnEnergy").onclick = toggleEnergy;
 el("btnCloseEnergy").onclick = () => setEnergyOpen(false);
+if (el("btnSound")) el("btnSound").onclick = toggleSoundPanel;
+if (el("btnCloseSound")) el("btnCloseSound").onclick = () => setSoundOpen(false);
+if (el("btnStopSpeaking")) el("btnStopSpeaking").onclick = stopSpeaking;
+if (el("btnPanelStopSpeaking")) el("btnPanelStopSpeaking").onclick = stopSpeaking;
+if (el("chkVoiceEnabled")) {
+  el("chkVoiceEnabled").onchange = () => {
+    voiceEnabled = Boolean(el("chkVoiceEnabled").checked);
+    writeStorage("splitdeck.voice.enabled", voiceEnabled ? "1" : "0");
+    if (!voiceEnabled) stopSpeaking();
+  };
+}
+if (el("voiceVolume")) {
+  el("voiceVolume").oninput = () => {
+    const v = parseFloat(el("voiceVolume").value);
+    if (!Number.isNaN(v)) {
+      voiceVolume = Math.max(0, Math.min(1, v));
+      writeStorage("splitdeck.voice.volume", String(voiceVolume));
+      if (activeVoiceAudio) activeVoiceAudio.volume = voiceVolume;
+    }
+  };
+}
+if (el("btnSaveVoiceLimit")) el("btnSaveVoiceLimit").onclick = saveVoiceLimit;
+if (el("chkSoundsEnabled")) {
+  el("chkSoundsEnabled").onchange = () => {
+    if (window.SplitDeckSounds) window.SplitDeckSounds.setEnabled(el("chkSoundsEnabled").checked);
+  };
+}
+if (el("soundsVolume")) {
+  el("soundsVolume").oninput = () => {
+    if (window.SplitDeckSounds) window.SplitDeckSounds.setVolume(el("soundsVolume").value);
+  };
+}
+if (el("btnTestSound")) {
+  el("btnTestSound").onclick = () => playCue("all_done");
+}
 el("btnCalm").onclick = toggleCalm;
 el("btnSwapHost").onclick = swapHost;
 el("btnHostStage").onclick = swapHost;
@@ -1311,6 +2014,33 @@ el("btnStop").onclick = triggerStop;
 document.querySelectorAll("[data-orb-target]").forEach((btn) => {
   btn.onclick = () => pickTarget(btn.dataset.orbTarget);
 });
+
+document.querySelectorAll("[data-model-picker]").forEach((btn) => {
+  btn.onclick = (ev) => {
+    ev.stopPropagation();
+    openModelPicker(btn.dataset.modelPicker);
+  };
+});
+
+if (el("btnCloseModelPicker")) el("btnCloseModelPicker").onclick = closeModelPicker;
+if (el("pickerModelSelect")) {
+  el("pickerModelSelect").onchange = () => {
+    if (!pickerAgent) return;
+    populateStrengthSelect(pickerAgent, el("pickerModelSelect").value, el("pickerStrengthSelect").value);
+  };
+}
+if (el("btnPickerSave")) {
+  el("btnPickerSave").onclick = () => {
+    if (!pickerAgent) return;
+    return saveAgentModelPref(pickerAgent, el("pickerModelSelect").value, el("pickerStrengthSelect").value);
+  };
+}
+if (el("btnPickerResetAuto")) {
+  el("btnPickerResetAuto").onclick = () => {
+    if (!pickerAgent) return;
+    return saveAgentModelPref(pickerAgent, "auto", "auto");
+  };
+}
 
 el("chatTarget").onchange = () => pickTarget(el("chatTarget").value);
 
@@ -1349,6 +2079,7 @@ el("newForm").onsubmit = async (ev) => {
 
 el("chatForm").onsubmit = async (ev) => {
   ev.preventDefault();
+  stopSpeaking();
   const draft = el("chatInput").value;
   const txt = draft.trim();
   if (!txt) return;
@@ -1374,8 +2105,11 @@ el("chatForm").onsubmit = async (ev) => {
 // Keyboard shortcuts: Escape closes overlays/drawers; 1-key F triggers Fix Loop when not typing
 document.addEventListener("keydown", (ev) => {
   if (ev.key === "Escape") {
+    stopSpeaking();
     closeDrawers();
     setEnergyOpen(false);
+    setSoundOpen(false);
+    closeModelPicker();
     return;
   }
   const tag = (ev.target && ev.target.tagName) || "";
@@ -1390,8 +2124,12 @@ document.addEventListener("keydown", (ev) => {
 syncLayoutMode();
 syncMediaMotion();
 syncOrbStates();
+syncVoiceUI();
+syncSoundsUI();
 loadHealth();
 loadUsage();
+loadModels();
+loadVoiceStatus();
 loadProjects();
 
 const upgradeMedia = () => {

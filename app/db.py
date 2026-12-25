@@ -82,11 +82,15 @@ class Database:
                 "baseline_manifest_json",
                 "last_chat_target",
                 "auto_summary",
+                "model_prefs_json",
             }
             if not required_cols.issubset(cols):
                 return True
             msg_cols = {row[1] for row in conn.execute("PRAGMA table_info(messages)").fetchall()}
-            if not {"first_word_ms", "total_ms"}.issubset(msg_cols):
+            if not {"first_word_ms", "total_ms", "strength"}.issubset(msg_cols):
+                return True
+            turn_cols = {row[1] for row in conn.execute("PRAGMA table_info(turns)").fetchall()}
+            if "strength" not in turn_cols:
                 return True
             ag_cols = {row[1] for row in conn.execute("PRAGMA table_info(agent_state)").fetchall()}
             if not {"chat_last_seen_msg_id", "chat_session_id"}.issubset(ag_cols):
@@ -130,6 +134,7 @@ class Database:
                     baseline_manifest_json TEXT NOT NULL DEFAULT '',
                     last_chat_target TEXT NOT NULL DEFAULT 'gpt',
                     auto_summary INTEGER NOT NULL DEFAULT 1,
+                    model_prefs_json TEXT NOT NULL DEFAULT '{}',
                     created_at TEXT NOT NULL
                 );
 
@@ -139,6 +144,7 @@ class Database:
                     sender TEXT NOT NULL,
                     kind TEXT NOT NULL DEFAULT 'chat',
                     model TEXT NOT NULL DEFAULT '',
+                    strength TEXT NOT NULL DEFAULT '',
                     content TEXT NOT NULL,
                     first_word_ms INTEGER,
                     total_ms INTEGER,
@@ -160,6 +166,7 @@ class Database:
                     project_id INTEGER NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
                     agent TEXT NOT NULL,
                     model TEXT NOT NULL,
+                    strength TEXT NOT NULL DEFAULT '',
                     phase TEXT NOT NULL,
                     delta_chars INTEGER NOT NULL DEFAULT 0,
                     full_chars INTEGER NOT NULL DEFAULT 0,
@@ -197,6 +204,18 @@ class Database:
                     payload_json TEXT NOT NULL,
                     updated_at TEXT NOT NULL
                 );
+
+                CREATE TABLE IF NOT EXISTS voice_usage (
+                    month TEXT PRIMARY KEY,
+                    chars_sent INTEGER NOT NULL DEFAULT 0,
+                    updated_at TEXT NOT NULL
+                );
+
+                CREATE TABLE IF NOT EXISTS app_settings (
+                    key TEXT PRIMARY KEY,
+                    value TEXT NOT NULL,
+                    updated_at TEXT NOT NULL
+                );
                 """
             )
 
@@ -212,15 +231,24 @@ class Database:
                 ("baseline_manifest_json", "TEXT NOT NULL DEFAULT ''"),
                 ("last_chat_target", f"TEXT NOT NULL DEFAULT '{DEFAULT_CHAT_TARGET}'"),
                 ("auto_summary", "INTEGER NOT NULL DEFAULT 1"),
+                ("model_prefs_json", "TEXT NOT NULL DEFAULT '{}'"),
             ]
             for col_name, col_def in legacy_additions:
                 if col_name not in cols:
                     conn.execute(f"ALTER TABLE projects ADD COLUMN {col_name} {col_def}")
 
             msg_cols = {row[1] for row in conn.execute("PRAGMA table_info(messages)").fetchall()}
-            for col_name, col_def in (("first_word_ms", "INTEGER"), ("total_ms", "INTEGER")):
+            for col_name, col_def in (
+                ("first_word_ms", "INTEGER"),
+                ("total_ms", "INTEGER"),
+                ("strength", "TEXT NOT NULL DEFAULT ''"),
+            ):
                 if col_name not in msg_cols:
                     conn.execute(f"ALTER TABLE messages ADD COLUMN {col_name} {col_def}")
+
+            turn_cols = {row[1] for row in conn.execute("PRAGMA table_info(turns)").fetchall()}
+            if "strength" not in turn_cols:
+                conn.execute("ALTER TABLE turns ADD COLUMN strength TEXT NOT NULL DEFAULT ''")
 
             ag_cols = {row[1] for row in conn.execute("PRAGMA table_info(agent_state)").fetchall()}
             for col_name, col_def in (
@@ -323,6 +351,9 @@ class Database:
         if "baseline_manifest" in fields:
             bm = fields.pop("baseline_manifest")
             fields["baseline_manifest_json"] = json.dumps(bm) if bm is not None else ""
+        if "model_prefs" in fields:
+            mp = fields.pop("model_prefs")
+            fields["model_prefs_json"] = json.dumps(mp) if isinstance(mp, dict) else "{}"
         allowed = {
             "stage",
             "active_agent",
@@ -338,6 +369,7 @@ class Database:
             "baseline_manifest_json",
             "last_chat_target",
             "auto_summary",
+            "model_prefs_json",
         }
         cols = [k for k in fields if k in allowed]
         if not cols:
@@ -372,6 +404,20 @@ class Database:
             d["baseline_manifest"] = json.loads(raw_bm) if raw_bm else None
         except json.JSONDecodeError:
             d["baseline_manifest"] = None
+        raw_mp = d.get("model_prefs_json") or ""
+        try:
+            mp_parsed = json.loads(raw_mp) if raw_mp else {}
+        except json.JSONDecodeError:
+            mp_parsed = {}
+        d["model_prefs"] = {
+            ag: {
+                "model": str((mp_parsed.get(ag) or {}).get("model") or "auto"),
+                "strength": str((mp_parsed.get(ag) or {}).get("strength") or "auto"),
+            }
+            for ag in VALID_AGENTS
+        }
+        if (mp_parsed.get("gemini") or {}).get("slug"):
+            d["model_prefs"]["gemini"]["slug"] = mp_parsed["gemini"]["slug"]
         return d
 
     # --- Messages & Delta Cursors ---
@@ -384,15 +430,16 @@ class Database:
         model: str = "",
         first_word_ms: int | None = None,
         total_ms: int | None = None,
+        strength: str = "",
     ) -> dict[str, Any]:
         now = utc_now()
         with self.connect() as conn:
             cur = conn.execute(
                 """
-                INSERT INTO messages (project_id, sender, kind, model, content, first_word_ms, total_ms, created_at)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                INSERT INTO messages (project_id, sender, kind, model, strength, content, first_word_ms, total_ms, created_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
-                (project_id, sender, kind, model, content, first_word_ms, total_ms, now),
+                (project_id, sender, kind, model, strength or "", content, first_word_ms, total_ms, now),
             )
             mid = int(cur.lastrowid)
             row = conn.execute("SELECT * FROM messages WHERE id = ?", (mid,)).fetchone()
@@ -470,19 +517,21 @@ class Database:
         duration_ms: int = 0,
         ok: bool = True,
         error: str = "",
+        strength: str = "",
     ) -> None:
         with self.connect() as conn:
             conn.execute(
                 """
                 INSERT INTO turns (
-                    project_id, agent, model, phase, delta_chars, full_chars,
+                    project_id, agent, model, strength, phase, delta_chars, full_chars,
                     input_tokens, cache_read_tokens, output_tokens, duration_ms, ok, error, created_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     project_id,
                     agent,
                     model,
+                    strength or "",
                     phase,
                     delta_chars,
                     full_chars,
@@ -681,3 +730,53 @@ class Database:
                 bucket["tokens_reported"] = True
 
         return summary
+
+    def get_voice_monthly_limit(self, default_limit: int = 20_000) -> int:
+        with self.connect() as conn:
+            row = conn.execute(
+                "SELECT value FROM app_settings WHERE key = 'voice_monthly_limit'"
+            ).fetchone()
+        if not row:
+            return default_limit
+        try:
+            val = int(row["value"])
+            return val if val >= 0 else default_limit
+        except (TypeError, ValueError):
+            return default_limit
+
+    def set_voice_monthly_limit(self, limit: int) -> int:
+        clean = max(0, int(limit))
+        with self.connect() as conn:
+            conn.execute(
+                """
+                INSERT INTO app_settings (key, value, updated_at)
+                VALUES ('voice_monthly_limit', ?, ?)
+                ON CONFLICT(key) DO UPDATE SET value=excluded.value, updated_at=excluded.updated_at
+                """,
+                (str(clean), utc_now()),
+            )
+        return clean
+
+    def get_voice_chars_month(self, month: str) -> int:
+        with self.connect() as conn:
+            row = conn.execute(
+                "SELECT chars_sent FROM voice_usage WHERE month = ?",
+                (month,),
+            ).fetchone()
+        return int(row["chars_sent"]) if row else 0
+
+    def add_voice_chars(self, month: str, chars: int) -> int:
+        delta = max(0, int(chars))
+        with self.connect() as conn:
+            conn.execute(
+                """
+                INSERT INTO voice_usage (month, chars_sent, updated_at)
+                VALUES (?, ?, ?)
+                ON CONFLICT(month) DO UPDATE SET
+                    chars_sent = voice_usage.chars_sent + excluded.chars_sent,
+                    updated_at = excluded.updated_at
+                """,
+                (month, delta, utc_now()),
+            )
+            row = conn.execute("SELECT chars_sent FROM voice_usage WHERE month = ?", (month,)).fetchone()
+        return int(row["chars_sent"]) if row else delta

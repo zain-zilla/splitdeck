@@ -456,8 +456,15 @@
     body.compact-host .phone-orbs {
       padding: 8px 8px 4px;
     }
-    .phone-orb-btn {
+    .phone-orb-slot {
       flex: 1 1 0;
+      min-width: 0;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+    }
+    .phone-orb-btn {
+      width: 100%;
       min-width: 0;
       min-height: 44px;
       display: flex;
@@ -465,6 +472,127 @@
       align-items: center;
       text-align: center;
       padding: 2px;
+    }
+    .orb-model-trigger {
+      display: inline-block;
+      min-height: 32px;
+      max-width: 100%;
+      margin-top: 1px;
+      padding: 2px 7px;
+      border-radius: 999px;
+      font-family: var(--font-mono);
+      font-size: 11px;
+      line-height: 1.25;
+      color: var(--muted);
+      background: rgba(12, 18, 18, 0.72);
+      border: 1px solid rgba(214, 232, 226, 0.18);
+      overflow-wrap: anywhere;
+      white-space: normal;
+    }
+    .orb-model-trigger:hover {
+      color: var(--text);
+      border-color: rgba(243, 220, 200, 0.55);
+      background: rgba(24, 34, 33, 0.9);
+    }
+    .orb-model-trigger.custom {
+      color: #fde68a;
+      border-color: rgba(245, 158, 11, 0.5);
+    }
+    .msg-error-actions {
+      margin-top: 8px;
+      display: flex;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+    .msg-play-btn {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      padding: 2px 9px;
+      min-height: 26px;
+      border-radius: 999px;
+      font-family: var(--font-mono);
+      font-size: 12px;
+      color: var(--text);
+      background: rgba(18, 28, 27, 0.85);
+      border: 1px solid rgba(214, 232, 226, 0.25);
+    }
+    .msg-play-btn:hover {
+      border-color: rgba(243, 220, 200, 0.65);
+      background: rgba(28, 42, 40, 0.95);
+    }
+    .sound-section {
+      border-top: 1px solid rgba(214, 232, 226, 0.14);
+      padding-top: 12px;
+      margin-top: 12px;
+    }
+    .sound-section:first-of-type { border-top: 0; padding-top: 0; margin-top: 0; }
+    .sound-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      margin-top: 8px;
+      font-size: 13px;
+    }
+    .sound-row input[type="range"] {
+      flex: 1 1 130px;
+      accent-color: #86ebc7;
+    }
+    .sound-row input[type="number"] {
+      width: 110px;
+      min-height: 36px;
+      padding: 4px 8px;
+      border-radius: 10px;
+      border: 1px solid rgba(214, 232, 226, 0.25);
+      background: #060a0a;
+      color: var(--text);
+      font-family: var(--font-mono);
+      font-size: 13px;
+    }
+    .what-read-box {
+      margin-top: 8px;
+      padding: 8px 10px;
+      border-radius: 12px;
+      background: rgba(6, 10, 10, 0.78);
+      border: 1px solid rgba(214, 232, 226, 0.16);
+      font-size: 13px;
+      line-height: 1.4;
+      color: var(--muted);
+      max-height: 110px;
+      overflow-y: auto;
+      overflow-wrap: anywhere;
+    }
+    .model-picker-overlay {
+      position: absolute;
+      top: 14px;
+      left: 14px;
+      right: 14px;
+      max-width: 360px;
+      margin: 0 auto;
+      z-index: 25;
+      padding: 18px;
+      border-radius: 28px 18px 28px 18px;
+      display: none;
+    }
+    .model-picker-overlay.open { display: block; }
+    .model-picker-overlay label {
+      display: block;
+      font-size: 13px;
+      color: var(--muted);
+      margin: 10px 0 4px;
+      font-weight: 600;
+    }
+    .model-picker-overlay select {
+      width: 100%;
+      min-height: 40px;
+      padding: 6px 10px;
+      border-radius: 10px;
+      border: 1px solid rgba(214, 232, 226, 0.25);
+      background: #060a0a;
+      color: var(--text);
+      font-family: inherit;
+      font-size: 14px;
     }
     .phone-orb-btn .org {
       position: relative;
@@ -1159,9 +1287,12 @@
         flex-wrap: nowrap;
         gap: 4px;
       }
+      .proj-trigger {
+        padding: 4px 6px;
+      }
       .hdr-btn {
         min-height: 44px;
-        padding: 0 9px;
+        padding: 0 8px;
         font-size: 12px;
       }
       .slim-btn {
@@ -1235,17 +1366,41 @@
       .orb-halo.active { opacity: 0.82; }
       .orb-halo.answering { animation: think 0.9s ease-in-out infinite; opacity: 0.95; }
 
-      .wide-orb-btn {
+      .wide-orb-slot {
         position: absolute;
         width: calc(124 * var(--s));
         text-align: center;
+        z-index: 2;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        pointer-events: none;
+      }
+      .wide-orb-slot[data-slot="claude"] { left: calc(158 * var(--s)); top: calc(20 * var(--s)); }
+      .wide-orb-slot[data-slot="gemini"] { left: calc(50 * var(--s)); top: calc(196 * var(--s)); }
+      .wide-orb-slot[data-slot="gpt"] { left: calc(266 * var(--s)); top: calc(196 * var(--s)); }
+      .wide-orb-slot:has(.wide-orb-btn.active),
+      .wide-orb-slot:has(.wide-orb-btn.answering) { z-index: 4; }
+      .wide-orb-btn {
+        position: relative;
+        width: 100%;
+        text-align: center;
         z-index: 1;
       }
-      .wide-orb-btn.active,
-      .wide-orb-btn.answering { z-index: 3; }
-      .wide-orb-btn[data-orb-target="claude"] { left: calc(158 * var(--s)); top: calc(30 * var(--s)); }
-      .wide-orb-btn[data-orb-target="gemini"] { left: calc(50 * var(--s)); top: calc(200 * var(--s)); }
-      .wide-orb-btn[data-orb-target="gpt"] { left: calc(266 * var(--s)); top: calc(200 * var(--s)); }
+      .wide-orb-slot .orb-model-trigger {
+        position: relative;
+        z-index: 3;
+        pointer-events: auto;
+        margin-top: 2px;
+        max-width: calc(144 * var(--s));
+      }
+      .wide-orb-slot[data-slot="claude"] .orb-model-trigger {
+        position: absolute;
+        left: calc(100% + 8px);
+        top: 35%;
+        width: calc(134 * var(--s));
+        border-radius: 14px;
+      }
 
       .wide-orb-btn .orb-ring-wrap {
         position: relative;
@@ -1275,7 +1430,7 @@
         justify-content: center;
         gap: 5px;
         position: relative;
-        margin-top: -2px;
+        margin-top: -10px;
         padding: 3px 12px 4px;
         border-radius: 16px 11px 16px 11px;
         font-size: 13px;
@@ -1377,44 +1532,53 @@
         <div class="orb-halo" data-agent="gemini" aria-hidden="true"></div>
         <div class="orb-halo" data-agent="gpt" aria-hidden="true"></div>
 
-        <button type="button" class="orb-btn wide-orb-btn" data-orb-target="claude" aria-pressed="false" aria-label="Talk to Claude">
-          <span class="orb-ring-wrap">
-            <svg class="orb-ring" data-ring="claude" aria-hidden="true" viewBox="0 0 124 124" style="visibility:hidden;">
-              <circle cx="62" cy="62" r="57" fill="none" stroke="#e6eeea" stroke-opacity=".14" stroke-width="2"></circle>
-              <circle class="orb-ring-arc" cx="62" cy="62" r="57" fill="none" stroke="#ffb594" stroke-width="3" stroke-linecap="round" pathLength="100" stroke-dasharray="0 100" transform="rotate(-90 62 62)"></circle>
-            </svg>
-          </span>
-          <span class="orb" data-orb-wrap="claude" aria-hidden="true">
-            <img class="orb-img" data-agent="claude" src="/static/look/orb_claude_still.webp" data-still="/static/look/orb_claude_still.webp" data-anim="/static/look/orb_claude.webp" alt="" />
-          </span>
-          <span class="plate orb-label" style="color:#ffb594;"><span class="d orb-name">Claude</span><span class="orb-pct" data-pct="claude"></span></span>
-        </button>
+        <div class="wide-orb-slot" data-slot="claude">
+          <button type="button" class="orb-btn wide-orb-btn" data-orb-target="claude" aria-pressed="false" aria-label="Talk to Claude">
+            <span class="orb-ring-wrap">
+              <svg class="orb-ring" data-ring="claude" aria-hidden="true" viewBox="0 0 124 124" style="visibility:hidden;">
+                <circle cx="62" cy="62" r="57" fill="none" stroke="#e6eeea" stroke-opacity=".14" stroke-width="2"></circle>
+                <circle class="orb-ring-arc" cx="62" cy="62" r="57" fill="none" stroke="#ffb594" stroke-width="3" stroke-linecap="round" pathLength="100" stroke-dasharray="0 100" transform="rotate(-90 62 62)"></circle>
+              </svg>
+            </span>
+            <span class="orb" data-orb-wrap="claude" aria-hidden="true">
+              <img class="orb-img" data-agent="claude" src="/static/look/orb_claude_still.webp" data-still="/static/look/orb_claude_still.webp" data-anim="/static/look/orb_claude.webp" alt="" />
+            </span>
+            <span class="plate orb-label" style="color:#ffb594;"><span class="d orb-name">Claude</span><span class="orb-pct" data-pct="claude"></span></span>
+          </button>
+          <button type="button" class="orb-model-trigger" data-model-picker="claude" aria-haspopup="dialog" aria-label="Choose Claude model and strength">Auto</button>
+        </div>
 
-        <button type="button" class="orb-btn wide-orb-btn" data-orb-target="gemini" aria-pressed="false" aria-label="Talk to Gemini">
-          <span class="orb-ring-wrap">
-            <svg class="orb-ring" data-ring="gemini" aria-hidden="true" viewBox="0 0 124 124" style="visibility:hidden;">
-              <circle cx="62" cy="62" r="57" fill="none" stroke="#e6eeea" stroke-opacity=".14" stroke-width="2"></circle>
-              <circle class="orb-ring-arc" cx="62" cy="62" r="57" fill="none" stroke="#a3bdff" stroke-width="3" stroke-linecap="round" pathLength="100" stroke-dasharray="0 100" transform="rotate(-90 62 62)"></circle>
-            </svg>
-          </span>
-          <span class="orb" data-orb-wrap="gemini" aria-hidden="true">
-            <img class="orb-img" data-agent="gemini" src="/static/look/orb_gemini_still.webp" data-still="/static/look/orb_gemini_still.webp" data-anim="/static/look/orb_gemini.webp" alt="" />
-          </span>
-          <span class="plate orb-label" style="color:#a3bdff;"><span class="d orb-name">Gemini</span><span class="orb-pct" data-pct="gemini"></span></span>
-        </button>
+        <div class="wide-orb-slot" data-slot="gemini">
+          <button type="button" class="orb-btn wide-orb-btn" data-orb-target="gemini" aria-pressed="false" aria-label="Talk to Gemini">
+            <span class="orb-ring-wrap">
+              <svg class="orb-ring" data-ring="gemini" aria-hidden="true" viewBox="0 0 124 124" style="visibility:hidden;">
+                <circle cx="62" cy="62" r="57" fill="none" stroke="#e6eeea" stroke-opacity=".14" stroke-width="2"></circle>
+                <circle class="orb-ring-arc" cx="62" cy="62" r="57" fill="none" stroke="#a3bdff" stroke-width="3" stroke-linecap="round" pathLength="100" stroke-dasharray="0 100" transform="rotate(-90 62 62)"></circle>
+              </svg>
+            </span>
+            <span class="orb" data-orb-wrap="gemini" aria-hidden="true">
+              <img class="orb-img" data-agent="gemini" src="/static/look/orb_gemini_still.webp" data-still="/static/look/orb_gemini_still.webp" data-anim="/static/look/orb_gemini.webp" alt="" />
+            </span>
+            <span class="plate orb-label" style="color:#a3bdff;"><span class="d orb-name">Gemini</span><span class="orb-pct" data-pct="gemini"></span></span>
+          </button>
+          <button type="button" class="orb-model-trigger" data-model-picker="gemini" aria-haspopup="dialog" aria-label="Choose Gemini model and strength">Auto</button>
+        </div>
 
-        <button type="button" class="orb-btn wide-orb-btn" data-orb-target="gpt" aria-pressed="true" aria-label="Talk to GPT">
-          <span class="orb-ring-wrap">
-            <svg class="orb-ring" data-ring="gpt" aria-hidden="true" viewBox="0 0 124 124" style="visibility:hidden;">
-              <circle cx="62" cy="62" r="57" fill="none" stroke="#e6eeea" stroke-opacity=".14" stroke-width="2"></circle>
-              <circle class="orb-ring-arc" cx="62" cy="62" r="57" fill="none" stroke="#86ebc7" stroke-width="3" stroke-linecap="round" pathLength="100" stroke-dasharray="0 100" transform="rotate(-90 62 62)"></circle>
-            </svg>
-          </span>
-          <span class="orb" data-orb-wrap="gpt" aria-hidden="true">
-            <img class="orb-img" data-agent="gpt" src="/static/look/orb_gpt_still.webp" data-still="/static/look/orb_gpt_still.webp" data-anim="/static/look/orb_gpt.webp" alt="" />
-          </span>
-          <span class="plate orb-label" style="color:#86ebc7;"><span class="d orb-name">GPT</span><span class="orb-pct" data-pct="gpt"></span></span>
-        </button>
+        <div class="wide-orb-slot" data-slot="gpt">
+          <button type="button" class="orb-btn wide-orb-btn" data-orb-target="gpt" aria-pressed="true" aria-label="Talk to GPT">
+            <span class="orb-ring-wrap">
+              <svg class="orb-ring" data-ring="gpt" aria-hidden="true" viewBox="0 0 124 124" style="visibility:hidden;">
+                <circle cx="62" cy="62" r="57" fill="none" stroke="#e6eeea" stroke-opacity=".14" stroke-width="2"></circle>
+                <circle class="orb-ring-arc" cx="62" cy="62" r="57" fill="none" stroke="#86ebc7" stroke-width="3" stroke-linecap="round" pathLength="100" stroke-dasharray="0 100" transform="rotate(-90 62 62)"></circle>
+              </svg>
+            </span>
+            <span class="orb" data-orb-wrap="gpt" aria-hidden="true">
+              <img class="orb-img" data-agent="gpt" src="/static/look/orb_gpt_still.webp" data-still="/static/look/orb_gpt_still.webp" data-anim="/static/look/orb_gpt.webp" alt="" />
+            </span>
+            <span class="plate orb-label" style="color:#86ebc7;"><span class="d orb-name">GPT</span><span class="orb-pct" data-pct="gpt"></span></span>
+          </button>
+          <button type="button" class="orb-model-trigger" data-model-picker="gpt" aria-haspopup="dialog" aria-label="Choose GPT model and strength">Auto</button>
+        </div>
 
         <button type="button" class="orb-btn core-orb-btn" data-orb-target="all" aria-pressed="false" aria-label="Talk to all three">
           <span class="orb" data-orb-wrap="all" aria-hidden="true">
@@ -1442,6 +1606,7 @@
           </div>
           <div class="header-actions">
             <button id="btnCalm" class="d plate hdr-btn" type="button" aria-pressed="false">Calm mode</button>
+            <button id="btnSound" class="d plate hdr-btn" type="button" aria-expanded="false">Sound</button>
             <button id="btnEnergy" class="d pearl hdr-btn" type="button" aria-expanded="false">Energy</button>
             <button id="btnMap" class="d plate hdr-btn" type="button" aria-expanded="false">
               <span>Control room</span>
@@ -1452,46 +1617,74 @@
 
         <!-- Phone-layout 4-orb bar -->
         <div class="phone-orbs" role="group" aria-label="Choose AI target">
-          <button type="button" class="orb-btn phone-orb-btn" data-orb-target="claude" aria-pressed="false" style="--orb-c:#ffb594; --orb-glow:rgba(255,181,148,.55);">
-            <span class="org" aria-hidden="true">
-              <span class="orb" data-orb-wrap="claude">
-                <img class="orb-img" data-agent="claude" src="/static/look/orb_claude_still.webp" data-still="/static/look/orb_claude_still.webp" data-anim="/static/look/orb_claude.webp" alt="" />
+          <div class="phone-orb-slot">
+            <button type="button" class="orb-btn phone-orb-btn" data-orb-target="claude" aria-pressed="false" style="--orb-c:#ffb594; --orb-glow:rgba(255,181,148,.55);">
+              <span class="org" aria-hidden="true">
+                <span class="orb" data-orb-wrap="claude">
+                  <img class="orb-img" data-agent="claude" src="/static/look/orb_claude_still.webp" data-still="/static/look/orb_claude_still.webp" data-anim="/static/look/orb_claude.webp" alt="" />
+                </span>
               </span>
-            </span>
-            <span class="d orb-name" style="color:#ffb594;">Claude</span>
-            <span class="orb-pct" data-pct="claude"></span>
-          </button>
+              <span class="d orb-name" style="color:#ffb594;">Claude</span>
+              <span class="orb-pct" data-pct="claude"></span>
+            </button>
+            <button type="button" class="orb-model-trigger" data-model-picker="claude" aria-haspopup="dialog" aria-label="Choose Claude model and strength">Auto</button>
+          </div>
 
-          <button type="button" class="orb-btn phone-orb-btn" data-orb-target="gemini" aria-pressed="false" style="--orb-c:#a3bdff; --orb-glow:rgba(163,189,255,.55);">
-            <span class="org" aria-hidden="true">
-              <span class="orb" data-orb-wrap="gemini">
-                <img class="orb-img" data-agent="gemini" src="/static/look/orb_gemini_still.webp" data-still="/static/look/orb_gemini_still.webp" data-anim="/static/look/orb_gemini.webp" alt="" />
+          <div class="phone-orb-slot">
+            <button type="button" class="orb-btn phone-orb-btn" data-orb-target="gemini" aria-pressed="false" style="--orb-c:#a3bdff; --orb-glow:rgba(163,189,255,.55);">
+              <span class="org" aria-hidden="true">
+                <span class="orb" data-orb-wrap="gemini">
+                  <img class="orb-img" data-agent="gemini" src="/static/look/orb_gemini_still.webp" data-still="/static/look/orb_gemini_still.webp" data-anim="/static/look/orb_gemini.webp" alt="" />
+                </span>
               </span>
-            </span>
-            <span class="d orb-name" style="color:#a3bdff;">Gemini</span>
-            <span class="orb-pct" data-pct="gemini"></span>
-          </button>
+              <span class="d orb-name" style="color:#a3bdff;">Gemini</span>
+              <span class="orb-pct" data-pct="gemini"></span>
+            </button>
+            <button type="button" class="orb-model-trigger" data-model-picker="gemini" aria-haspopup="dialog" aria-label="Choose Gemini model and strength">Auto</button>
+          </div>
 
-          <button type="button" class="orb-btn phone-orb-btn" data-orb-target="gpt" aria-pressed="true" style="--orb-c:#86ebc7; --orb-glow:rgba(134,235,199,.55);">
-            <span class="org" aria-hidden="true">
-              <span class="orb" data-orb-wrap="gpt">
-                <img class="orb-img" data-agent="gpt" src="/static/look/orb_gpt_still.webp" data-still="/static/look/orb_gpt_still.webp" data-anim="/static/look/orb_gpt.webp" alt="" />
+          <div class="phone-orb-slot">
+            <button type="button" class="orb-btn phone-orb-btn" data-orb-target="gpt" aria-pressed="true" style="--orb-c:#86ebc7; --orb-glow:rgba(134,235,199,.55);">
+              <span class="org" aria-hidden="true">
+                <span class="orb" data-orb-wrap="gpt">
+                  <img class="orb-img" data-agent="gpt" src="/static/look/orb_gpt_still.webp" data-still="/static/look/orb_gpt_still.webp" data-anim="/static/look/orb_gpt.webp" alt="" />
+                </span>
               </span>
-            </span>
-            <span class="d orb-name" style="color:#86ebc7;">GPT</span>
-            <span class="orb-pct" data-pct="gpt"></span>
-          </button>
+              <span class="d orb-name" style="color:#86ebc7;">GPT</span>
+              <span class="orb-pct" data-pct="gpt"></span>
+            </button>
+            <button type="button" class="orb-model-trigger" data-model-picker="gpt" aria-haspopup="dialog" aria-label="Choose GPT model and strength">Auto</button>
+          </div>
 
-          <button type="button" class="orb-btn phone-orb-btn" data-orb-target="all" aria-pressed="false" style="--orb-c:#e6eeea; --orb-glow:rgba(230,238,234,.55);">
-            <span class="org" aria-hidden="true">
-              <span class="orb" data-orb-wrap="all">
-                <img class="orb-img" data-agent="all" src="/static/look/orb_all_still.webp" data-still="/static/look/orb_all_still.webp" data-anim="/static/look/orb_all.webp" alt="" />
+          <div class="phone-orb-slot">
+            <button type="button" class="orb-btn phone-orb-btn" data-orb-target="all" aria-pressed="false" style="--orb-c:#e6eeea; --orb-glow:rgba(230,238,234,.55);">
+              <span class="org" aria-hidden="true">
+                <span class="orb" data-orb-wrap="all">
+                  <img class="orb-img" data-agent="all" src="/static/look/orb_all_still.webp" data-still="/static/look/orb_all_still.webp" data-anim="/static/look/orb_all.webp" alt="" />
+                </span>
               </span>
-            </span>
-            <span class="d orb-name" style="color:#e6eeea;">All</span>
-            <span class="orb-pct">three</span>
-          </button>
+              <span class="d orb-name" style="color:#e6eeea;">All</span>
+              <span class="orb-pct">three</span>
+            </button>
+          </div>
         </div>
+
+        <!-- Model & Strength Picker Popover -->
+        <section id="modelPickerPanel" class="grown model-picker-overlay" aria-hidden="true" role="dialog" aria-label="Choose model and strength">
+          <div class="energy-head" style="margin-bottom:8px;">
+            <h2 id="modelPickerTitle" class="d metaltext" style="margin:0; font-size:18px;">Model &amp; strength</h2>
+            <button id="btnCloseModelPicker" type="button" class="d plate drawer-close">Close</button>
+          </div>
+          <label for="pickerModelSelect">Model</label>
+          <select id="pickerModelSelect"></select>
+          <label for="pickerStrengthSelect">Strength</label>
+          <select id="pickerStrengthSelect"></select>
+          <p class="hint" id="modelPickerNote" style="margin:10px 0 0; line-height:1.4;">High thinks longer, answers slower and uses more of your limit.</p>
+          <div style="display:flex; gap:8px; justify-content:flex-end; margin-top:14px;">
+            <button id="btnPickerResetAuto" type="button" class="d plate drawer-close">Back to Auto</button>
+            <button id="btnPickerSave" type="button" class="d pearl drawer-close">Save</button>
+          </div>
+        </section>
 
         <!-- 1-line Expandable Merge Gate -->
         <div id="gateBanner" class="gate-banner" style="display:none;"></div>
@@ -1507,6 +1700,61 @@
           </div>
           <div id="energyVials" class="energy-vials"></div>
           <div id="usagePanel" class="hint">Loading usage...</div>
+        </section>
+
+        <!-- Sound & Voice Overlay -->
+        <section id="soundPanel" class="grown energy-overlay" aria-hidden="true" aria-label="Voice and sound settings">
+          <div class="energy-head">
+            <h2 class="d metaltext" style="margin:0; font-size:19px;">Sound &amp; voice</h2>
+            <button id="btnCloseSound" type="button" class="d plate drawer-close">Close</button>
+          </div>
+
+          <div class="sound-section" id="voiceSection">
+            <div class="usage-name">
+              <span>Voice</span>
+              <span id="voiceModeBadge" class="badge">Free test voice</span>
+            </div>
+            <label class="sound-row" style="cursor:pointer;">
+              <span>Auto-read @all summary</span>
+              <input id="chkVoiceEnabled" type="checkbox" />
+            </label>
+            <label class="sound-row">
+              <span>Voice volume</span>
+              <input id="voiceVolume" type="range" min="0" max="1" step="0.05" value="0.85" aria-label="Voice volume" />
+            </label>
+            <div class="sound-row">
+              <span>Month usage</span>
+              <span id="voiceUsageText" class="hint">0 / 20,000 chars</span>
+            </div>
+            <div class="sound-row">
+              <label for="voiceLimitInput">Monthly limit</label>
+              <div style="display:flex; gap:6px; align-items:center;">
+                <input id="voiceLimitInput" type="number" min="0" max="5000000" step="1000" value="20000" />
+                <button id="btnSaveVoiceLimit" type="button" class="d plate drawer-close">Save</button>
+              </div>
+            </div>
+            <div id="voiceStatusNote" class="usage-note" style="display:none;" role="status"></div>
+            <div class="sound-row" style="margin-top:10px;">
+              <span class="hint">What I read</span>
+              <button id="btnPanelStopSpeaking" type="button" class="d danger" style="min-height:36px; padding:0 12px;" disabled>Stop speaking</button>
+            </div>
+            <div id="voiceWhatRead" class="what-read-box">Nothing read yet.</div>
+          </div>
+
+          <div class="sound-section" id="soundsSection">
+            <div class="usage-name">
+              <span>Sounds</span>
+              <button id="btnTestSound" type="button" class="d plate drawer-close" style="min-height:32px; padding:0 10px; font-size:12px;">Test tone</button>
+            </div>
+            <label class="sound-row" style="cursor:pointer;">
+              <span>Gentle alien sound cues</span>
+              <input id="chkSoundsEnabled" type="checkbox" checked />
+            </label>
+            <label class="sound-row">
+              <span>Sounds volume</span>
+              <input id="soundsVolume" type="range" min="0" max="1" step="0.05" value="0.25" aria-label="Sounds volume" />
+            </label>
+          </div>
         </section>
 
         <!-- Chat Feed + Sticky Inline Approvals / MISSING Dock -->
@@ -1533,6 +1781,7 @@
               <button id="btnPlan" type="button" class="d plate slim-btn" disabled>1. Plan + Check</button>
               <button id="btnFix" type="button" class="d plate slim-btn" disabled>Fix Loop (F)</button>
               <button id="btnSummarise" type="button" class="d plate slim-btn" disabled>Summarise</button>
+              <button id="btnStopSpeaking" type="button" class="d danger slim-btn" style="display:none;">Stop speaking</button>
             </div>
             <div class="action-group">
               <label class="tools-label" title="Use slower read-only tools (files/web) for this message">
@@ -1692,6 +1941,7 @@
   </dialog>
 
   <script src="/static/format.js"></script>
+  <script src="/static/sounds.js"></script>
   <script src="/static/app.js"></script>
 </body>
 </html>
