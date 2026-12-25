@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import shutil
+import struct
 import subprocess
 from pathlib import Path
 
@@ -31,7 +32,14 @@ def test_health_and_pwa_assets(tmp_path: Path):
     manifest = r_man.json()
     assert manifest["name"] == "SplitDeck"
     assert manifest["display"] == "standalone"
-    assert len(manifest["icons"]) >= 2
+    assert manifest["theme_color"] == manifest["background_color"] == "#050708"
+    assert len(manifest["icons"]) == 3
+    assert {icon["src"]: (icon["sizes"], icon["type"], icon.get("purpose", "any"))
+            for icon in manifest["icons"]} == {
+        "/static/icon-192.png?v=2": ("192x192", "image/png", "any"),
+        "/static/icon-512.png?v=2": ("512x512", "image/png", "any"),
+        "/static/icon-maskable-512.png?v=2": ("512x512", "image/png", "maskable"),
+    }
 
     r_sw = client.get("/sw.js")
     assert r_sw.status_code == 200
@@ -40,8 +48,18 @@ def test_health_and_pwa_assets(tmp_path: Path):
     assert "/api/" in sw_text
     assert 'cache: "no-store"' in sw_text
 
-    assert client.get("/static/icon-192.png").status_code == 200
-    assert client.get("/static/icon-512.png").status_code == 200
+    icons = {icon["src"]: int(icon["sizes"].split("x")[0]) for icon in manifest["icons"]}
+    assert r_index.text.count('rel="icon"') == 3
+    for size in (16, 32, 48):
+        url = f"/static/favicon-{size}.png?v=2"
+        assert f'rel="icon" type="image/png" sizes="{size}x{size}" href="{url}"' in r_index.text
+        icons[url] = size
+    for url, size in icons.items():
+        response = client.get(url)
+        assert response.status_code == 200
+        assert response.headers["content-type"] == "image/png"
+        assert response.content.startswith(b"\x89PNG\r\n\x1a\n")
+        assert struct.unpack_from(">II", response.content, 16) == (size, size)
 
 
 def test_start_script_uses_python_m_uvicorn_and_checks_health():
