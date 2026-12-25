@@ -142,6 +142,7 @@ class VoiceSpeakInput(BaseModel):
     tone: Literal["professional", "friendly"] = "professional"
     speaker: Literal["host", "coach"] = "host"
     style: Literal["big_brother", "dry_calm"] | None = None
+    voice: Literal["coach12", "my_voice"] = "coach12"
 
 
 class VoiceSettingsUpdate(BaseModel):
@@ -1009,6 +1010,7 @@ def create_app(
         return {
             "configured": cfg.configured,
             "coach_configured": cfg.coach_configured,
+            "my_voice_configured": cfg.my_voice_configured,
             "has_key": bool(cfg.api_key),
             "has_voice_id": bool(cfg.voice_id),
             "model_id": cfg.model_id,
@@ -1029,6 +1031,10 @@ def create_app(
     @app.post("/api/voice/speak")
     def speak_text(body: VoiceSpeakInput):
         is_coach = body.speaker == "coach"
+        # Coach always uses Coach 12; host defaults to Coach 12 and optionally uses "My voice" (.env).
+        effective_voice = "coach12" if is_coach else body.voice
+        use_my_voice = (not is_coach) and (effective_voice == "my_voice")
+
         if is_coach:
             eff_style = body.style or COACH_DEFAULT_STYLE
             display_text, tts_text, blocked, block_reason = clean_text_for_coach(body.text, style=eff_style)
@@ -1058,12 +1064,12 @@ def create_app(
         limit = store.get_voice_monthly_limit(DEFAULT_MONTHLY_CHAR_LIMIT)
         b64_spoken = base64.b64encode(display_text.encode("utf-8")).decode("ascii")
 
-        speaker_ready = cfg.coach_configured if is_coach else cfg.configured
+        speaker_ready = cfg.my_voice_configured if use_my_voice else cfg.coach_configured
         if not speaker_ready:
             missing_msg = (
-                "Free test voice (no ElevenLabs key in .env)."
-                if is_coach
-                else "Free test voice (no ElevenLabs key/voice ID in .env)."
+                "Free test voice (no ElevenLabs key/voice ID in .env for My voice)."
+                if use_my_voice
+                else "Free test voice (no ElevenLabs key in .env)."
             )
             return JSONResponse(
                 content={
@@ -1076,9 +1082,9 @@ def create_app(
                 }
             )
 
-        target_voice_id = cfg.coach_voice_id if is_coach else cfg.voice_id
-        target_stability = ELEVENLABS_STABILITY_COACH if is_coach else ELEVENLABS_STABILITY_ROBUST
-        cache_key = (body.speaker, target_voice_id, cfg.model_id, eff_style, display_text)
+        target_voice_id = cfg.voice_id if use_my_voice else cfg.coach_voice_id
+        target_stability = ELEVENLABS_STABILITY_ROBUST if use_my_voice else ELEVENLABS_STABILITY_COACH
+        cache_key = (body.speaker, effective_voice, target_voice_id, cfg.model_id, eff_style, display_text)
         cached_bytes = voice_cache.get(cache_key)
         if cached_bytes is not None:
             return StreamingResponse(

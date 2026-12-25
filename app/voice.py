@@ -51,11 +51,16 @@ class VoiceConfig:
 
     @property
     def configured(self) -> bool:
-        return bool(self.api_key and self.voice_id)
+        """Coach 12 is the default voice and only requires ELEVENLABS_API_KEY."""
+        return bool(self.api_key and self.coach_voice_id)
 
     @property
     def coach_configured(self) -> bool:
         return bool(self.api_key and self.coach_voice_id)
+
+    @property
+    def my_voice_configured(self) -> bool:
+        return bool(self.api_key and self.voice_id)
 
 
 def read_dotenv_voice_config(env_path: Path) -> VoiceConfig:

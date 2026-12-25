@@ -14,8 +14,9 @@ let pickerAgent = null;
 let voiceEnabled = readStorage("splitdeck.voice.enabled", "0") === "1";
 const storedVoiceVolume = parseFloat(readStorage("splitdeck.voice.volume", "0.85"));
 let voiceVolume = Number.isFinite(storedVoiceVolume) ? Math.max(0, Math.min(1, storedVoiceVolume)) : 0.85;
-const storedCoachSpeed = parseFloat(readStorage("splitdeck.coach.speed", "1.1"));
-let coachSpeed = Number.isFinite(storedCoachSpeed) ? Math.max(1.0, Math.min(1.3, Math.round(storedCoachSpeed * 20) / 20)) : 1.1;
+let voiceChoice = readStorage("splitdeck.voice.choice", "coach12") === "my_voice" ? "my_voice" : "coach12";
+const storedVoiceSpeed = parseFloat(readStorage("splitdeck.voice.speed", readStorage("splitdeck.coach.speed", "1.1")));
+let voiceSpeed = Number.isFinite(storedVoiceSpeed) ? Math.max(1.0, Math.min(1.3, Math.round(storedVoiceSpeed * 20) / 20)) : 1.1;
 let coachStylePref = ["auto", "big_brother", "dry_calm"].includes(readStorage("splitdeck.coach.style", "auto"))
   ? readStorage("splitdeck.coach.style", "auto")
   : "auto";
@@ -24,6 +25,7 @@ const hostVoice = createHostVoice(voiceVolume);
 let voiceTailTimer = null;
 let voiceSpeaking = false;
 let activeVoiceSpeaker = "host";
+let activeVoiceUsesHostFx = false;
 let voicePlaySeq = 0;
 let activeVoiceAbort = null;
 let activeVoiceAudio = null;
@@ -667,6 +669,21 @@ function syncVoiceUI() {
   if (chk) chk.checked = Boolean(voiceEnabled);
   const vol = el("voiceVolume");
   if (vol) vol.value = String(voiceVolume);
+  const vc = el("voiceChoice");
+  if (vc) vc.value = voiceChoice;
+  const spd = el("voiceSpeed");
+  if (spd) spd.value = voiceSpeed.toFixed(2);
+  const spdLbl = el("voiceSpeedValue");
+  if (spdLbl) spdLbl.textContent = `${voiceSpeed.toFixed(2).replace(/0$/, "")}x`;
+  const hc = el("hostCharacter");
+  if (hc) hc.disabled = voiceChoice !== "my_voice";
+  const hcHint = el("hostCharacterHint");
+  if (hcHint) {
+    hcHint.textContent =
+      voiceChoice === "my_voice"
+        ? "Applies to My voice only (the free Windows voice cannot use this effect)."
+        : "Only for My voice. Coach 12 plays clean with no echo.";
+  }
   const btnBar = el("btnStopSpeaking");
   if (btnBar) btnBar.style.display = voiceSpeaking ? "inline-flex" : "none";
   const btnPanel = el("btnPanelStopSpeaking");
@@ -769,25 +786,24 @@ function pickLocalSpeechVoice() {
   return locals.find((v) => /^en\b/i.test(v.lang || "")) || locals[0];
 }
 
-function applyCoachAudioSettings(audio) {
+function applyVoicePlaybackRate(audio, { setDirectVolume = false } = {}) {
   if (!audio) return;
-  audio.volume = voiceVolume;
+  if (setDirectVolume) audio.volume = voiceVolume;
   if ("preservesPitch" in audio) audio.preservesPitch = true;
   if ("mozPreservesPitch" in audio) audio.mozPreservesPitch = true;
   if ("webkitPreservesPitch" in audio) audio.webkitPreservesPitch = true;
-  audio.playbackRate = coachSpeed;
+  audio.playbackRate = voiceSpeed;
 }
 
-function setCoachSpeed(raw) {
+function setVoiceSpeed(raw) {
   const v = parseFloat(raw);
   if (Number.isNaN(v)) return;
-  coachSpeed = Math.max(1.0, Math.min(1.3, Math.round(v * 20) / 20));
-  writeStorage("splitdeck.coach.speed", coachSpeed.toFixed(2));
-  if (activeVoiceAudio && activeVoiceSpeaker === "coach") {
-    applyCoachAudioSettings(activeVoiceAudio);
+  voiceSpeed = Math.max(1.0, Math.min(1.3, Math.round(v * 20) / 20));
+  writeStorage("splitdeck.voice.speed", voiceSpeed.toFixed(2));
+  if (activeVoiceAudio) {
+    applyVoicePlaybackRate(activeVoiceAudio, { setDirectVolume: false });
   }
-  const lbl = el("coachSpeedValue");
-  if (lbl) lbl.textContent = `${coachSpeed.toFixed(2).replace(/0$/, "")}x`;
+  syncVoiceUI();
 }
 
 function resolveCoachStyle(kind = "explain") {
@@ -903,18 +919,22 @@ async function speakText(rawText, { manual = false, speaker = "host", style = nu
   const txt = String(rawText || "").trim();
   if (!txt) return;
   const isCoach = speaker === "coach";
+  // Coach always uses Coach 12. Host uses Coach 12 by default, or My voice if selected.
+  const effectiveVoice = isCoach ? "coach12" : voiceChoice;
+  const useHostFx = !isCoach && effectiveVoice === "my_voice";
   // Never allow two voices at once!
   stopSpeaking();
   const seq = voicePlaySeq;
   activeVoiceSpeaker = isCoach ? "coach" : "host";
+  activeVoiceUsesHostFx = useHostFx;
   const ctrl = new AbortController();
   activeVoiceAbort = ctrl;
   voiceSpeaking = true;
   syncVoiceUI();
 
   const payload = isCoach
-    ? { text: txt, speaker: "coach", style: style === "big_brother" ? "big_brother" : "dry_calm" }
-    : { text: txt, speaker: "host", tone: el("voiceTone") ? el("voiceTone").value : "professional" };
+    ? { text: txt, speaker: "coach", style: style === "big_brother" ? "big_brother" : "dry_calm", voice: "coach12" }
+    : { text: txt, speaker: "host", tone: el("voiceTone") ? el("voiceTone").value : "professional", voice: effectiveVoice };
 
   try {
     const res = await fetch("/api/voice/speak", {
@@ -943,19 +963,22 @@ async function speakText(rawText, { manual = false, speaker = "host", style = nu
       activeVoiceUrl = objUrl;
       const audio = new Audio();
       activeVoiceAudio = audio;
-      if (isCoach) {
-        // Coach plays clean without Host character effect or echo, with pitch-preserved speed.
-        applyCoachAudioSettings(audio);
-        audio.addEventListener("loadedmetadata", () => {
-          if (seq === voicePlaySeq && activeVoiceAudio === audio) applyCoachAudioSettings(audio);
-        }, { once: true });
-      } else {
+      if (useHostFx) {
         await hostVoice.start(audio, ctrl.signal);
         if (seq !== voicePlaySeq) return;
+        applyVoicePlaybackRate(audio, { setDirectVolume: false });
+      } else {
+        // Coach 12 plays clean with no Host character effect and no echo, at pitch-preserved voiceSpeed.
+        applyVoicePlaybackRate(audio, { setDirectVolume: true });
       }
+      audio.addEventListener("loadedmetadata", () => {
+        if (seq === voicePlaySeq && activeVoiceAudio === audio) {
+          applyVoicePlaybackRate(audio, { setDirectVolume: !useHostFx });
+        }
+      }, { once: true });
       audio.onended = () => {
         if (seq !== voicePlaySeq) return;
-        if (isCoach || !hostVoice.tailMs) return stopSpeaking();
+        if (!useHostFx || !hostVoice.tailMs) return stopSpeaking();
         voiceTailTimer = setTimeout(() => {
           if (seq === voicePlaySeq) stopSpeaking(true);
         }, hostVoice.tailMs);
@@ -967,7 +990,7 @@ async function speakText(rawText, { manual = false, speaker = "host", style = nu
         }
       };
       audio.src = objUrl;
-      if (isCoach) applyCoachAudioSettings(audio);
+      applyVoicePlaybackRate(audio, { setDirectVolume: !useHostFx });
       if (media) await streamMp3(res, media, audio, ctrl.signal);
       else await audio.play();
       return;
@@ -986,7 +1009,7 @@ async function speakText(rawText, { manual = false, speaker = "host", style = nu
       return;
     }
     if (data.reason) setVoiceNote(data.reason, { once: !manual });
-    await speakWithLocalBrowserVoice(data.spoken_text, seq, { rate: isCoach ? coachSpeed : 1.0 });
+    await speakWithLocalBrowserVoice(data.spoken_text, seq, { rate: voiceSpeed });
   } catch (err) {
     if (err && err.name === "AbortError") return;
     if (seq === voicePlaySeq) {
@@ -2093,6 +2116,18 @@ if (el("chkVoiceEnabled")) {
 }
 el("voiceTone").value = readStorage("splitdeck.voice.tone", "professional") === "friendly" ? "friendly" : "professional";
 el("voiceTone").onchange = () => writeStorage("splitdeck.voice.tone", el("voiceTone").value);
+if (el("voiceChoice")) {
+  el("voiceChoice").value = voiceChoice;
+  el("voiceChoice").onchange = () => {
+    voiceChoice = el("voiceChoice").value === "my_voice" ? "my_voice" : "coach12";
+    writeStorage("splitdeck.voice.choice", voiceChoice);
+    syncVoiceUI();
+  };
+}
+if (el("voiceSpeed")) {
+  el("voiceSpeed").value = voiceSpeed.toFixed(2);
+  el("voiceSpeed").oninput = () => setVoiceSpeed(el("voiceSpeed").value);
+}
 if (el("voiceVolume")) {
   el("voiceVolume").oninput = () => {
     const v = parseFloat(el("voiceVolume").value);
@@ -2100,7 +2135,7 @@ if (el("voiceVolume")) {
       voiceVolume = Math.max(0, Math.min(1, v));
       writeStorage("splitdeck.voice.volume", String(voiceVolume));
       hostVoice.setVolume(voiceVolume);
-      if (activeVoiceAudio && activeVoiceSpeaker === "coach") {
+      if (activeVoiceAudio && !activeVoiceUsesHostFx) {
         activeVoiceAudio.volume = voiceVolume;
       }
     }

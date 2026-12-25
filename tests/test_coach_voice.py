@@ -55,7 +55,7 @@ def test_clean_text_for_coach_strips_all_tags_and_prepends_server_style_tag() ->
     assert blk3 is True and d3 == "" and t3 == "" and "secret" in rsn3.lower()
 
 
-def test_coach_and_host_voice_ids_stability_tags_refused_browser_voice_id_and_cache(tmp_path: Path) -> None:
+def test_host_defaults_to_coach12_my_voice_uses_env_id_and_cache_distinguishes_all_choices(tmp_path: Path) -> None:
     db = Database(tmp_path / "splitdeck.db")
     env_file = tmp_path / ".env"
     env_file.write_text(
@@ -74,40 +74,63 @@ def test_coach_and_host_voice_ids_stability_tags_refused_browser_voice_id_and_ca
     app = create_app(db=db, env_path=env_file, voice_opener=fake_opener)
     client = TestClient(app)
 
-    # 1. Browser sending voice_id is strictly refused (422), and bad speaker is refused (422)
-    bad_vid = client.post("/api/voice/speak", json={
-        "text": "Hello",
-        "speaker": "coach",
-        "voice_id": "attacker_voice_id",
-    })
-    assert bad_vid.status_code == 422
+    # 1. Browser sending voice_id is strictly refused (422), and bad speaker/voice are refused (422)
+    assert client.post("/api/voice/speak", json={
+        "text": "Hello", "speaker": "coach", "voice_id": "attacker_voice_id",
+    }).status_code == 422
+    assert client.post("/api/voice/speak", json={
+        "text": "Hello", "speaker": "narrator",
+    }).status_code == 422
+    assert client.post("/api/voice/speak", json={
+        "text": "Hello", "speaker": "host", "voice": "custom_id",
+    }).status_code == 422
     assert len(calls) == 0
 
-    bad_spk = client.post("/api/voice/speak", json={
-        "text": "Hello",
-        "speaker": "narrator",
+    # 2. Host defaults to Coach 12 (wXuDdbP8n96cPgMrD7No), calm tone, stability 0.5
+    r_host_default = client.post("/api/voice/speak", json={
+        "text": "Line 12 needs one bracket.",
+        "speaker": "host",
+        "tone": "professional",
     })
-    assert bad_spk.status_code == 422
-    assert len(calls) == 0
+    assert r_host_default.status_code == 200
+    assert r_host_default.headers["X-Voice-Cached"] == "0"
+    assert len(calls) == 1
+    assert f"/{DEFAULT_COACH_VOICE_ID}/stream" in calls[0]["url"]
+    assert calls[0]["body"]["voice_settings"]["stability"] == ELEVENLABS_STABILITY_COACH == 0.5
+    assert calls[0]["body"]["text"].startswith("[calm] ")
 
-    # 2. Coach uses built-in DEFAULT_COACH_VOICE_ID, stability 0.5, and server-owned style tag
+    # 3. Host with "My voice" uses ELEVENLABS_VOICE_ID from .env, stability 1.0, separate cache key
+    r_host_my = client.post("/api/voice/speak", json={
+        "text": "Line 12 needs one bracket.",
+        "speaker": "host",
+        "tone": "professional",
+        "voice": "my_voice",
+    })
+    assert r_host_my.status_code == 200
+    assert r_host_my.headers["X-Voice-Cached"] == "0"
+    assert len(calls) == 2
+    assert "/host_voice_xyz/stream" in calls[1]["url"]
+    assert calls[1]["body"]["voice_settings"]["stability"] == ELEVENLABS_STABILITY_ROBUST == 1.0
+
+    # 4. Coach uses Coach 12 EVEN if voice="my_voice" is sent, stability 0.5, server-owned style tag
     r_coach_dry = client.post("/api/voice/speak", json={
         "text": "[calm] [whisper] Line 12 needs one bracket.",
         "speaker": "coach",
         "style": "dry_calm",
+        "voice": "my_voice",
     })
     assert r_coach_dry.status_code == 200
     assert r_coach_dry.headers["X-Voice-Cached"] == "0"
-    assert len(calls) == 1
-    assert f"/{DEFAULT_COACH_VOICE_ID}/stream" in calls[0]["url"]
-    assert calls[0]["body"]["voice_settings"]["stability"] == ELEVENLABS_STABILITY_COACH
-    assert calls[0]["body"]["text"] == "[calm, dry, amused] Line 12 needs one bracket."
+    assert len(calls) == 3
+    assert f"/{DEFAULT_COACH_VOICE_ID}/stream" in calls[2]["url"]
+    assert calls[2]["body"]["voice_settings"]["stability"] == ELEVENLABS_STABILITY_COACH == 0.5
+    assert calls[2]["body"]["text"] == "[calm, dry, amused] Line 12 needs one bracket."
     # Tag must NEVER appear in X-Voice-Spoken-B64 ("What I read")
     spoken_dry = _decode_spoken_header(r_coach_dry)
     assert spoken_dry == "Line 12 needs one bracket."
     assert "[" not in spoken_dry
 
-    # 3. Replay with exact same coach voice + style + text hits cache (no second call)
+    # 5. Replay with exact same coach voice + style + text hits cache (no extra ElevenLabs call)
     r_coach_dry_replay = client.post("/api/voice/speak", json={
         "text": "Line 12 needs one bracket.",
         "speaker": "coach",
@@ -116,9 +139,9 @@ def test_coach_and_host_voice_ids_stability_tags_refused_browser_voice_id_and_ca
     assert r_coach_dry_replay.status_code == 200
     assert r_coach_dry_replay.headers["X-Voice-Cached"] == "1"
     assert r_coach_dry_replay.content == r_coach_dry.content
-    assert len(calls) == 1
+    assert len(calls) == 3
 
-    # 4. Different coach style on same text misses cache and sends big_brother tag
+    # 6. Different coach style on same text misses cache and sends big_brother tag
     r_coach_bb = client.post("/api/voice/speak", json={
         "text": "Line 12 needs one bracket.",
         "speaker": "coach",
@@ -126,23 +149,11 @@ def test_coach_and_host_voice_ids_stability_tags_refused_browser_voice_id_and_ca
     })
     assert r_coach_bb.status_code == 200
     assert r_coach_bb.headers["X-Voice-Cached"] == "0"
-    assert len(calls) == 2
-    assert calls[1]["body"]["text"] == "[relaxed, teasing, quick] Line 12 needs one bracket."
+    assert len(calls) == 4
+    assert calls[3]["body"]["text"] == "[relaxed, teasing, quick] Line 12 needs one bracket."
     assert _decode_spoken_header(r_coach_bb) == "Line 12 needs one bracket."
 
-    # 5. Host voice on the exact same text uses host voice ID, stability 1.0, and separate cache key
-    r_host = client.post("/api/voice/speak", json={
-        "text": "Line 12 needs one bracket.",
-        "speaker": "host",
-        "tone": "professional",
-    })
-    assert r_host.status_code == 200
-    assert r_host.headers["X-Voice-Cached"] == "0"
-    assert len(calls) == 3
-    assert "/host_voice_xyz/stream" in calls[2]["url"]
-    assert calls[2]["body"]["voice_settings"]["stability"] == ELEVENLABS_STABILITY_ROBUST
-
-    # 6. Optional ELEVENLABS_COACH_VOICE_ID in .env overrides default coach voice ID and cache key
+    # 7. Optional ELEVENLABS_COACH_VOICE_ID in .env overrides Coach 12 ID and cache key
     env_file.write_text(
         "ELEVENLABS_API_KEY=sk_fake_coach_key_1234567890\n"
         "ELEVENLABS_VOICE_ID=host_voice_xyz\n"
@@ -156,11 +167,11 @@ def test_coach_and_host_voice_ids_stability_tags_refused_browser_voice_id_and_ca
     })
     assert r_coach_override.status_code == 200
     assert r_coach_override.headers["X-Voice-Cached"] == "0"
-    assert len(calls) == 4
-    assert "/custom_coach_999/stream" in calls[3]["url"]
+    assert len(calls) == 5
+    assert "/custom_coach_999/stream" in calls[4]["url"]
 
 
-def test_coach_works_without_host_voice_id_and_falls_back_when_no_key_or_offline_or_limit(tmp_path: Path) -> None:
+def test_only_api_key_needed_for_host_and_coach_and_fallbacks_work(tmp_path: Path) -> None:
     db = Database(tmp_path / "splitdeck.db")
     env_file = tmp_path / ".env"
 
@@ -179,11 +190,30 @@ def test_coach_works_without_host_voice_id_and_falls_back_when_no_key_or_offline
     assert "[" not in data["spoken_text"]
     assert "free test voice" in data["reason"].lower()
 
-    # Case B: Key present WITHOUT host voice ID -> coach still works via DEFAULT_COACH_VOICE_ID
+    # Case B: Only ELEVENLABS_API_KEY (NO ELEVENLABS_VOICE_ID!) -> BOTH host & coach work via Coach 12!
     env_file.write_text("ELEVENLABS_API_KEY=sk_fake_only_key_123456\n", encoding="utf-8")
-    st = client.get("/api/voice/status").json()
-    assert st["configured"] is False
+    calls: list[str] = []
+
+    def ok_opener(req, timeout=25.0):
+        calls.append(req.full_url)
+        return FakeAudioResponse([b"MP3-OK"])
+
+    app_key_only = create_app(db=db, env_path=env_file, voice_opener=ok_opener)
+    c_key = TestClient(app_key_only)
+    st = c_key.get("/api/voice/status").json()
+    assert st["configured"] is True
     assert st["coach_configured"] is True
+    assert st["my_voice_configured"] is False
+
+    r_host_only_key = c_key.post("/api/voice/speak", json={"text": "Summary ready.", "speaker": "host"})
+    assert r_host_only_key.status_code == 200
+    assert r_host_only_key.headers["content-type"].startswith("audio/mpeg")
+    assert f"/{DEFAULT_COACH_VOICE_ID}/stream" in calls[0]
+
+    # Choosing My voice without ELEVENLABS_VOICE_ID cleanly falls back to free test voice
+    r_my_missing = c_key.post("/api/voice/speak", json={"text": "Summary ready.", "speaker": "host", "voice": "my_voice"})
+    assert r_my_missing.status_code == 200
+    assert r_my_missing.json()["mode"] == "browser"
 
     # Case C: Network offline -> falls back to free browser voice with tag-free text
     def offline_opener(_req, timeout=25.0):

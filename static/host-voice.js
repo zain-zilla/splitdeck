@@ -23,7 +23,8 @@ function createHostVoice(volume) {
   const stored = readStorage("splitdeck.hostVoice.settings", "");
   let settings = parseHostVoice(stored) || defaults;
   box.value = settings ? "Host voice: " + Object.entries(settings).map(([k,v]) => k + " " + v).join(", ") : "";
-  toggle.checked = readStorage("splitdeck.hostVoice.enabled", "1") !== "0";
+  // Host character starts OFF and ignores any legacy splitdeck.hostVoice.enabled key so old echo never returns.
+  toggle.checked = readStorage("splitdeck.hostVoice.myVoiceEnabled", "0") === "1";
 
   let ctx, fx, gain, source, audio, room, impulse;
   let drainingUntil = 0;
@@ -121,7 +122,7 @@ function createHostVoice(volume) {
   }
 
   toggle.onchange = () => {
-    writeStorage("splitdeck.hostVoice.enabled", toggle.checked ? "1" : "0");
+    writeStorage("splitdeck.hostVoice.myVoiceEnabled", toggle.checked ? "1" : "0");
     if (source) route();
   };
   box.oninput = () => {
