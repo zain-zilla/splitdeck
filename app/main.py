@@ -975,6 +975,11 @@ def create_app(
             "gpt_mode": effective_gpt_mode,
         }
 
+    @app.get("/api/sounds")
+    def available_sounds() -> list[str]:
+        cues = ("sent", "reply_claude", "reply_gemini", "reply_gpt", "all_done", "approve", "error")
+        return [cue for cue in cues if (STATIC_DIR / "sounds" / f"{cue}.wav").is_file()]
+
     @app.get("/api/models")
     def get_models(retry: bool = False) -> dict[str, Any]:
         if retry and (model_catalog is not None or runner is None):

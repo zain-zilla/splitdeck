@@ -34,11 +34,18 @@
   let ducked = false;
   let audioCtx = null;
   let userGestured = false;
-  const wavCache = new Map(); // name -> AudioBuffer | null | "loading"
+  let availableSounds;
+  const wavCache = new Map(); // name -> shared decode promise
   const history = [];
 
   function markGesture() {
-    userGestured = true;
+    if (!userGestured) {
+      availableSounds = global.fetch("/api/sounds", {cache:"no-store"})
+        .then(res => res.ok ? res.json() : [])
+        .then(names => new Set(names))
+        .catch(() => new Set());
+      userGestured = true;
+    }
     if (audioCtx && audioCtx.state === "suspended") {
       audioCtx.resume().catch(() => {});
     }
@@ -46,7 +53,7 @@
 
   if (typeof global.addEventListener === "function") {
     for (const evName of ["pointerdown", "keydown", "click"]) {
-      global.addEventListener(evName, markGesture, { passive: true });
+      global.addEventListener(evName, markGesture, { passive: true, capture: true });
     }
   }
 
@@ -142,19 +149,21 @@
     src.start();
   }
 
-  function probeWavAsync(ctx, name) {
-    const url = SOUND_FILES[name];
-    if (!url || typeof global.fetch !== "function") {
-      wavCache.set(name, null);
-      return;
+  async function playCue(ctx, name) {
+    const names = await availableSounds;
+    let buffer;
+    if (names?.has(name)) {
+      if (!wavCache.has(name)) {
+        wavCache.set(name, global.fetch(SOUND_FILES[name], {cache:"no-store"})
+          .then(res => res.ok ? res.arrayBuffer() : null)
+          .then(bytes => bytes && ctx.decodeAudioData(bytes))
+          .catch(() => null));
+      }
+      buffer = await wavCache.get(name);
     }
-    wavCache.set(name, "loading");
-    global
-      .fetch(url, { cache: "no-store" })
-      .then((res) => (res && res.ok ? res.arrayBuffer() : null))
-      .then((ab) => (ab ? ctx.decodeAudioData(ab) : null))
-      .then((decoded) => wavCache.set(name, decoded || null))
-      .catch(() => wavCache.set(name, null));
+    if (!enabled || !effectiveGain()) return;
+    if (buffer) playWavBuffer(ctx, buffer, effectiveGain());
+    else playSynthTone(ctx, name, effectiveGain());
   }
 
   function play(name) {
@@ -172,24 +181,8 @@
       ctx.resume().catch(() => {});
     }
 
-    const cached = wavCache.get(name);
-    if (cached && cached !== "loading") {
-      try {
-        playWavBuffer(ctx, cached, gainScale);
-        return true;
-      } catch {
-        // fall through to synth
-      }
-    } else if (cached === undefined) {
-      probeWavAsync(ctx, name);
-    }
-
-    try {
-      playSynthTone(ctx, name, gainScale);
-      return true;
-    } catch {
-      return false;
-    }
+    playCue(ctx, name).catch(() => {});
+    return true;
   }
 
   function setEnabled(flag) {
