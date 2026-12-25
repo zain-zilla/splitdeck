@@ -94,35 +94,78 @@
         continue;
       }
 
-      // Bullet list: - item or * item
-      if (/^\s*[-*]\s+/.test(line)) {
-        const ul = doc.createElement("ul");
-        ul.className = "md-list";
-        while (idx < lines.length && /^\s*[-*]\s+/.test(lines[idx])) {
-          const li = doc.createElement("li");
-          appendInlineNodes(doc, li, lines[idx].replace(/^\s*[-*]\s+/, ""));
-          ul.appendChild(li);
-          idx += 1;
-        }
-        frag.appendChild(ul);
+      const heading = /^\s*(#{1,6})\s+(.+)$/;
+      const marker = /^(\s*)(?:(\d+)\.|[-*+])\s+(.+)$/;
+      const cells = row => row.trim().replace(/^\||\|$/g, "").split("|").map(c => c.trim());
+      function startsTable(i) {
+        const separator = lines[i + 1];
+        if (!lines[i].includes("|") || !separator?.includes("|")) return false;
+        const columns = cells(separator);
+        return columns.every(c => /^:?-{3,}:?$/.test(c)) && cells(lines[i]).length === columns.length;
+      }
+
+      const title = line.match(heading);
+      if (title) {
+        const h = doc.createElement("h" + title[1].length);
+        h.className = "md-heading";
+        appendInlineNodes(doc, h, title[2]);
+        frag.appendChild(h);
+        idx++;
         continue;
       }
 
-      // Numbered list: 1. item
-      if (/^\s*\d+\.\s+/.test(line)) {
-        const ol = doc.createElement("ol");
-        ol.className = "md-list";
-        while (idx < lines.length && /^\s*\d+\.\s+/.test(lines[idx])) {
-          const li = doc.createElement("li");
-          appendInlineNodes(doc, li, lines[idx].replace(/^\s*\d+\.\s+/, ""));
-          ol.appendChild(li);
-          idx += 1;
+      if (startsTable(idx)) {
+        const table = doc.createElement("table");
+        table.className = "md-table";
+        function row(text, tag) {
+          const tr = doc.createElement("tr");
+          for (const value of cells(text)) {
+            const cell = doc.createElement(tag);
+            appendInlineNodes(doc, cell, value);
+            tr.appendChild(cell);
+          }
+          table.appendChild(tr);
         }
-        frag.appendChild(ol);
+        row(line, "th");
+        idx += 2;
+        while (idx < lines.length && lines[idx].includes("|") && !marker.test(lines[idx]) &&
+               !heading.test(lines[idx]) && !/^\s*```/.test(lines[idx])) {
+          row(lines[idx++], "td");
+        }
+        frag.appendChild(table);
         continue;
       }
 
-      // Regular paragraph (consume consecutive non-blank, non-block lines)
+      if (marker.test(line)) {
+        const stack = [];
+        while (idx < lines.length) {
+          if (!lines[idx].trim()) {
+            idx++;
+            continue;
+          }
+          const match = lines[idx].match(marker);
+          if (!match) break;
+          const [, spaces, number, content] = match;
+          const indent = spaces.replace(/\t/g, "    ").length;
+          const tag = number ? "ol" : "ul";
+          while (stack.length && stack.at(-1).indent > indent) stack.pop();
+          if (stack.at(-1)?.indent === indent && stack.at(-1).tag !== tag) stack.pop();
+          if (stack.at(-1)?.indent !== indent) {
+            const list = doc.createElement(tag);
+            list.className = "md-list";
+            (stack.at(-1)?.item || frag).appendChild(list);
+            stack.push({ indent, tag, list });
+          }
+          const level = stack.at(-1);
+          level.item = doc.createElement("li");
+          if (number) level.item.value = Number(number);
+          appendInlineNodes(doc, level.item, content);
+          level.list.appendChild(level.item);
+          idx++;
+        }
+        continue;
+      }
+
       const p = doc.createElement("p");
       p.className = "md-p";
       let firstLine = true;
@@ -130,8 +173,7 @@
         idx < lines.length &&
         lines[idx].trim() &&
         !/^\s*```/.test(lines[idx]) &&
-        !/^\s*[-*]\s+/.test(lines[idx]) &&
-        !/^\s*\d+\.\s+/.test(lines[idx])
+        !marker.test(lines[idx]) && !heading.test(lines[idx]) && !startsTable(idx)
       ) {
         if (!firstLine) p.appendChild(doc.createElement("br"));
         appendInlineNodes(doc, p, lines[idx]);

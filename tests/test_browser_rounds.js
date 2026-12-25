@@ -292,6 +292,13 @@ async function rounds() {
   check(!lastMsgBody.innerText.includes("**bold**"), "raw stars removed");
   check(!lastMsgBody.querySelector("script") && !lastMsgBody.querySelector("img"), "no XSS elements in DOM");
   check(window.__xss === undefined, "XSS did not execute");
+  const sample = document.createElement("div");
+  renderSafeBody(sample, "# Plan\n1. First\n\n2. Second\n   - detail\n\n5. Last\n| A | B |\n| --- | --- |\n| **ok** | <img src=x> |");
+  check(sample.querySelector("h1")?.textContent === "Plan", "heading");
+  check([...sample.querySelectorAll(":scope > ol > li")].map(li => li.value).join() === "1,2,5", "explicit numbering");
+  check(sample.querySelector("ol > li:nth-child(2) > ul > li")?.textContent === "detail", "nested bullet");
+  check(sample.querySelectorAll("th").length === 2 && sample.querySelector("td strong") &&
+        !sample.querySelector("img") && sample.textContent.includes("<img src=x>"), "safe table");
 
   // 10. Pending approvals visible without opening a menu + VERY LONG approval + scrolled up + streaming long answer while approval is open!
   await triggerPlan();
