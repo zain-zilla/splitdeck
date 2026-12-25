@@ -67,13 +67,14 @@ class ControlledAdapter:
 
 
 def test_live_chat_stream_emits_user_thinking_arrival_order_and_speaker(tmp_path: Path):
-    # Deterministic event barriers (no flaky tiny sleeps): gpt -> gemini -> claude.
-    gpt_done = threading.Event()
-    gemini_done = threading.Event()
+    # True race-free event barriers: release Gemini ONLY after GPT's streamed reply arrives at the client,
+    # and release Claude ONLY after Gemini's streamed reply arrives at the client!
+    allow_gemini = threading.Event()
+    allow_claude = threading.Event()
     adapters = {
-        "gpt": ControlledAdapter("gpt", on_done=gpt_done),
-        "gemini": ControlledAdapter("gemini", gate=gpt_done, on_done=gemini_done),
-        "claude": ControlledAdapter("claude", gate=gemini_done),
+        "gpt": ControlledAdapter("gpt"),
+        "gemini": ControlledAdapter("gemini", gate=allow_gemini),
+        "claude": ControlledAdapter("claude", gate=allow_claude),
     }
     runner = CliAgentRunner(registry=AdapterRegistry(adapters=adapters, gpt_mode="codex"))
     client = TestClient(create_app(db=Database(tmp_path / "stream.db"), runner=runner, gpt_mode="codex"))
@@ -85,7 +86,12 @@ def test_live_chat_stream_emits_user_thinking_arrival_order_and_speaker(tmp_path
         assert resp.status_code == 200
         for line in resp.iter_lines():
             if line.strip():
-                events.append(json.loads(line))
+                ev = json.loads(line)
+                events.append(ev)
+                if ev.get("type") == "agent_reply" and ev.get("agent") == "gpt":
+                    allow_gemini.set()
+                elif ev.get("type") == "agent_reply" and ev.get("agent") == "gemini":
+                    allow_claude.set()
 
     types = [e["type"] for e in events]
     assert types[0] == "user_message"
