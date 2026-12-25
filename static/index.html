@@ -539,7 +539,7 @@
       flex: 1 1 130px;
       accent-color: #86ebc7;
     }
-    .sound-row input[type="number"], #hostVoiceSettings {
+    .sound-row input[type="number"], #hostVoiceSettings, #voiceTone {
       width: 110px;
       min-height: 36px;
       padding: 4px 8px;
@@ -550,6 +550,7 @@
       font-family: var(--font-mono);
       font-size: 13px;
     }
+    #voiceTone { width: auto; }
     #hostVoiceSettings {
       display: block;
       width: 100%;
@@ -1724,6 +1725,13 @@
             <label class="sound-row" style="cursor:pointer;">
               <span>Auto-read @all summary</span>
               <input id="chkVoiceEnabled" type="checkbox" />
+            </label>
+            <label class="sound-row">
+              <span>Voice tone</span>
+              <select id="voiceTone">
+                <option value="professional">Professional</option>
+                <option value="friendly">Friendly</option>
+              </select>
             </label>
             <label class="sound-row">
               <span>Voice volume</span>

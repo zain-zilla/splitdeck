@@ -131,7 +131,7 @@ def test_voice_reads_dotenv_fresh_streams_eleven_v4_caches_replay_and_enforces_l
     assert r_no_key.status_code == 200
     body_no_key = r_no_key.json()
     assert body_no_key["mode"] == "browser"
-    assert body_no_key["spoken_text"] == "Hello team."
+    assert body_no_key["spoken_text"] == "[calm] Hello team."
     assert len(calls) == 0
 
     # 2. Write .env WITHOUT restarting server -> picked up immediately!
@@ -182,6 +182,34 @@ def test_voice_reads_dotenv_fresh_streams_eleven_v4_caches_replay_and_enforces_l
     assert r_over.json()["mode"] == "browser"
     assert "limit reached" in r_over.json()["reason"].lower()
     assert len(calls) == 1
+
+
+def test_professional_voice_cleanup_and_friendly_original():
+    original = "[upbeat] Done!! 🚀 Ready?! 👍🏽 Let's go! 👩‍💻"
+    assert clean_text_for_speech(original, tone="professional")[0] == "[calm] Done. Ready? Let's go."
+    assert clean_text_for_speech(original, tone="friendly")[0] == original
+    for tag in ("[calm]", "[serious]"):
+        assert clean_text_for_speech(f"{tag} Yes!", tone="professional")[0] == f"{tag} Yes."
+    assert clean_text_for_speech("[upbeat] 🎉", tone="professional")[0] == ""
+    assert len(clean_text_for_speech("Word! " * 500, tone="professional")[0]) <= MAX_SPEECH_CHARS
+
+
+def test_voice_replay_is_separate_per_tone(tmp_path):
+    config = tmp_path / "fake.conf"
+    config.write_text("ELEVENLABS_API_KEY=dummy\nELEVENLABS_VOICE_ID=demo")
+    calls = []
+
+    def fake_open(req, **kwargs):
+        calls.append(json.loads(req.data)["text"])
+        return FakeAudioResponse([b"audio"])
+
+    client = TestClient(create_app(db=Database(tmp_path / "db"), runner=object(),
+                                   env_path=config, voice_opener=fake_open))
+    for text in ("[upbeat] Hi!!", "[serious] Same."):
+        for tone, cached in [("professional", "0"), ("friendly", "0"), ("friendly", "1")]:
+            res = client.post("/api/voice/speak", json={"text": text, "tone": tone})
+            assert res.headers["x-voice-cached"] == cached
+    assert calls == ["[calm] Hi.", "[upbeat] Hi!!", "[serious] Same.", "[serious] Same."]
 
 
 def test_voice_handles_wrong_key_and_network_error_without_leaking_key(tmp_path: Path) -> None:

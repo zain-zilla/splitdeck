@@ -431,6 +431,7 @@ async function rounds() {
 
   // 12. Unified Sound panel (Voice starts OFF, Sounds starts ON at 0.25) + persistence
   check(el("chkVoiceEnabled").checked === false, "voice starts OFF");
+  check(el("voiceTone").value === "professional", "Professional is the initial voice tone");
   check(el("chkSoundsEnabled").checked === true, "sounds start ON");
   el("btnSound").click();
   await wait(80);
@@ -475,7 +476,11 @@ async function rounds() {
     check(el("btnStopSpeaking").style.display !== "none", "Stop speaking button visible while speaking");
     // Second play cancels first (never two voices at once)
     const cancelsBefore = synthCancels;
-    await speakText("Second answer.", { manual: true });
+    check(synthSpoken[0].text === "Hello world. Check", "professional punctuation");
+    el("voiceTone").value = "friendly";
+    el("voiceTone").dispatchEvent(new Event("change"));
+    await speakText("[upbeat] Second answer!! 🎉", { manual: true });
+    check(synthSpoken.at(-1).text === "Second answer!! 🎉", "Friendly keeps punctuation and emoji");
     check(synthCancels > cancelsBefore, "starting second voice cancels first");
     // Escape stops speaking
     document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }));
@@ -589,7 +594,7 @@ async function rounds() {
         signal = opts.signal;
         return Promise.resolve(new Response(new ReadableStream({
           start(c) { source = c; c.enqueue(mp3); }
-        }), {headers: {"Content-Type":"audio/mpeg"}}));
+        }), {headers: {"Content-Type":"audio/mpeg", "X-Voice-Spoken-B64":btoa("[calm] Stream me.")}}));
       };
       let playback = speakText("Stream me");
       for (let i = 0; i < 60 && !activeVoiceAudio?.currentTime; i++) await wait(50);
@@ -604,6 +609,7 @@ async function rounds() {
         check(activeVoiceAudio !== oldAudio && builds === 1, "sequential answers share the effect");
       }
       const audio = activeVoiceAudio;
+      check(el("voiceWhatRead").textContent === "Stream me.", "audio preview hides tone tags");
       check(audio?.currentTime > 0, "MP3 plays before EOF " + [cancel, audio?.readyState, el("voiceStatusNote").textContent]);
       if (cancel === "fallback") {
         changeVolume(0.5);
@@ -822,9 +828,10 @@ async function main() {
     maskVisible: !el("hostMask").classList.contains("hidden-host"),
     voiceOn: el("chkVoiceEnabled").checked === true,
     voiceVol: Number(el("voiceVolume").value),
+    tone: el("voiceTone").value,
     soundsVol: Number(el("soundsVolume").value),
   }));
-  if (!persisted.hostOff || !persisted.calm || !persisted.maskVisible || !persisted.voiceOn || persisted.voiceVol !== 0 || Math.abs(persisted.soundsVol - 0.4) > 0.01) {
+  if (persisted.tone !== "friendly" || !persisted.hostOff || !persisted.calm || !persisted.maskVisible || !persisted.voiceOn || persisted.voiceVol !== 0 || Math.abs(persisted.soundsVol - 0.4) > 0.01) {
     errors.push("host/calm/voice/sounds not remembered after reload: " + JSON.stringify(persisted));
   }
 

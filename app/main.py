@@ -133,6 +133,7 @@ class BoundaryCheckInput(BaseModel):
 
 class VoiceSpeakInput(BaseModel):
     text: str = Field(..., min_length=1)
+    tone: str = Field(default="professional", pattern="^(professional|friendly)$")
 
 
 class VoiceSettingsUpdate(BaseModel):
@@ -1018,7 +1019,7 @@ def create_app(
 
     @app.post("/api/voice/speak")
     def speak_text(body: VoiceSpeakInput):
-        cleaned, blocked, block_reason = clean_text_for_speech(body.text)
+        cleaned, blocked, block_reason = clean_text_for_speech(body.text, tone=body.tone)
         if blocked:
             return JSONResponse(
                 status_code=400,
@@ -1051,7 +1052,7 @@ def create_app(
                 }
             )
 
-        cache_key = (cfg.voice_id, cfg.model_id, cleaned)
+        cache_key = (cfg.voice_id, cfg.model_id, body.tone, cleaned)
         cached_bytes = voice_cache.get(cache_key)
         if cached_bytes is not None:
             return StreamingResponse(

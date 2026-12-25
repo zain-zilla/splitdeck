@@ -719,8 +719,12 @@ function pickLocalSpeechVoice() {
   return locals.find((v) => /^en\b/i.test(v.lang || "")) || locals[0];
 }
 
+function withoutVoiceTags(text) {
+  return text.replace(/\[(calm|serious|upbeat)\]/gi, " ").replace(/\s+/g, " ").trim();
+}
+
 async function speakWithLocalBrowserVoice(cleanedText, seq) {
-  cleanedText = cleanedText.replace(/\[(calm|serious|upbeat)\]/gi, " ").replace(/\s+/g, " ").trim();
+  cleanedText = withoutVoiceTags(cleanedText);
   if (!cleanedText) return stopSpeaking();
   if (seq !== voicePlaySeq) return;
   const whatBox = el("voiceWhatRead");
@@ -833,7 +837,7 @@ async function speakText(rawText, { manual = false } = {}) {
     const res = await fetch("/api/voice/speak", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ text: txt }),
+      body: JSON.stringify({ text: txt, tone: el("voiceTone").value }),
       signal: ctrl.signal,
     });
     if (seq !== voicePlaySeq) return;
@@ -845,7 +849,7 @@ async function speakText(rawText, { manual = false } = {}) {
       const used = res.headers.get("X-Voice-Chars-Used");
       const limit = res.headers.get("X-Voice-Monthly-Limit");
       if (used != null && limit != null) updateVoiceUsageDisplay(used, limit);
-      if (spoken && el("voiceWhatRead")) el("voiceWhatRead").textContent = spoken;
+      if (spoken && el("voiceWhatRead")) el("voiceWhatRead").textContent = withoutVoiceTags(spoken);
       setVoiceModeBadge("ElevenLabs", true);
       setVoiceNote("");
 
@@ -1990,6 +1994,8 @@ if (el("chkVoiceEnabled")) {
     if (!voiceEnabled) stopSpeaking();
   };
 }
+el("voiceTone").value = readStorage("splitdeck.voice.tone", "professional") === "friendly" ? "friendly" : "professional";
+el("voiceTone").onchange = () => writeStorage("splitdeck.voice.tone", el("voiceTone").value);
 if (el("voiceVolume")) {
   el("voiceVolume").oninput = () => {
     const v = parseFloat(el("voiceVolume").value);
