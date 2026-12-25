@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from collections import deque
+import re
 import json
 import os
 import queue
@@ -18,7 +20,7 @@ from app.adapters import (
     is_codex_auth_error,
     sanitized_subprocess_env,
 )
-from app.protocol import QUICK_CHAT_NO_TOOLS_RULE
+from app.protocol import QUICK_CHAT_NO_TOOLS_RULE, contains_secret_material
 from app.win_job import WindowsJobObject, reap_process_tree
 
 DEFAULT_IDLE_TIMEOUT_SEC = 600.0  # 10 minutes
@@ -99,6 +101,24 @@ def _extract_claude_delta(ev: dict[str, Any]) -> str:
     return ""
 
 
+def _drain_errors(proc: subprocess.Popen[str]) -> deque[str]:
+    tail: deque[str] = deque(maxlen=5)
+
+    def drain() -> None:
+        stream = proc.stderr
+        if stream:
+            for line in stream:
+                if contains_secret_material(line) or re.search(
+                    r"(?i)key|token|password|secret|authorization|bearer|credential|sk-|[a-z0-9_+/=-]{24,}", line
+                ):
+                    tail.append("[redacted]")
+                else:
+                    tail.append(line.strip()[:200])
+
+    threading.Thread(target=drain, daemon=True).start()
+    return tail
+
+
 class ClaudeChatWorker:
     """
     Kept-open Claude read-only chat process (`--input-format stream-json --output-format stream-json
@@ -111,7 +131,8 @@ class ClaudeChatWorker:
         self.system_prompt = system_prompt
         self._job = job
         self._proc: subprocess.Popen[str] | None = None
-        self._ro_dir = tempfile.mkdtemp(prefix="splitdeck-chat-claude-")
+        self._temp = tempfile.TemporaryDirectory(prefix="splitdeck-chat-claude-", ignore_cleanup_errors=True)
+        self._ro_dir = self._temp.name
         self._line_q: queue.Queue[str | None] = queue.Queue()
         self._reader_thread: threading.Thread | None = None
 
@@ -147,6 +168,7 @@ class ClaudeChatWorker:
             cmd.extend(["--model", self.model])
         self._line_q = queue.Queue()
         self._proc = subprocess.Popen(cmd, **_popen_kwargs(self._ro_dir))
+        self._errors = _drain_errors(self._proc)
         if self._job:
             self._job.assign_process(self._proc)
 
@@ -218,7 +240,7 @@ class ClaudeChatWorker:
                     ok=False,
                     text="",
                     model=self.model,
-                    error="claude chat process exited unexpectedly",
+                    error="claude chat process exited unexpectedly: " + " | ".join(self._errors),
                     total_ms=int((time.perf_counter() - t0) * 1000),
                 )
             s = line.strip()
@@ -283,6 +305,7 @@ class ClaudeChatWorker:
         proc = self._proc
         self._proc = None
         reap_process_tree(proc)
+        self._temp.cleanup()
 
 
 class CodexChatWorker:
@@ -297,7 +320,8 @@ class CodexChatWorker:
         self.system_prompt = system_prompt
         self._job = job
         self._proc: subprocess.Popen[str] | None = None
-        self._ro_dir = tempfile.mkdtemp(prefix="splitdeck-chat-codex-")
+        self._temp = tempfile.TemporaryDirectory(prefix="splitdeck-chat-codex-", ignore_cleanup_errors=True)
+        self._ro_dir = self._temp.name
         self._line_q: queue.Queue[str | None] = queue.Queue()
         self._thread_id: str | None = None
         self._active_turn_id: str | None = None
@@ -328,6 +352,7 @@ class CodexChatWorker:
 
         cmd = [exe, "app-server", "--forced-login-method", "chatgpt", "--stdio"]
         self._proc = subprocess.Popen(cmd, **_popen_kwargs(self._ro_dir))
+        self._errors = _drain_errors(self._proc)
         if self._job:
             self._job.assign_process(self._proc)
 
@@ -477,7 +502,7 @@ class CodexChatWorker:
                     ok=False,
                     text="",
                     model=self.model,
-                    error="codex app-server exited unexpectedly",
+                    error="codex app-server exited unexpectedly: " + " | ".join(self._errors),
                     total_ms=int((time.perf_counter() - t0) * 1000),
                 )
             try:
@@ -566,6 +591,7 @@ class CodexChatWorker:
         self._thread_id = None
         self._active_turn_id = None
         reap_process_tree(proc)
+        self._temp.cleanup()
 
 
 class GeminiChatWorker:
@@ -580,7 +606,8 @@ class GeminiChatWorker:
         self.system_prompt = system_prompt
         self._job = job
         self._proc: subprocess.Popen[str] | None = None
-        self._ro_dir = tempfile.mkdtemp(prefix="splitdeck-chat-agy-")
+        self._temp = tempfile.TemporaryDirectory(prefix="splitdeck-chat-agy-", ignore_cleanup_errors=True)
+        self._ro_dir = self._temp.name
         self._line_q: queue.Queue[str | None] = queue.Queue()
         self._conv_id = ""
 
@@ -608,6 +635,7 @@ class GeminiChatWorker:
         self._line_q = queue.Queue()
         self._conv_id = ""
         self._proc = subprocess.Popen(cmd, **_popen_kwargs(self._ro_dir))
+        self._errors = _drain_errors(self._proc)
         if self._job:
             self._job.assign_process(self._proc)
 
@@ -675,7 +703,7 @@ class GeminiChatWorker:
                     ok=False,
                     text="",
                     model=self.model,
-                    error="agy chat process exited unexpectedly",
+                    error="agy chat process exited unexpectedly: " + " | ".join(self._errors),
                     total_ms=int((time.perf_counter() - t0) * 1000),
                 )
             s = line.strip()
@@ -744,6 +772,7 @@ class GeminiChatWorker:
         self._proc = None
         self._conv_id = ""
         reap_process_tree(proc)
+        self._temp.cleanup()
 
 
 @dataclass
@@ -752,8 +781,6 @@ class _PoolEntry:
     model: str
     last_used: float
     has_completed_turn: bool = False
-    busy: bool = False
-    lock: threading.Lock = field(default_factory=threading.Lock)
 
 
 class ChatSessionPool:
@@ -780,6 +807,7 @@ class ChatSessionPool:
         self._worker_factory = worker_factory or self._default_factory
         self._entries: dict[tuple[int, str], _PoolEntry] = {}
         self._pool_lock = threading.Lock()
+        self._locks: dict[tuple[int, str], threading.Lock] = {}
         self._closed = False
         self._stop_reaper = threading.Event()
         if enable_reaper_thread and self.idle_timeout_sec > 0:
@@ -807,7 +835,7 @@ class ChatSessionPool:
         to_close: list[PersistentChatWorker] = []
         with self._pool_lock:
             for key, entry in list(self._entries.items()):
-                if not entry.busy and (cur - entry.last_used) >= self.idle_timeout_sec:
+                if not self._locks[key].locked() and (cur - entry.last_used) >= self.idle_timeout_sec:
                     to_close.append(entry.worker)
                     self._entries.pop(key, None)
         for w in to_close:
@@ -817,7 +845,39 @@ class ChatSessionPool:
                 pass
         return len(to_close)
 
+    def _lock_for(self, project_id: int, agent: str) -> threading.Lock:
+        with self._pool_lock:
+            return self._locks.setdefault((project_id, agent), threading.Lock())
+
+    def _start(self, agent: str, model: str) -> PersistentChatWorker:
+        worker = self._worker_factory(agent, model, QUICK_CHAT_SYSTEM_PROMPT)
+        try:
+            worker.start()
+            return worker
+        except Exception:
+            worker.close()
+            raise
+
     def warm(self, project_id: int, agent: str, model: str) -> bool:
+        lock = self._lock_for(project_id, agent)
+        if not lock.acquire(blocking=False):
+            return False  # Never interrupt a turn or another warm-up.
+        try:
+            return self._warm(project_id, agent, model)
+        finally:
+            lock.release()
+
+    def summarise(self, agent: str, model: str, prompt: str, cancel_event: threading.Event) -> ChatTurnResult:
+        """One isolated lightweight conversation, never the project's chat worker."""
+        if self._closed or cancel_event.is_set():
+            return ChatTurnResult(ok=False, text="", model=model, stopped=True)
+        worker = self._start(agent, model)
+        try:
+            return worker.send_turn(prompt, cancel_event=cancel_event)
+        finally:
+            worker.close()
+
+    def _warm(self, project_id: int, agent: str, model: str) -> bool:
         """
         Pre-starts ONLY the single chosen AI worker for a project WITHOUT sending any message or using any tokens.
         """
@@ -832,8 +892,7 @@ class ChatSessionPool:
                 existing.last_used = time.monotonic()
                 return True
         try:
-            worker = self._worker_factory(agent, model, QUICK_CHAT_SYSTEM_PROMPT)
-            worker.start()
+            worker = self._start(agent, model)
         except Exception:
             return False
         old_worker: PersistentChatWorker | None = None
@@ -858,6 +917,27 @@ class ChatSessionPool:
         return True
 
     def send_chat(
+        self,
+        project_id: int,
+        agent: str,
+        model: str,
+        prompt_builder: Callable[[bool], str],
+        *,
+        work_dir: str,
+        extra_dirs: list[str] | None = None,
+        project_folder: str | None = None,
+        on_delta: Callable[[str], None] | None = None,
+        cancel_event: threading.Event | None = None,
+        fallback_fn: Callable[[str], AdapterResult] | None = None,
+    ) -> ChatTurnResult:
+        with self._lock_for(project_id, agent):
+            if self._closed or (cancel_event and cancel_event.is_set()):
+                return ChatTurnResult(ok=False, text="", model=model, stopped=True)
+            return self._send_locked(project_id, agent, model, prompt_builder,
+                work_dir=work_dir, extra_dirs=extra_dirs, project_folder=project_folder,
+                on_delta=on_delta, cancel_event=cancel_event, fallback_fn=fallback_fn)
+
+    def _send_locked(
         self,
         project_id: int,
         agent: str,
@@ -917,40 +997,38 @@ class ChatSessionPool:
         # 3. Ensure live worker (or fall back cleanly to one-shot if keeping open fails)
         if entry is None:
             try:
-                worker = self._worker_factory(agent, model, QUICK_CHAT_SYSTEM_PROMPT)
-                worker.start()
+                worker = self._start(agent, model)
                 entry = _PoolEntry(worker=worker, model=model, last_used=time.monotonic(), has_completed_turn=False)
                 with self._pool_lock:
+                    if self._closed:
+                        worker.close()
+                        return ChatTurnResult(ok=False, text="", model=model, stopped=True)
                     self._entries[key] = entry
             except Exception as exc:
                 return self._run_fallback(prompt_builder, model, str(exc), fallback_fn, cancel_event)
 
-        with entry.lock:
-            entry.busy = True
-            entry.last_used = time.monotonic()
-            try:
-                res = entry.worker.send_turn(prompt, on_delta=on_delta, cancel_event=cancel_event)
-                res.used_recap = needs_recap
-                if res.stopped:
-                    self.reset(project_id, agent)
-                    return res
-                if res.ok:
-                    entry.has_completed_turn = True
-                    entry.last_used = time.monotonic()
-                    return res
-                # Persistent turn returned non-ok (process died/errored): reset & fallback if provided
-                err_msg = res.error or f"{agent} persistent worker failed"
+        entry.last_used = time.monotonic()
+        try:
+            res = entry.worker.send_turn(prompt, on_delta=on_delta, cancel_event=cancel_event)
+            res.used_recap = needs_recap
+            if res.stopped:
                 self.reset(project_id, agent)
-                if fallback_fn is not None:
-                    return self._run_fallback(prompt_builder, model, err_msg, fallback_fn, cancel_event)
                 return res
-            except Exception as exc:
-                self.reset(project_id, agent)
-                return self._run_fallback(prompt_builder, model, str(exc), fallback_fn, cancel_event)
-            finally:
-                entry.busy = False
+            if res.ok:
+                entry.has_completed_turn = True
                 entry.last_used = time.monotonic()
-
+                return res
+            # Persistent turn returned non-ok (process died/errored): reset & fallback if provided
+            err_msg = res.error or f"{agent} persistent worker failed"
+            self.reset(project_id, agent)
+            if fallback_fn is not None:
+                return self._run_fallback(prompt_builder, model, err_msg, fallback_fn, cancel_event)
+            return res
+        except Exception as exc:
+            self.reset(project_id, agent)
+            return self._run_fallback(prompt_builder, model, str(exc), fallback_fn, cancel_event)
+        finally:
+            entry.last_used = time.monotonic()
     def _run_fallback(
         self,
         prompt_builder: Callable[[bool], str],

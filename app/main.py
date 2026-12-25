@@ -247,6 +247,10 @@ def create_app(
             return f"[FAKE GPT] {clean}"
         return clean
 
+    def round_event(pid: int) -> threading.Event:
+        with round_lock:
+            return active_rounds[pid]["cancel_event"]
+
     def execute_custom_turn(
         proj: dict[str, Any],
         agent: str,
@@ -269,15 +273,28 @@ def create_app(
         store.update_project(pid, active_agent=agent, active_model=model)
         t0 = time.perf_counter()
         try:
-            res = _invoke_runner(
-                agent=agent,
-                prompt=prompt,
-                model=model,
-                proj=proj,
-                allow_edits=allow_edits,
-                session_id=state["cli_session_id"] if advance_cursor else "",
-                phase=phase,
-            )
+            if (phase == "speaker_summary" and persistent_pool is not None
+                    and (agent != "gpt" or effective_gpt_mode == "codex" or custom_chat_pool_injected)):
+                error = check_adapter_guards(prompt=prompt, work_dir=proj["folder"],
+                    extra_dirs=proj["extra_folders"], project_folder=proj["folder"])
+                if error:
+                    raise ValueError(error)
+                result = persistent_pool.summarise(agent, model, prompt, round_event(pid))
+                res = RunResult(ok=result.ok, text=result.text, model=result.model, error=result.error,
+                    input_tokens=result.usage.get("input_tokens", 0),
+                    cache_read_tokens=result.usage.get("cache_read_tokens", 0),
+                    output_tokens=result.usage.get("output_tokens", 0),
+                    rate_limit_info=result.rate_limit_info, is_fake=result.is_fake)
+            else:
+                res = _invoke_runner(
+                    agent=agent,
+                    prompt=prompt,
+                    model=model,
+                    proj=proj,
+                    allow_edits=allow_edits,
+                    session_id=state["cli_session_id"] if advance_cursor else "",
+                    phase=phase,
+                )
         finally:
             store.update_project(pid, active_agent="", active_model="")
         elapsed_ms = max(1, int((time.perf_counter() - t0) * 1000))

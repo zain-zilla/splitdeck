@@ -56,7 +56,7 @@ def run_speaker_summary(
     replies: list[dict[str, Any]],
 ) -> dict[str, Any]:
     """
-    Runs the speaker summary in its own clean one-shot conversation (never reusing the chat session).
+    Runs the speaker summary in its own clean isolated conversation (never reusing the chat session).
     If the speaker is Claude and Claude's limit is out (either known from the last rate_limit_event
     or returned as a rate-limit error), automatically falls back to Gemini and says so clearly.
     If the speaker fails or times out, the individual AI answers remain intact in the feed.
