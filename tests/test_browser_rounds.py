@@ -10,10 +10,76 @@ import pytest
 import uvicorn
 
 from app.adapters import AdapterRegistry
+from app.chat_sessions import ChatSessionPool, ChatTurnResult
 from app.db import Database
 from app.main import create_app
 from app.runners import CliAgentRunner
 from test_live_chat import ControlledAdapter
+
+
+class SlowStreamingWorker:
+    """Fake persistent chat worker that streams words slowly so the real browser can observe live deltas and Stop."""
+
+    def __init__(self, agent: str, model: str) -> None:
+        self.agent = agent
+        self.model = model
+        self.alive = True
+        self.closed = False
+
+    def is_alive(self) -> bool:
+        return self.alive and not self.closed
+
+    def start(self) -> None:
+        self.alive = True
+
+    def send_turn(self, prompt: str, *, on_delta=None, cancel_event: threading.Event | None = None) -> ChatTurnResult:
+        t0 = time.perf_counter()
+        if "SLOW_STOP_TEST" in prompt:
+            chunks = ["Alpha ", "Bravo ", "Charlie ", "Delta ", "Echo ", "Foxtrot ", "Golf ", "Hotel"]
+            delay = 0.25
+        elif "SLOW_STREAM_TEST" in prompt:
+            chunks = ["Streamed ", "word ", "by ", "word!"]
+            delay = 0.14
+        else:
+            chunks = [f"{self.agent.upper()} ", "reply ok"]
+            delay = 0.02
+
+        first_ms = None
+        out = []
+        for ch in chunks:
+            # Sleep in small slices so Stop interrupts quickly
+            waited = 0.0
+            while waited < delay:
+                if cancel_event and cancel_event.is_set():
+                    self.alive = False
+                    return ChatTurnResult(
+                        ok=False, text="", model=self.model, stopped=True,
+                        total_ms=max(1, int((time.perf_counter() - t0) * 1000)),
+                    )
+                step = min(0.02, delay - waited)
+                time.sleep(step)
+                waited += step
+            if first_ms is None:
+                first_ms = max(1, int((time.perf_counter() - t0) * 1000))
+            out.append(ch)
+            if on_delta:
+                on_delta(ch)
+
+        return ChatTurnResult(
+            ok=True,
+            text="".join(out).strip(),
+            model=self.model,
+            usage={"input_tokens": 25, "cache_read_tokens": 10, "output_tokens": 8},
+            first_word_ms=first_ms,
+            total_ms=max(1, int((time.perf_counter() - t0) * 1000)),
+        )
+
+    def cancel_active(self) -> None:
+        self.alive = False
+
+    def close(self) -> None:
+        self.closed = True
+        self.alive = False
 
 
 class NoUsage:
@@ -38,7 +104,11 @@ def test_browser_rounds(tmp_path):
         db.create_project(name, str(folder), [], "Test")
     adapters = {a: ControlledAdapter(a, delay_sec=0.05) for a in ("claude", "gemini", "gpt")}
     runner = CliAgentRunner(registry=AdapterRegistry(adapters=adapters, gpt_mode="codex"))
-    app = create_app(db=db, runner=runner, usage_provider=NoUsage())
+    chat_pool = ChatSessionPool(
+        gpt_mode="codex",
+        worker_factory=lambda a, m, s: SlowStreamingWorker(a, m),
+    )
+    app = create_app(db=db, runner=runner, gpt_mode="codex", usage_provider=NoUsage(), chat_pool=chat_pool)
     server = uvicorn.Server(uvicorn.Config(app, log_level="error"))
     with socket.socket() as sock:
         sock.bind(("127.0.0.1", 0))
@@ -55,4 +125,5 @@ def test_browser_rounds(tmp_path):
                             str(tmp_path / "chrome"), url], check=True, timeout=90)
         finally:
             server.should_exit = True
+            chat_pool.close_all()
             thread.join(5)

@@ -370,6 +370,7 @@ def create_app(
         allow_edits: bool,
         extra_instruction: str = "",
         hint_text: str = "",
+        max_msg_id: int | None = None,
     ) -> dict[str, Any]:
         """
         Work turns (plan, review_plan, build, review_build, fix).
@@ -379,6 +380,8 @@ def create_app(
         """
         pid = proj["id"]
         all_msgs = store.get_messages(pid)
+        if max_msg_id is not None:
+            all_msgs = [m for m in all_msgs if m["id"] <= max_msg_id]
         state = store.get_agent_state(pid, agent)
         seen_up_to = max((m["id"] for m in all_msgs), default=state["last_seen_msg_id"])
         if not state["cli_session_id"]:
@@ -419,6 +422,7 @@ def create_app(
         use_tools: bool = False,
         on_delta: Callable[[str], None] | None = None,
         cancel_event: threading.Event | None = None,
+        max_msg_id: int | None = None,
     ) -> dict[str, Any]:
         """
         Read-only chat turn with its own `chat_last_seen_msg_id` & `chat_session_id` (separate from work turns).
@@ -426,6 +430,8 @@ def create_app(
         """
         pid = proj["id"]
         all_msgs = store.get_messages(pid)
+        if max_msg_id is not None:
+            all_msgs = [m for m in all_msgs if m["id"] <= max_msg_id]
         state = store.get_agent_state(pid, agent)
         chat_seen = state["chat_last_seen_msg_id"]
         chat_sess = state["chat_session_id"]
@@ -730,9 +736,10 @@ def create_app(
             for ch in checkers:
                 results.append(execute_agent_turn(proj, ch, "review_build", allow_edits=False, extra_instruction=extra))
         else:
+            cutoff_id = max((m["id"] for m in store.get_messages(pid)), default=0)
             with ThreadPoolExecutor(max_workers=len(checkers)) as pool:
                 futs = [
-                    pool.submit(execute_agent_turn, proj, ch, "review_build", False, extra)
+                    pool.submit(execute_agent_turn, proj, ch, "review_build", False, extra, "", cutoff_id)
                     for ch in checkers
                 ]
                 results = [f.result() for f in futs]
@@ -1198,6 +1205,7 @@ def create_app(
                 replies.append(res)
                 _emit_turn_result(ag, res)
             else:
+                cutoff_id = user_msg["id"]
                 with ThreadPoolExecutor(max_workers=len(targets)) as pool:
                     fut_map = {
                         pool.submit(
@@ -1208,6 +1216,7 @@ def create_app(
                             use_tools=use_tools,
                             on_delta=_make_delta_cb(ag),
                             cancel_event=cancel_ev,
+                            max_msg_id=cutoff_id,
                         ): ag
                         for ag in targets
                     }
@@ -1310,7 +1319,8 @@ def create_app(
         cancel_ev = acquire_project_round(project_id, "chat", wait_list)
 
         def work() -> dict[str, Any]:
-            store.add_message(project_id, "zilla", body.text.strip(), kind="chat")
+            user_msg = store.add_message(project_id, "zilla", body.text.strip(), kind="chat")
+            cutoff_id = user_msg["id"]
 
             if target == "note":
                 return {"ok": True, "target": "note"}
@@ -1318,8 +1328,8 @@ def create_app(
             if target == "both":
                 # Backwards-compatible v0.1 parallel turn for Claude + Gemini
                 with ThreadPoolExecutor(max_workers=2) as pool:
-                    f_c = pool.submit(execute_chat_turn, proj, "claude", clean_text, use_tools=use_tools, cancel_event=cancel_ev)
-                    f_g = pool.submit(execute_chat_turn, proj, "gemini", clean_text, use_tools=use_tools, cancel_event=cancel_ev)
+                    f_c = pool.submit(execute_chat_turn, proj, "claude", clean_text, use_tools=use_tools, cancel_event=cancel_ev, max_msg_id=cutoff_id)
+                    f_g = pool.submit(execute_chat_turn, proj, "gemini", clean_text, use_tools=use_tools, cancel_event=cancel_ev, max_msg_id=cutoff_id)
                     r_c, r_g = f_c.result(), f_g.result()
                 return {"ok": r_c["ok"] and r_g["ok"], "target": "both"}
 
@@ -1328,7 +1338,7 @@ def create_app(
                 replies: list[dict[str, Any]] = []
                 with ThreadPoolExecutor(max_workers=3) as pool:
                     futs = [
-                        (ag, pool.submit(execute_chat_turn, proj, ag, clean_text, use_tools=use_tools, cancel_event=cancel_ev))
+                        (ag, pool.submit(execute_chat_turn, proj, ag, clean_text, use_tools=use_tools, cancel_event=cancel_ev, max_msg_id=cutoff_id))
                         for ag in VALID_AGENTS
                     ]
                     for ag, fut in futs:
