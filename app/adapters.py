@@ -555,10 +555,14 @@ class CodexAdapter:
                 error="GPT not connected — Codex CLI not found on PATH. Install Codex and sign in with ChatGPT (`codex login`).",
             )
 
+        project_tools = role == "chat_tools" and mode == "read-only"
+        if project_tools and (not work_dir or not Path(work_dir).is_dir()):
+            return AdapterResult(ok=False, text="", model=model,
+                                 error="GPT could not read the project folder.")
         allow_edits = mode == "write"
         cwd = (
             work_dir
-            if (allow_edits and work_dir and Path(work_dir).is_dir())
+            if project_tools or (allow_edits and work_dir and Path(work_dir).is_dir())
             else tempfile.mkdtemp(prefix="splitdeck-codex-ro-")
         )
         cmd = self.build_command(
@@ -569,6 +573,11 @@ class CodexAdapter:
             session_id=session_id,
             extra_dirs=extra_dirs,
         )
+
+        if project_tools:
+            # Explicit file data is already guarded and in the prompt.
+            # Do not let a file cause additional shell reads.
+            cmd[2:2] = ["-c", "project_doc_max_bytes=0", "--disable", "shell_tool", "--disable", "unified_exec"]
 
         started = time.perf_counter()
         try:
@@ -612,6 +621,19 @@ class CodexAdapter:
             )
 
         text, new_thread_id, usage = parse_codex_jsonl(proc.stdout, fallback_session_id=session_id)
+        if project_tools:
+            # The CLI can exit successfully even when Windows never launched the command.
+            for line in proc.stdout.splitlines():
+                try:
+                    event = json.loads(line)
+                except json.JSONDecodeError:
+                    continue
+                if not isinstance(event, dict) or event.get("type") != "item.completed":
+                    continue
+                item = event.get("item") or {}
+                if item.get("type") == "command_execution" and item.get("status") in ("failed", "declined"):
+                    return AdapterResult(ok=False, text="", model=model, usage=usage, duration_ms=ms,
+                        error="GPT could not read or verify the requested data. A read-only command failed.")
         if not text:
             raw_fallback = proc.stdout.strip()
             if raw_fallback and not raw_fallback.startswith("{"):
