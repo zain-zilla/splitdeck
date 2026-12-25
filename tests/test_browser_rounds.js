@@ -59,6 +59,27 @@ async function rounds() {
   const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
   const real = window.fetch;
   const base = "/api/projects/1";
+  const loading = selectProject(1);
+  check(!el("btnStop").offsetHeight, "Stop hidden while loading");
+  await loading;
+  for (const [phase, message] of [["stopping", "Waiting for shutdown"], ["finishing", "Finishing."]]) {
+    syncActiveRoundBanner({action:"fix", [phase]:true});
+    check(el("roundNotice").innerText.startsWith(message) && !el("btnStop").offsetHeight, phase);
+  }
+  syncActiveRoundBanner(null);
+  window.fetch = async (path, ...args) => path === base + "/plan"
+    ? Response.json({state:currentState, stopped:true}) : real(path, ...args);
+  await triggerPlan();
+  check(el("roundNotice").innerText === "Stopped. Some files may already have changed.", "stopped warning");
+  let failStop;
+  window.fetch = (path, ...args) => path === base + "/stop"
+    ? new Promise((_, reject) => failStop = reject) : real(path, ...args);
+  const stopping = triggerStop();
+  await selectProject(2);
+  failStop(Error("A failed to stop"));
+  await stopping;
+  check(!el("roundNotice").textContent.includes("A failed"), "late Stop error stays in A");
+  window.fetch = real;
   const post = async (path, text) => real(base + path, {method:"POST",
     headers: {"Content-Type":"application/json"}, body:JSON.stringify({text})});
   await selectProject(1);
