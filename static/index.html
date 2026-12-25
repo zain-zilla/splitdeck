@@ -9,6 +9,7 @@
   <link rel="icon" type="image/png" sizes="32x32" href="/static/favicon-32.png?v=2" />
   <link rel="icon" type="image/png" sizes="48x48" href="/static/favicon-48.png?v=2" />
   <title>SplitDeck · Claude + Gemini + GPT</title>
+  <link rel="stylesheet" href="/static/comic.css" />
   <style>
     @font-face {
       font-family: "Unbounded";
@@ -1526,7 +1527,7 @@
     }
   </style>
 </head>
-<body>
+<body class="comic-theme-alien view-comic">
   <div id="drawerBackdrop" class="drawer-backdrop"></div>
 
   <div id="layout" data-layout="phone">
@@ -1616,6 +1617,10 @@
             <span id="gptModeBadge" class="badge fake" style="display:none;">GPT: FAKE</span>
           </div>
           <div class="header-actions">
+            <div class="view-switch" role="group" aria-label="View mode">
+              <button id="btnViewComic" type="button" class="view-switch-btn active" data-view-mode="comic" aria-pressed="true">Comic</button>
+              <button id="btnViewList" type="button" class="view-switch-btn" data-view-mode="list" aria-pressed="false">List</button>
+            </div>
             <button id="btnCalm" class="d plate hdr-btn" type="button" aria-pressed="false">Calm mode</button>
             <button id="btnSound" class="d plate hdr-btn" type="button" aria-expanded="false">Sound</button>
             <button id="btnEnergy" class="d pearl hdr-btn" type="button" aria-expanded="false">Energy</button>
@@ -1623,6 +1628,7 @@
               <span>Control room</span>
               <span id="controlCount" class="count-pill" style="display:none;">0</span>
             </button>
+            <button id="btnComicMore" class="d plate hdr-btn" type="button" aria-expanded="false" aria-label="More actions">More</button>
           </div>
         </header>
 
@@ -1783,6 +1789,81 @@
           </div>
         </section>
 
+        <!-- Comic View Root (Stage 1 — shares currentState with List view) -->
+        <section id="comicRoot" aria-label="Comic conversation view">
+          <div id="comicNowBar" class="comic-now-bar" aria-label="Do this now" aria-hidden="true"></div>
+
+          <div class="comic-round-bar">
+            <div id="comicCaption" class="comic-caption">
+              <span class="comic-caption-label">You</span>
+              <span id="comicCaptionText" class="comic-caption-text">Ready</span>
+            </div>
+            <div class="comic-pager" role="navigation" aria-label="Round pages">
+              <button id="btnComicEarlier" type="button" class="comic-btn dark-pill" disabled>Earlier</button>
+              <span id="comicPageCount" class="comic-page-count">Page 1 of 1</span>
+              <button id="btnComicLater" type="button" class="comic-btn dark-pill" disabled>Later</button>
+            </div>
+          </div>
+
+          <div class="comic-stage">
+            <div id="comicGrid" class="comic-grid"></div>
+          </div>
+
+          <div id="comicStopVoiceBar" class="comic-stop-voice-bar">
+            <button id="btnComicStopSpeaking" type="button" class="comic-stop-voice-btn">Stop speaking</button>
+          </div>
+
+          <!-- One at a time full reader overlay (Rule 6) -->
+          <div id="comicReader" class="comic-reader" role="dialog" aria-modal="true" aria-hidden="true" aria-label="Full answer reader">
+            <div id="comicReaderFrame" class="comic-reader-frame" data-seat="gpt">
+              <div id="comicReaderOthers" class="comic-reader-others"></div>
+              <div id="comicReaderSpeaker" class="comic-reader-speaker"></div>
+              <div class="comic-reader-host-col" aria-hidden="true">
+                <img class="comic-reader-host-img" src="/static/look/alien_host.webp" alt="" />
+              </div>
+              <div class="comic-reader-bubble">
+                <div id="comicReaderBody" class="comic-reader-body"></div>
+              </div>
+              <div class="comic-reader-foot">
+                <div id="comicReaderNav" class="comic-reader-nav"></div>
+                <div id="comicReaderProgress" class="comic-progress"></div>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <!-- Comic View More Actions Menu (Rule 10) -->
+        <section id="comicMorePanel" class="grown comic-more-overlay" aria-hidden="true" role="dialog" aria-label="More actions">
+          <div class="energy-head" style="margin-bottom:4px;">
+            <h2 class="d metaltext" style="margin:0; font-size:18px;">More</h2>
+            <button id="btnCloseComicMore" type="button" class="d plate drawer-close">Close</button>
+          </div>
+          <div class="comic-more-grid">
+            <button id="comicMoreEnergy" type="button" class="d pearl">Energy</button>
+            <button id="comicMoreSound" type="button" class="d plate">Sound</button>
+            <button id="comicMoreControl" type="button" class="d plate">Control room</button>
+            <button id="comicMoreCalm" type="button" class="d plate">Calm mode</button>
+            <button id="comicMorePlan" type="button" class="d plate">1. Plan + Check</button>
+            <button id="comicMoreFix" type="button" class="d plate">Fix Loop (F)</button>
+            <button id="comicMoreSummarise" type="button" class="d plate">Summarise</button>
+            <button id="comicMoreSwapHost" type="button" class="d plate">Change host</button>
+          </div>
+          <label class="comic-more-row" style="cursor:pointer;">
+            <span>Use tools (files/web)</span>
+            <input id="comicMoreUseTools" type="checkbox" />
+          </label>
+          <label class="comic-more-row">
+            <span>Talk to</span>
+            <select id="comicMoreTarget" aria-label="Comic chat target">
+              <option value="gpt">@gpt</option>
+              <option value="claude">@claude</option>
+              <option value="gemini">@gemini</option>
+              <option value="all">@all</option>
+              <option value="note">@note (0t)</option>
+            </select>
+          </label>
+        </section>
+
         <!-- Chat Feed + Sticky Inline Approvals / MISSING Dock -->
         <div id="feed" class="feed">
           <div id="messagesList" class="messages-list">
@@ -1825,6 +1906,10 @@
           </div>
 
           <div class="composer-pill">
+            <button id="comicTargetBtn" type="button" aria-label="Switch AI target">
+              <img src="/static/look/orb_gpt_still.webp" alt="" />
+              <span>GPT</span>
+            </button>
             <span id="targetDot" class="sender-dot" aria-hidden="true" style="--dot-c:#86ebc7;"></span>
             <label class="composer-input-wrap">
               <input id="chatInput" type="text" placeholder="Message GPT" aria-label="Your message" autocomplete="off" />
@@ -1970,6 +2055,7 @@
   <script src="/static/sounds.js"></script>
   <script src="/static/voice-fx.js"></script>
   <script src="/static/host-voice.js"></script>
+  <script src="/static/comic.js"></script>
   <script src="/static/app.js"></script>
 </body>
 </html>
