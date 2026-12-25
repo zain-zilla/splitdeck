@@ -6,7 +6,7 @@ import threading
 import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable
 
 from fastapi import FastAPI, HTTPException
 from fastapi.responses import FileResponse, StreamingResponse
@@ -418,9 +418,12 @@ def create_app(
         }
 
     # --- Projects (/new is scripted: 0 tokens!) ---
+    def public_project(project: dict[str, Any]) -> dict[str, Any]:
+        return {k: v for k, v in project.items() if k not in ("baseline_manifest", "baseline_manifest_json")}
+
     @app.get("/api/projects")
     def list_projects() -> list[dict[str, Any]]:
-        return store.list_projects()
+        return [public_project(p) for p in store.list_projects()]
 
     @app.post("/api/projects")
     def create_project(body: ProjectCreate) -> dict[str, Any]:
@@ -436,7 +439,7 @@ def create_app(
             roles=body.roles,
             speaker=body.speaker,
         )
-        return proj
+        return public_project(proj)
 
     @app.patch("/api/projects/{project_id}/settings")
     def update_project_settings(project_id: int, body: ProjectSettingsUpdate) -> dict[str, Any]:
@@ -463,7 +466,7 @@ def create_app(
     def project_state(project_id: int) -> dict[str, Any]:
         proj = require_project(project_id)
         return {
-            "project": proj,
+            "project": public_project(proj),
             "messages": store.get_messages(project_id),
             "missing_cards": store.list_missing_cards(project_id),
             "approvals": store.list_approvals(project_id),
@@ -471,6 +474,13 @@ def create_app(
             "gpt_mode": effective_gpt_mode,
             "active_round": get_active_round(project_id),
         }
+
+    def finish_round(project_id: int, work: Callable[[], dict[str, Any]]) -> dict[str, Any]:
+        try:
+            result = work()
+        finally:
+            release_project_round(project_id)
+        return {**result, "state": project_state(project_id)}
 
     # --- Phase 1 + 2: Planner plans (read-only), independent checker(s) review plan, pauses for Approve ---
     @app.post("/api/projects/{project_id}/plan")
@@ -483,12 +493,13 @@ def create_app(
         plan_checkers = [c for c in checkers if c != planner] or checkers
 
         acquire_project_round(project_id, "plan", [planner, *plan_checkers])
-        try:
+
+        def work() -> dict[str, Any]:
             store.update_project(project_id, stage="planning")
             plan_res = execute_agent_turn(proj, planner, "plan", allow_edits=False)
             if not plan_res["ok"]:
                 store.update_project(project_id, stage="error")
-                return {"state": project_state(project_id), "ok": False}
+                return {"ok": False}
 
             update_project_round(project_id, list(plan_checkers))
             review_ok = True
@@ -504,9 +515,9 @@ def create_app(
                 target_path=proj["folder"],
             )
             store.update_project(project_id, stage="awaiting_approval")
-            return {"state": project_state(project_id), "ok": plan_res["ok"] and review_ok}
-        finally:
-            release_project_round(project_id)
+            return {"ok": plan_res["ok"] and review_ok}
+
+        return finish_round(project_id, work)
 
     # --- Phase 3 + 4: After Approve, Builder builds inside folder, then all enabled checkers review ---
     @app.post("/api/projects/{project_id}/approve/{approval_id}")
@@ -518,19 +529,20 @@ def create_app(
         builder = proj["roles"]["builder"]
         checkers = enabled_checkers(proj["roles"])
         acquire_project_round(project_id, "approve", [builder, *checkers] if decision == "approved" else ["approval"])
-        try:
+
+        def work() -> dict[str, Any]:
             approvals = {a["id"]: a for a in store.list_approvals(project_id)}
             ap = approvals.get(approval_id)
             if not ap:
                 raise HTTPException(status_code=404, detail="Approval not found")
             if ap["status"] != "pending":
-                return {"state": project_state(project_id), "already_decided": True}
+                return {"already_decided": True}
 
             store.decide_approval(approval_id, decision)
             if decision == "rejected":
                 store.add_message(project_id, "zilla", f"Rejected approval #{approval_id} ({ap['kind']}).", kind="decision")
                 store.update_project(project_id, stage="ready")
-                return {"state": project_state(project_id), "ok": True}
+                return {"ok": True}
 
             if ap["kind"] == "folder_boundary":
                 if is_secret_path(ap["target_path"]):
@@ -540,7 +552,7 @@ def create_app(
                     extras.append(ap["target_path"])
                     store.update_project(project_id, extra_folders=extras)
                 store.add_message(project_id, "zilla", f"Approved extra folder access: {ap['target_path']}", kind="decision")
-                return {"state": project_state(project_id), "ok": True}
+                return {"ok": True}
 
             store.add_message(project_id, "zilla", "APPROVED plan. Proceed with building inside the project folder.", kind="decision")
             store.update_project(project_id, stage="building")
@@ -549,7 +561,7 @@ def create_app(
             build_res = execute_agent_turn(proj, builder, "build", allow_edits=True)
             if not build_res["ok"]:
                 store.update_project(project_id, stage="error")
-                return {"state": project_state(project_id), "ok": False}
+                return {"ok": False}
 
             changed_files, deleted_files, secret_files_changed = diff_folder_manifests_detailed(
                 before_manifest, capture_folder_manifest(proj["folder"])
@@ -564,9 +576,9 @@ def create_app(
                 secret_files_changed=secret_files_changed,
             )
             store.update_project(project_id, stage="reviewed")
-            return {"state": project_state(project_id), "ok": True, "gate": gate}
-        finally:
-            release_project_round(project_id)
+            return {"ok": True, "gate": gate}
+
+        return finish_round(project_id, work)
 
     # --- 1-key Fix Loop (F): send ALL checker reviews to builder, then re-run all enabled checkers ---
     @app.post("/api/projects/{project_id}/fix")
@@ -577,7 +589,8 @@ def create_app(
         checker_label = " + ".join(c.capitalize() for c in checkers) or "checker"
 
         acquire_project_round(project_id, "fix", [builder, *checkers])
-        try:
+
+        def work() -> dict[str, Any]:
             review_summary_parts: list[str] = []
             last_gate = proj.get("last_gate")
             if isinstance(last_gate, dict) and last_gate.get("reviews"):
@@ -605,7 +618,7 @@ def create_app(
             fix_res = execute_agent_turn(proj, builder, "fix", allow_edits=True, extra_instruction=extra_fix)
             if not fix_res["ok"]:
                 store.update_project(project_id, stage="error")
-                return {"state": project_state(project_id), "ok": False}
+                return {"ok": False}
 
             changed_files, deleted_files, secret_files_changed = diff_folder_manifests_detailed(
                 baseline, capture_folder_manifest(proj["folder"])
@@ -620,9 +633,9 @@ def create_app(
                 secret_files_changed=secret_files_changed,
             )
             store.update_project(project_id, stage="reviewed")
-            return {"state": project_state(project_id), "ok": True, "gate": gate}
-        finally:
-            release_project_round(project_id)
+            return {"ok": True, "gate": gate}
+
+        return finish_round(project_id, work)
 
     # --- Live Streaming Chat (NDJSON) — detached worker thread finishes and saves even if window closes ---
     @app.post("/api/projects/{project_id}/chat/stream")
@@ -639,123 +652,125 @@ def create_app(
         else:
             targets = [target]
 
-        acquire_project_round(project_id, "chat", targets or ["note"])
-        user_msg = store.add_message(project_id, "zilla", body.text.strip(), kind="chat")
         ev_queue: queue.Queue[dict[str, Any] | None] = queue.Queue()
 
         def emit(payload: dict[str, Any]) -> None:
             ev_queue.put(payload)
 
-        def worker() -> None:
-            try:
-                emit({"type": "user_message", "message": user_msg, "target": target})
-                if target == "note":
-                    emit({"type": "done", "state": project_state(project_id), "ok": True, "target": "note"})
-                    return
+        def work() -> dict[str, Any]:
+            emit({"type": "user_message", "message": user_msg, "target": target})
+            if target == "note":
+                return {"type": "done", "ok": True, "target": "note"}
 
-                emit({"type": "thinking", "agents": list(targets)})
-                remaining = list(targets)
-                replies: list[dict[str, Any]] = []
+            emit({"type": "thinking", "agents": list(targets)})
+            remaining = list(targets)
+            replies: list[dict[str, Any]] = []
 
-                if len(targets) == 1:
-                    ag = targets[0]
-                    try:
-                        res = execute_agent_turn(proj, ag, "chat", allow_edits=False, hint_text=clean_text)
-                    except Exception as exc:
-                        msg = store.add_message(project_id, "system", f"{ag.upper()} did not answer (chat): {exc}", kind="error")
-                        res = {"ok": False, "agent": ag, "message": msg, "text": "", "error": str(exc), "is_fake": False}
-                    replies.append(res)
-                    emit(
-                        {
-                            "type": "agent_reply",
-                            "agent": ag,
-                            "ok": res["ok"],
-                            "message": res["message"],
-                            "error": res.get("error", ""),
-                        }
-                    )
-                else:
-                    with ThreadPoolExecutor(max_workers=len(targets)) as pool:
-                        fut_map = {
-                            pool.submit(execute_agent_turn, proj, ag, "chat", False, "", clean_text): ag
-                            for ag in targets
-                        }
-                        for fut in as_completed(fut_map):
-                            ag = fut_map[fut]
-                            try:
-                                res = fut.result()
-                            except Exception as exc:
-                                msg = store.add_message(
-                                    project_id,
-                                    "system",
-                                    f"{ag.upper()} did not answer (chat): {exc}",
-                                    kind="error",
-                                )
-                                res = {"ok": False, "agent": ag, "message": msg, "text": "", "error": str(exc), "is_fake": False}
-                            replies.append(res)
-                            if ag in remaining:
-                                remaining.remove(ag)
-                                update_project_round(project_id, list(remaining))
-                            emit(
-                                {
-                                    "type": "agent_reply",
-                                    "agent": ag,
-                                    "ok": res["ok"],
-                                    "message": res["message"],
-                                    "error": res.get("error", ""),
-                                }
-                            )
-
-                speaker_ok = True
-                failed_agents = [r["agent"] for r in replies if not r["ok"]]
-                if target == "all":
-                    if failed_agents:
-                        missing_list = ", ".join(a.upper() for a in failed_agents)
-                        notice_msg = store.add_message(
-                            project_id,
-                            "system",
-                            f"Did not answer on @all: {missing_list}. Other answers are shown above.",
-                            kind="notice",
-                        )
-                        emit({"type": "notice", "message": notice_msg})
-
-                    speaker = (proj.get("speaker") or "gemini").strip().lower()
-                    update_project_round(project_id, [f"{speaker} (speaker)"])
-                    emit({"type": "thinking_speaker", "speaker": speaker})
-                    speaker_res = run_speaker_summary(
-                        store=store,
-                        execute_custom_turn=execute_custom_turn,
-                        project=proj,
-                        user_question=clean_text,
-                        replies=replies,
-                    )
-                    speaker_ok = bool(speaker_res.get("ok"))
-                    emit(
-                        {
-                            "type": "speaker_summary",
-                            "ok": speaker_ok,
-                            "speaker": speaker_res.get("speaker", speaker),
-                            "message": speaker_res.get("message"),
-                            "error": speaker_res.get("error", ""),
-                        }
-                    )
-
-                any_ok = any(r["ok"] for r in replies) if target == "all" else all(r["ok"] for r in replies)
+            if len(targets) == 1:
+                ag = targets[0]
+                try:
+                    res = execute_agent_turn(proj, ag, "chat", allow_edits=False, hint_text=clean_text)
+                except Exception as exc:
+                    msg = store.add_message(project_id, "system", f"{ag.upper()} did not answer (chat): {exc}", kind="error")
+                    res = {"ok": False, "agent": ag, "message": msg, "text": "", "error": str(exc), "is_fake": False}
+                replies.append(res)
                 emit(
                     {
-                        "type": "done",
-                        "ok": any_ok,
-                        "target": target,
-                        "failed_agents": failed_agents,
-                        "speaker_ok": speaker_ok,
-                        "state": project_state(project_id),
+                        "type": "agent_reply",
+                        "agent": ag,
+                        "ok": res["ok"],
+                        "message": res["message"],
+                        "error": res.get("error", ""),
                     }
                 )
+            else:
+                with ThreadPoolExecutor(max_workers=len(targets)) as pool:
+                    fut_map = {
+                        pool.submit(execute_agent_turn, proj, ag, "chat", False, "", clean_text): ag
+                        for ag in targets
+                    }
+                    for fut in as_completed(fut_map):
+                        ag = fut_map[fut]
+                        try:
+                            res = fut.result()
+                        except Exception as exc:
+                            msg = store.add_message(
+                                project_id,
+                                "system",
+                                f"{ag.upper()} did not answer (chat): {exc}",
+                                kind="error",
+                            )
+                            res = {"ok": False, "agent": ag, "message": msg, "text": "", "error": str(exc), "is_fake": False}
+                        replies.append(res)
+                        if ag in remaining:
+                            remaining.remove(ag)
+                            update_project_round(project_id, list(remaining))
+                        emit(
+                            {
+                                "type": "agent_reply",
+                                "agent": ag,
+                                "ok": res["ok"],
+                                "message": res["message"],
+                                "error": res.get("error", ""),
+                            }
+                        )
+
+            speaker_ok = True
+            failed_agents = [r["agent"] for r in replies if not r["ok"]]
+            if target == "all":
+                if failed_agents:
+                    missing_list = ", ".join(a.upper() for a in failed_agents)
+                    notice_msg = store.add_message(
+                        project_id,
+                        "system",
+                        f"Did not answer on @all: {missing_list}. Other answers are shown above.",
+                        kind="notice",
+                    )
+                    emit({"type": "notice", "message": notice_msg})
+
+                speaker = (proj.get("speaker") or "gemini").strip().lower()
+                update_project_round(project_id, [f"{speaker} (speaker)"])
+                emit({"type": "thinking_speaker", "speaker": speaker})
+                speaker_res = run_speaker_summary(
+                    store=store,
+                    execute_custom_turn=execute_custom_turn,
+                    project=proj,
+                    user_question=clean_text,
+                    replies=replies,
+                )
+                speaker_ok = bool(speaker_res.get("ok"))
+                emit(
+                    {
+                        "type": "speaker_summary",
+                        "ok": speaker_ok,
+                        "speaker": speaker_res.get("speaker", speaker),
+                        "message": speaker_res.get("message"),
+                        "error": speaker_res.get("error", ""),
+                    }
+                )
+
+            any_ok = any(r["ok"] for r in replies) if target == "all" else all(r["ok"] for r in replies)
+            return {
+                "type": "done",
+                "ok": any_ok,
+                "target": target,
+                "failed_agents": failed_agents,
+                "speaker_ok": speaker_ok,
+            }
+
+        def worker() -> None:
+            try:
+                emit(finish_round(project_id, work))
             finally:
-                release_project_round(project_id)
                 ev_queue.put(None)
 
-        threading.Thread(target=worker, daemon=True).start()
+        acquire_project_round(project_id, "chat", targets or ["note"])
+        try:
+            user_msg = store.add_message(project_id, "zilla", body.text.strip(), kind="chat")
+            threading.Thread(target=worker, daemon=True).start()
+        except BaseException:
+            release_project_round(project_id)
+            raise
 
         def event_stream():
             while True:
@@ -773,11 +788,12 @@ def create_app(
         target, clean_text = parse_chat_target(body.text, explicit_target=body.target)
         wait_list = list(VALID_AGENTS) if target == "all" else (["claude", "gemini"] if target == "both" else [target])
         acquire_project_round(project_id, "chat", wait_list)
-        try:
+
+        def work() -> dict[str, Any]:
             store.add_message(project_id, "zilla", body.text.strip(), kind="chat")
 
             if target == "note":
-                return {"state": project_state(project_id), "ok": True, "target": "note"}
+                return {"ok": True, "target": "note"}
 
             if target == "both":
                 # Backwards-compatible v0.1 parallel turn for Claude + Gemini
@@ -785,7 +801,7 @@ def create_app(
                     f_c = pool.submit(execute_agent_turn, proj, "claude", "chat", False, "", clean_text)
                     f_g = pool.submit(execute_agent_turn, proj, "gemini", "chat", False, "", clean_text)
                     r_c, r_g = f_c.result(), f_g.result()
-                return {"state": project_state(project_id), "ok": r_c["ok"] and r_g["ok"], "target": "both"}
+                return {"ok": r_c["ok"] and r_g["ok"], "target": "both"}
 
             if target == "all":
                 # All 3 seats in parallel (read-only), resilient to any single AI failing/timing out
@@ -827,7 +843,6 @@ def create_app(
                 )
                 any_ok = any(r["ok"] for r in replies)
                 return {
-                    "state": project_state(project_id),
                     "ok": any_ok,
                     "target": "all",
                     "failed_agents": failed_agents,
@@ -835,9 +850,9 @@ def create_app(
                 }
 
             res = execute_agent_turn(proj, target, "chat", allow_edits=False, hint_text=clean_text)
-            return {"state": project_state(project_id), "ok": res["ok"], "target": target}
-        finally:
-            release_project_round(project_id)
+            return {"ok": res["ok"], "target": target}
+
+        return finish_round(project_id, work)
 
     # --- Resolve a MISSING card (posts the answer into the room for the next delta turn) ---
     @app.post("/api/projects/{project_id}/missing/{card_id}")

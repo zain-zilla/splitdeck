@@ -1,5 +1,8 @@
 from __future__ import annotations
 
+import pytest
+from unittest.mock import patch
+
 import json
 import threading
 import time
@@ -212,3 +215,59 @@ def test_closing_window_mid_round_lets_round_finish_saves_answers_and_unlocks(tm
     # And project is unlocked for the next message when Zilla comes back!
     r_back = client.post(f"/api/projects/{pid}/chat", json={"text": "@note I am back"})
     assert r_back.status_code == 200
+
+
+@pytest.fixture
+def round_client(tmp_path):
+    db = Database(tmp_path / "round.db")
+    adapters = {name: ControlledAdapter(name) for name in ("claude", "gemini", "gpt")}
+    runner = CliAgentRunner(registry=AdapterRegistry(adapters=adapters, gpt_mode="codex"))
+    client = TestClient(create_app(db=db, runner=runner), raise_server_exceptions=False)
+    created = client.post("/api/projects", json={
+        "name": "Test", "folder": str(tmp_path / "project"), "brief": "Test",
+    }).json()
+    return client, db, created
+
+
+@pytest.mark.parametrize("action", ["chat", "chat/stream", "plan", "approve", "fix"])
+def test_final_state_is_unlocked(round_client, action):
+    client, db, project = round_client
+    base = f"/api/projects/{project['id']}"
+    if action == "approve":
+        state = client.post(base + "/plan").json()["state"]
+        action += "/" + str(state["approvals"][0]["id"])
+    response = client.post(base + "/" + action, json={"text": "@claude hi"})
+    result = json.loads(response.text.splitlines()[-1])
+    if action == "chat/stream":
+        assert result["type"] == "done"
+    assert result["state"]["active_round"] is None
+    assert client.post(base + "/chat", json={"text": "@note next"}).status_code == 200
+
+
+@pytest.mark.parametrize("failure", ["save", "start"])
+def test_stream_setup_failure_unlocks(round_client, failure):
+    client, db, project = round_client
+    base = f"/api/projects/{project['id']}"
+    original = threading.Thread.start
+
+    def fail_worker(thread):
+        if getattr(thread._target, "__name__", "") == "worker":
+            raise RuntimeError("worker unavailable")
+        return original(thread)
+
+    fault = (patch.object(db, "add_message", side_effect=RuntimeError("save failed"))
+             if failure == "save" else patch.object(threading.Thread, "start", fail_worker))
+    with fault:
+        assert client.post(base + "/chat/stream", json={"text": "hi"}).status_code == 500
+    assert client.get(base).json()["active_round"] is None
+
+
+def test_baseline_stays_server_side(round_client):
+    client, db, project = round_client
+    db.update_project(project["id"], baseline_manifest={"private-file": "digest"})
+    base = f"/api/projects/{project['id']}"
+    for response in [json.dumps(project), client.get("/api/projects").text, client.get(base).text,
+                     client.post(base + "/chat/stream", json={"text": "@note hello"}).text]:
+        assert "baseline_manifest" not in response
+        assert "private-file" not in response
+    assert db.get_project(project["id"])["baseline_manifest"] == {"private-file": "digest"}
