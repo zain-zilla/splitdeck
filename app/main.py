@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from contextlib import asynccontextmanager
+import base64
 import hashlib
 import inspect
 import json
@@ -13,7 +14,7 @@ from pathlib import Path
 from typing import Any, Callable
 
 from fastapi import FastAPI, HTTPException
-from fastapi.responses import FileResponse, StreamingResponse
+from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
@@ -55,6 +56,14 @@ from app.runners import (
 )
 from app.speaker import run_speaker_summary
 from app.usage import CliUsageProvider, UsageProvider, parse_claude_rate_limit_event
+from app.voice import (
+    DEFAULT_MONTHLY_CHAR_LIMIT,
+    VoiceAudioCache,
+    clean_text_for_speech,
+    current_month_key,
+    fetch_elevenlabs_stream,
+    read_dotenv_voice_config,
+)
 
 APP_ROOT = Path(__file__).resolve().parent.parent
 STATIC_DIR = APP_ROOT / "static"
@@ -121,6 +130,14 @@ class BoundaryCheckInput(BaseModel):
     reason: str = Field(default="Agent requested access outside project folder")
 
 
+class VoiceSpeakInput(BaseModel):
+    text: str = Field(..., min_length=1)
+
+
+class VoiceSettingsUpdate(BaseModel):
+    monthly_limit: int = Field(..., ge=0, le=5_000_000)
+
+
 def create_app(
     db: Database | None = None,
     runner: AgentRunner | None = None,
@@ -131,6 +148,8 @@ def create_app(
     usage_provider: UsageProvider | None = None,
     chat_pool: ChatSessionPool | None = None,
     model_catalog: ModelCatalogCache | None = None,
+    env_path: Path | None = None,
+    voice_opener: Callable[..., Any] | None = None,
 ) -> FastAPI:
     # Computed ONCE at server startup so a running old server never claims to match edited code on disk.
     server_code_version = compute_code_version()
@@ -142,6 +161,9 @@ def create_app(
         gpt_mode=effective_gpt_mode,
         auto_fetch=(runner is None),
     )
+    voice_env_path = env_path or (APP_ROOT / ".env")
+    voice_cache = VoiceAudioCache(max_items=24)
+    voice_lock = threading.Lock()
 
     # Keep persistent chat processes only when real runner is active or caller explicitly passes a chat_pool.
     persistent_pool: ChatSessionPool | None = (
@@ -955,6 +977,133 @@ def create_app(
     @app.get("/api/models")
     def get_models() -> dict[str, Any]:
         return catalog_cache.get_catalog()
+
+    def _voice_status_payload() -> dict[str, Any]:
+        cfg = read_dotenv_voice_config(voice_env_path)
+        month = current_month_key()
+        return {
+            "configured": cfg.configured,
+            "has_key": bool(cfg.api_key),
+            "has_voice_id": bool(cfg.voice_id),
+            "model_id": cfg.model_id,
+            "chars_used_month": store.get_voice_chars_month(month),
+            "monthly_limit": store.get_voice_monthly_limit(DEFAULT_MONTHLY_CHAR_LIMIT),
+            "month": month,
+        }
+
+    @app.get("/api/voice/status")
+    def get_voice_status() -> dict[str, Any]:
+        return _voice_status_payload()
+
+    @app.patch("/api/voice/settings")
+    def update_voice_settings(body: VoiceSettingsUpdate) -> dict[str, Any]:
+        store.set_voice_monthly_limit(body.monthly_limit)
+        return _voice_status_payload()
+
+    @app.post("/api/voice/speak")
+    def speak_text(body: VoiceSpeakInput):
+        cleaned, blocked, block_reason = clean_text_for_speech(body.text)
+        if blocked:
+            return JSONResponse(
+                status_code=400,
+                content={"mode": "blocked", "spoken_text": "", "reason": block_reason},
+            )
+        if not cleaned:
+            return JSONResponse(
+                content={
+                    "mode": "empty",
+                    "spoken_text": "",
+                    "reason": "Nothing to read aloud after removing code blocks and links.",
+                }
+            )
+
+        cfg = read_dotenv_voice_config(voice_env_path)
+        month = current_month_key()
+        used = store.get_voice_chars_month(month)
+        limit = store.get_voice_monthly_limit(DEFAULT_MONTHLY_CHAR_LIMIT)
+        b64_spoken = base64.b64encode(cleaned.encode("utf-8")).decode("ascii")
+
+        if not cfg.configured:
+            return JSONResponse(
+                content={
+                    "mode": "browser",
+                    "spoken_text": cleaned,
+                    "reason": "Free test voice (no ElevenLabs key/voice ID in .env).",
+                    "chars_used_month": used,
+                    "monthly_limit": limit,
+                    "cached": False,
+                }
+            )
+
+        cache_key = (cfg.voice_id, cfg.model_id, cleaned)
+        cached_bytes = voice_cache.get(cache_key)
+        if cached_bytes is not None:
+            return StreamingResponse(
+                iter([cached_bytes]),
+                media_type="audio/mpeg",
+                headers={
+                    "X-Voice-Mode": "elevenlabs",
+                    "X-Voice-Cached": "1",
+                    "X-Voice-Spoken-B64": b64_spoken,
+                    "X-Voice-Chars-Used": str(used),
+                    "X-Voice-Monthly-Limit": str(limit),
+                    "Cache-Control": "no-store",
+                },
+            )
+
+        with voice_lock:
+            used = store.get_voice_chars_month(month)
+            limit = store.get_voice_monthly_limit(DEFAULT_MONTHLY_CHAR_LIMIT)
+            if used + len(cleaned) > limit:
+                return JSONResponse(
+                    content={
+                        "mode": "browser",
+                        "spoken_text": cleaned,
+                        "reason": f"Monthly ElevenLabs limit reached ({used:,} / {limit:,} chars). Using free test voice.",
+                        "chars_used_month": used,
+                        "monthly_limit": limit,
+                        "cached": False,
+                    }
+                )
+            el_res = fetch_elevenlabs_stream(config=cfg, text=cleaned, opener=voice_opener)
+            if not el_res.ok or el_res.audio_chunks is None:
+                return JSONResponse(
+                    content={
+                        "mode": "browser",
+                        "spoken_text": cleaned,
+                        "reason": el_res.error or "ElevenLabs unavailable. Using free test voice.",
+                        "chars_used_month": used,
+                        "monthly_limit": limit,
+                        "cached": False,
+                    }
+                )
+            new_used = store.add_voice_chars(month, len(cleaned))
+
+        chunks_iter = el_res.audio_chunks
+
+        def _stream_and_cache():
+            collected: list[bytes] = []
+            try:
+                for chunk in chunks_iter:
+                    if chunk:
+                        collected.append(chunk)
+                        yield chunk
+            finally:
+                if collected:
+                    voice_cache.put(cache_key, b"".join(collected))
+
+        return StreamingResponse(
+            _stream_and_cache(),
+            media_type="audio/mpeg",
+            headers={
+                "X-Voice-Mode": "elevenlabs",
+                "X-Voice-Cached": "0",
+                "X-Voice-Spoken-B64": b64_spoken,
+                "X-Voice-Chars-Used": str(new_used),
+                "X-Voice-Monthly-Limit": str(limit),
+                "Cache-Control": "no-store",
+            },
+        )
 
     @app.get("/api/usage")
     def get_usage() -> dict[str, Any]:

@@ -204,6 +204,18 @@ class Database:
                     payload_json TEXT NOT NULL,
                     updated_at TEXT NOT NULL
                 );
+
+                CREATE TABLE IF NOT EXISTS voice_usage (
+                    month TEXT PRIMARY KEY,
+                    chars_sent INTEGER NOT NULL DEFAULT 0,
+                    updated_at TEXT NOT NULL
+                );
+
+                CREATE TABLE IF NOT EXISTS app_settings (
+                    key TEXT PRIMARY KEY,
+                    value TEXT NOT NULL,
+                    updated_at TEXT NOT NULL
+                );
                 """
             )
 
@@ -716,3 +728,53 @@ class Database:
                 bucket["tokens_reported"] = True
 
         return summary
+
+    def get_voice_monthly_limit(self, default_limit: int = 20_000) -> int:
+        with self.connect() as conn:
+            row = conn.execute(
+                "SELECT value FROM app_settings WHERE key = 'voice_monthly_limit'"
+            ).fetchone()
+        if not row:
+            return default_limit
+        try:
+            val = int(row["value"])
+            return val if val >= 0 else default_limit
+        except (TypeError, ValueError):
+            return default_limit
+
+    def set_voice_monthly_limit(self, limit: int) -> int:
+        clean = max(0, int(limit))
+        with self.connect() as conn:
+            conn.execute(
+                """
+                INSERT INTO app_settings (key, value, updated_at)
+                VALUES ('voice_monthly_limit', ?, ?)
+                ON CONFLICT(key) DO UPDATE SET value=excluded.value, updated_at=excluded.updated_at
+                """,
+                (str(clean), utc_now()),
+            )
+        return clean
+
+    def get_voice_chars_month(self, month: str) -> int:
+        with self.connect() as conn:
+            row = conn.execute(
+                "SELECT chars_sent FROM voice_usage WHERE month = ?",
+                (month,),
+            ).fetchone()
+        return int(row["chars_sent"]) if row else 0
+
+    def add_voice_chars(self, month: str, chars: int) -> int:
+        delta = max(0, int(chars))
+        with self.connect() as conn:
+            conn.execute(
+                """
+                INSERT INTO voice_usage (month, chars_sent, updated_at)
+                VALUES (?, ?, ?)
+                ON CONFLICT(month) DO UPDATE SET
+                    chars_sent = voice_usage.chars_sent + excluded.chars_sent,
+                    updated_at = excluded.updated_at
+                """,
+                (month, delta, utc_now()),
+            )
+            row = conn.execute("SELECT chars_sent FROM voice_usage WHERE month = ?", (month,)).fetchone()
+        return int(row["chars_sent"]) if row else delta

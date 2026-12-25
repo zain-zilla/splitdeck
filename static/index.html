@@ -504,6 +504,65 @@
       gap: 8px;
       flex-wrap: wrap;
     }
+    .msg-play-btn {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      padding: 2px 9px;
+      min-height: 26px;
+      border-radius: 999px;
+      font-family: var(--font-mono);
+      font-size: 12px;
+      color: var(--text);
+      background: rgba(18, 28, 27, 0.85);
+      border: 1px solid rgba(214, 232, 226, 0.25);
+    }
+    .msg-play-btn:hover {
+      border-color: rgba(243, 220, 200, 0.65);
+      background: rgba(28, 42, 40, 0.95);
+    }
+    .sound-section {
+      border-top: 1px solid rgba(214, 232, 226, 0.14);
+      padding-top: 12px;
+      margin-top: 12px;
+    }
+    .sound-section:first-of-type { border-top: 0; padding-top: 0; margin-top: 0; }
+    .sound-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      margin-top: 8px;
+      font-size: 13px;
+    }
+    .sound-row input[type="range"] {
+      flex: 1 1 130px;
+      accent-color: #86ebc7;
+    }
+    .sound-row input[type="number"] {
+      width: 110px;
+      min-height: 36px;
+      padding: 4px 8px;
+      border-radius: 10px;
+      border: 1px solid rgba(214, 232, 226, 0.25);
+      background: #060a0a;
+      color: var(--text);
+      font-family: var(--font-mono);
+      font-size: 13px;
+    }
+    .what-read-box {
+      margin-top: 8px;
+      padding: 8px 10px;
+      border-radius: 12px;
+      background: rgba(6, 10, 10, 0.78);
+      border: 1px solid rgba(214, 232, 226, 0.16);
+      font-size: 13px;
+      line-height: 1.4;
+      color: var(--muted);
+      max-height: 110px;
+      overflow-y: auto;
+      overflow-wrap: anywhere;
+    }
     .model-picker-overlay {
       position: absolute;
       top: 14px;
@@ -1537,6 +1596,7 @@
           </div>
           <div class="header-actions">
             <button id="btnCalm" class="d plate hdr-btn" type="button" aria-pressed="false">Calm mode</button>
+            <button id="btnSound" class="d plate hdr-btn" type="button" aria-expanded="false">Sound</button>
             <button id="btnEnergy" class="d pearl hdr-btn" type="button" aria-expanded="false">Energy</button>
             <button id="btnMap" class="d plate hdr-btn" type="button" aria-expanded="false">
               <span>Control room</span>
@@ -1632,6 +1692,46 @@
           <div id="usagePanel" class="hint">Loading usage...</div>
         </section>
 
+        <!-- Sound & Voice Overlay -->
+        <section id="soundPanel" class="grown energy-overlay" aria-hidden="true" aria-label="Voice and sound settings">
+          <div class="energy-head">
+            <h2 class="d metaltext" style="margin:0; font-size:19px;">Sound &amp; voice</h2>
+            <button id="btnCloseSound" type="button" class="d plate drawer-close">Close</button>
+          </div>
+
+          <div class="sound-section" id="voiceSection">
+            <div class="usage-name">
+              <span>Voice</span>
+              <span id="voiceModeBadge" class="badge">Free test voice</span>
+            </div>
+            <label class="sound-row" style="cursor:pointer;">
+              <span>Auto-read @all summary</span>
+              <input id="chkVoiceEnabled" type="checkbox" />
+            </label>
+            <label class="sound-row">
+              <span>Voice volume</span>
+              <input id="voiceVolume" type="range" min="0" max="1" step="0.05" value="0.85" aria-label="Voice volume" />
+            </label>
+            <div class="sound-row">
+              <span>Month usage</span>
+              <span id="voiceUsageText" class="hint">0 / 20,000 chars</span>
+            </div>
+            <div class="sound-row">
+              <label for="voiceLimitInput">Monthly limit</label>
+              <div style="display:flex; gap:6px; align-items:center;">
+                <input id="voiceLimitInput" type="number" min="0" max="5000000" step="1000" value="20000" />
+                <button id="btnSaveVoiceLimit" type="button" class="d plate drawer-close">Save</button>
+              </div>
+            </div>
+            <div id="voiceStatusNote" class="usage-note" style="display:none;" role="status"></div>
+            <div class="sound-row" style="margin-top:10px;">
+              <span class="hint">What I read</span>
+              <button id="btnPanelStopSpeaking" type="button" class="d danger" style="min-height:36px; padding:0 12px;" disabled>Stop speaking</button>
+            </div>
+            <div id="voiceWhatRead" class="what-read-box">Nothing read yet.</div>
+          </div>
+        </section>
+
         <!-- Chat Feed + Sticky Inline Approvals / MISSING Dock -->
         <div id="feed" class="feed">
           <div id="messagesList" class="messages-list">
@@ -1656,6 +1756,7 @@
               <button id="btnPlan" type="button" class="d plate slim-btn" disabled>1. Plan + Check</button>
               <button id="btnFix" type="button" class="d plate slim-btn" disabled>Fix Loop (F)</button>
               <button id="btnSummarise" type="button" class="d plate slim-btn" disabled>Summarise</button>
+              <button id="btnStopSpeaking" type="button" class="d danger slim-btn" style="display:none;">Stop speaking</button>
             </div>
             <div class="action-group">
               <label class="tools-label" title="Use slower read-only tools (files/web) for this message">
