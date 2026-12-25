@@ -539,7 +539,7 @@
       flex: 1 1 130px;
       accent-color: #86ebc7;
     }
-    .sound-row input[type="number"] {
+    .sound-row input[type="number"], #hostVoiceSettings {
       width: 110px;
       min-height: 36px;
       padding: 4px 8px;
@@ -549,6 +549,13 @@
       color: var(--text);
       font-family: var(--font-mono);
       font-size: 13px;
+    }
+    #hostVoiceSettings {
+      display: block;
+      width: 100%;
+      margin: 5px 0;
+      resize: vertical;
+      line-height: 1.45;
     }
     .what-read-box {
       margin-top: 8px;
@@ -1722,6 +1729,14 @@
               <span>Voice volume</span>
               <input id="voiceVolume" type="range" min="0" max="1" step="0.05" value="0.85" aria-label="Voice volume" />
             </label>
+            <label class="sound-row">
+              <span>Host character</span>
+              <input id="hostCharacter" type="checkbox" checked />
+            </label>
+            <div class="hint">The free Windows voice cannot use this effect.</div>
+            <label class="sound-row" for="hostVoiceSettings">Voice settings</label>
+            <textarea id="hostVoiceSettings" rows="3" spellcheck="false" aria-describedby="hostVoiceError"></textarea>
+            <div id="hostVoiceError" role="status" class="usage-note" hidden></div>
             <div class="sound-row">
               <span>Month usage</span>
               <span id="voiceUsageText" class="hint">0 / 20,000 chars</span>
@@ -1942,6 +1957,8 @@
 
   <script src="/static/format.js"></script>
   <script src="/static/sounds.js"></script>
+  <script src="/static/voice-fx.js"></script>
+  <script src="/static/host-voice.js"></script>
   <script src="/static/app.js"></script>
 </body>
 </html>

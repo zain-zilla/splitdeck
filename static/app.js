@@ -14,6 +14,8 @@ let pickerAgent = null;
 let voiceEnabled = readStorage("splitdeck.voice.enabled", "0") === "1";
 const storedVoiceVolume = parseFloat(readStorage("splitdeck.voice.volume", "0.85"));
 let voiceVolume = Number.isFinite(storedVoiceVolume) ? Math.max(0, Math.min(1, storedVoiceVolume)) : 0.85;
+const hostVoice = createHostVoice(voiceVolume);
+let voiceTailTimer = null;
 let voiceSpeaking = false;
 let voicePlaySeq = 0;
 let activeVoiceAbort = null;
@@ -671,8 +673,10 @@ async function loadVoiceStatus() {
   }
 }
 
-function stopSpeaking() {
+function stopSpeaking(drained = false) {
   voicePlaySeq += 1;
+  clearTimeout(voiceTailTimer);
+  hostVoice.stop(drained === true);
   if (activeVoiceAbort) {
     try { activeVoiceAbort.abort(); } catch { /* ignore */ }
     activeVoiceAbort = null;
@@ -850,11 +854,16 @@ async function speakText(rawText, { manual = false } = {}) {
       if (seq !== voicePlaySeq) return;
       const objUrl = URL.createObjectURL(source);
       activeVoiceUrl = objUrl;
-      const audio = new Audio(objUrl);
-      audio.volume = voiceVolume;
+      const audio = new Audio();
       activeVoiceAudio = audio;
+      await hostVoice.start(audio, ctrl.signal);
+      if (seq !== voicePlaySeq) return;
       audio.onended = () => {
-        if (seq === voicePlaySeq) stopSpeaking();
+        if (seq !== voicePlaySeq) return;
+        if (!hostVoice.tailMs) return stopSpeaking();
+        voiceTailTimer = setTimeout(() => {
+          if (seq === voicePlaySeq) stopSpeaking(true);
+        }, hostVoice.tailMs);
       };
       audio.onerror = () => {
         if (seq === voicePlaySeq) {
@@ -862,6 +871,7 @@ async function speakText(rawText, { manual = false } = {}) {
           setVoiceNote("Could not play audio in this browser.", { once: true });
         }
       };
+      audio.src = objUrl;
       if (media) await streamMp3(res, media, audio, ctrl.signal);
       else await audio.play();
       return;
@@ -1986,7 +1996,7 @@ if (el("voiceVolume")) {
     if (!Number.isNaN(v)) {
       voiceVolume = Math.max(0, Math.min(1, v));
       writeStorage("splitdeck.voice.volume", String(voiceVolume));
-      if (activeVoiceAudio) activeVoiceAudio.volume = voiceVolume;
+      hostVoice.setVolume(voiceVolume);
     }
   };
 }
