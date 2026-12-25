@@ -336,7 +336,7 @@
 
     const done = panels.filter(p => !p.thinking && !p.streaming && !["error","stopped"].includes(p.kind)).length;
     const parts = [];
-    if (gate) parts.push(gate.split(" — ")[0].split("\n")[0]);
+    if (gate) parts.push(gate.match(/^(?:NOT SAFE|SAFE(?: TO MERGE)?)\b/i)?.[0] || gate.split("\n")[0]);
     if (summary) parts.push(summary.content);
     if (round.speakerThinking) parts.push("Writing the summary…");
     if (round.speakerError) parts.push(round.speakerError.content || "Speaker summary failed.");
@@ -457,15 +457,13 @@
     const w = bubble.offsetWidth, h = bubble.offsetHeight;
     if (!w || !h) return;
     const r = Math.min(46,h/2.4,w/4);
-    const d = 'M' + r + ' 0' +
-      ' H' + (w-r*1.3) + ' Q' + w + ' 0 ' + w + ' ' + r*1.1 +
-      ' V' + (h-r) + ' Q' + w + ' ' + h + ' ' + (w-r) + ' ' + h +
-      ' H' + r*1.4 + ' Q0 ' + h + ' 0 ' + (h-r*1.2) + ' V' + r + ' Q0 0 ' + r + ' 0Z';
+    const d = `M${r} 0 H${w-r*1.3} Q${w} 0 ${w} ${r*1.1}
+      V${h-r} Q${w} ${h} ${w-r} ${h} H${r*1.4}
+      Q0 ${h} 0 ${h-r*1.2} V${r} Q0 0 ${r} 0Z`;
     const right = bubble.closest('[data-seat="host"],[data-seat="gemini"]');
     const mid = h*.45, g = Math.min(16,h*.15);
     const tx = -Math.min(55,bubble.previousElementSibling.offsetWidth*.24);
-    const tail = "M8 "+(mid-g)+" Q"+tx/2+" "+(mid-2)+" "+tx+" "+(mid+g+8)+
-      " Q"+tx/2+" "+(mid+g)+" 8 "+(mid+g)+"Z";
+    const tail = `M8 ${mid-g} Q${tx/2} ${mid-2} ${tx} ${mid+g+8} Q${tx/2} ${mid+g} 8 ${mid+g}Z`;
     const svg = svgNode("svg", {class:"comic-paper", "aria-hidden":true});
     const transform = right ? "translate("+w+" 0) scale(-1 1)" : "";
     svg.append(svgNode("path",{d:tail,transform}),svgNode("path",{d}),
@@ -994,7 +992,9 @@
       state.readerEntries = panels;
       if (!same || previous.fullText !== panel.fullText || previous.streaming !== panel.streaming) {
         if (same && previous.streaming && panel.streaming && panel.fullText.startsWith(previous.fullText)) {
-          bodyEl.append(document.createTextNode(panel.fullText.slice(previous.fullText.length)));
+          const added = panel.fullText.slice(previous.fullText.length);
+          if (bodyEl.lastChild?.nodeType === Node.TEXT_NODE) bodyEl.lastChild.appendData(added);
+          else bodyEl.append(document.createTextNode(added));
         } else {
           const top = same ? bodyEl.scrollTop : 0;
           ctx.renderSafeBody(bodyEl, panel.fullText, panel.streaming);
@@ -1326,6 +1326,9 @@
 
     // Bind static comic buttons once
     function bindControls() {
+      const tail = svgNode("svg", {class:"comic-reader-tail", viewBox:"0 0 64 48", "aria-hidden":true});
+      tail.append(svgNode("path", {d:"M20 48 Q24 24 2 4 Q48 24 56 48"}));
+      $("comicReaderBody").parentElement.prepend(tail);
       const caption = $("comicCaption");
       caption.onclick = () => caption.setAttribute("aria-expanded", String(caption.getAttribute("aria-expanded") !== "true"));
       const btnPrev = $("btnComicEarlier");

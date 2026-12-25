@@ -130,7 +130,11 @@ async function checkSize(width, height) {
     }
   }
   const c = document.querySelector('.comic-panel[data-seat="claude"]');
-  if (!c.querySelector("polygon[points]")) issues.push("Fix 8 - missing panel polygon");
+  const outline = c.querySelector(".comic-outline")?.points;
+  if (!outline || outline[2].y === outline[3].y ||
+      (width >= 907 ? outline[1].x === outline[2].x : outline[1].x !== outline[2].x)) {
+    issues.push("Fix 8 - missing slanted panel outline");
+  }
   const orb = c.querySelector("img");
   const host = document.querySelector(".comic-host-img");
   if (orb.width < (width < 500 ? 80 : 125) || host.height < (width < 500 ? 175 : 290)) issues.push("Fix 9 - small cast");
@@ -335,7 +339,7 @@ function checkFixes() {
   comicView.closeReader();
   show(msg("gpt","chat","Done"),msg("system","notice","File saved."),msg("system","error","Disk full."));
   check(3, host().includes("File saved.") && host().includes("Disk full."), "host notices");
-  show(msg("system","gate_verdict","MERGE GATE: NOT SAFE ? checks failed."),msg("claude","speaker_summary","Try again."));
+  show(msg("system","gate_verdict","MERGE GATE: NOT SAFE — checks failed."),msg("claude","speaker_summary","Try again."));
   check(4, panel("host").querySelector(".comic-say").innerText.startsWith("NOT SAFE") && host().includes("Try again."), "verdict first");
   currentState.missing_cards = [{id:13,question:"Folder?",raised_by:"Claude"}];
   currentState.approvals = [{id:14,status:"pending",summary:"Check the output. ".repeat(90)}];
@@ -359,6 +363,11 @@ function checkFixes() {
   el("comicMoreSwapHost").click();
   check(13, panel("host").querySelector("img").src.endsWith("/mask_host.webp"), "mask selected");
   el("comicMoreSwapHost").click();
+  comicView.startLiveTurn("note");
+  comicView.onLiveEvent({type:"user_message",target:"note",message:{...question,id:12345}});
+  currentState.messages = [{...question,id:12345}];
+  comicView.finishLiveTurn();
+  check(16, host().includes("Note saved."), "note after server refresh");
   check(17, ["btnViewList","btnViewComic"].every(id => el(id).offsetHeight >= 44), "44px switches");
   comicView.startLiveTurn("all");
   const event = e => comicView.onLiveEvent(e);
@@ -380,7 +389,8 @@ function checkFixes() {
   check(6, body.scrollTop === 180 && first === body.firstChild && close === document.activeElement, "unrelated stream");
   delta("claude","New part");
   check(6, body.scrollTop === 180 && first === body.firstChild && close === document.activeElement && body.innerText.includes("New part"), "open stream");
-  check(12, !getComputedStyle(el("comicReaderFrame")).backgroundImage.includes("shell.webp") &&
+  check(12, getComputedStyle(el("comicReaderFrame"),"::before").backgroundSize.includes("320%") &&
+    !getComputedStyle(el("comicReaderFrame")).backgroundImage.includes("shell.webp") &&
     !getComputedStyle(el("comicReader")).backgroundImage.includes("shell.webp"), "socket-free reader");
   comicView.closeReader();
   comicView.finishLiveTurn();
@@ -401,7 +411,7 @@ async function main() {
 
   await command("Emulation.setDeviceMetricsOverride", {width:907,height:1053,deviceScaleFactor:1,mobile:false});
   errors.push(...await evaluate(checkFixes));
-  console.log("Regression failures", errors);
+
 
   // Prepare a clean rich 3-AI + Host summary round + pending approval for all 5 size checks & screenshots!
   await evaluate(async () => {
@@ -410,7 +420,8 @@ async function main() {
     currentState.approvals = [
       { id: 777, kind: "plan", status: "pending", summary: "Turn the room echo down before final export." },
     ];
-    currentState.project.name = "Team Test Studio";
+    currentState.project.name = "Team Test";
+    currentState.project.last_gate = null;
     renderState();
   });
 
@@ -432,7 +443,43 @@ async function main() {
     await new Promise((r) => setTimeout(r, 160));
     const sizeIssues = await evaluate(new Function(`return (${checkSize.toString()})(${w}, ${h})`));
     errors.push(...sizeIssues);
+    // Keep the long/code/URL checks above. For visual comparison use the
+    // drawing's conversation, rendered by the real controller with fake data.
+    if (shotDir) {
+      await evaluate(() => {
+        window.testMessages = currentState.messages;
+        currentState.messages = [
+          {sender:"zilla",kind:"chat",content:"Is the mix ready?"},
+          {sender:"claude",kind:"chat",content:"It's ready. All the tests passed.", model:"claude-opus-4"},
+          {sender:"gemini",kind:"chat",content:"Yes. The voice starts in half a second.", model:"gemini-4-neon-high"},
+          {sender:"gpt",kind:"chat",content:"Wait. Turn the echo down first. The room is at 47, and 10 is enough."},
+          {sender:"claude",kind:"speaker_summary",content:"Two say ready. One says fix the echo."}
+        ];
+        comicView.render({forceRebuild:true});
+        document.querySelector(".comic-stage").scrollTop = 0;
+      });
+      await new Promise(r => setTimeout(r, 350));
+    }
     await captureShot(`comic-${w}x${h}.png`);
+    if (shotDir && w === 907) {
+      await evaluate(() => {
+        const [question, claude, gemini, gpt] = currentState.messages;
+        comicView.startLiveTurn("all");
+        comicView.onLiveEvent({type:"user_message",message:{...question,id:500}});
+        comicView.onLiveEvent({type:"thinking",agents:["claude","gemini","gpt"]});
+        for (const message of [claude,gemini]) {
+          comicView.onLiveEvent({type:"agent_reply",agent:message.sender,message,ok:true});
+        }
+        comicView.onLiveEvent({type:"agent_delta",agent:"gpt",delta:gpt.content});
+      });
+      await new Promise(r => setTimeout(r, 400));
+      await captureShot("comic-talking-907x1053.png");
+      await evaluate(() => comicView.finishLiveTurn());
+    }
+    if (shotDir && w !== 1920) await evaluate(() => {
+      currentState.messages = window.testMessages;
+      comicView.render({forceRebuild:true});
+    });
   }
 
   // Also capture One-at-a-time screenshot at 1280x860
