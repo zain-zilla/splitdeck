@@ -1287,9 +1287,12 @@
         flex-wrap: nowrap;
         gap: 4px;
       }
+      .proj-trigger {
+        padding: 4px 6px;
+      }
       .hdr-btn {
         min-height: 44px;
-        padding: 0 9px;
+        padding: 0 8px;
         font-size: 12px;
       }
       .slim-btn {
@@ -1730,6 +1733,21 @@
             </div>
             <div id="voiceWhatRead" class="what-read-box">Nothing read yet.</div>
           </div>
+
+          <div class="sound-section" id="soundsSection">
+            <div class="usage-name">
+              <span>Sounds</span>
+              <button id="btnTestSound" type="button" class="d plate drawer-close" style="min-height:32px; padding:0 10px; font-size:12px;">Test tone</button>
+            </div>
+            <label class="sound-row" style="cursor:pointer;">
+              <span>Gentle alien sound cues</span>
+              <input id="chkSoundsEnabled" type="checkbox" checked />
+            </label>
+            <label class="sound-row">
+              <span>Sounds volume</span>
+              <input id="soundsVolume" type="range" min="0" max="1" step="0.05" value="0.25" aria-label="Sounds volume" />
+            </label>
+          </div>
         </section>
 
         <!-- Chat Feed + Sticky Inline Approvals / MISSING Dock -->
@@ -1916,6 +1934,7 @@
   </dialog>
 
   <script src="/static/format.js"></script>
+  <script src="/static/sounds.js"></script>
   <script src="/static/app.js"></script>
 </body>
 </html>

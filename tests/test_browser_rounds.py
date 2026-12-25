@@ -124,7 +124,15 @@ def test_browser_rounds(tmp_path):
         gpt_mode="codex",
         worker_factory=lambda a, m, s: SlowStreamingWorker(a, m),
     )
-    app = create_app(db=db, runner=runner, gpt_mode="codex", usage_provider=NoUsage(), chat_pool=chat_pool)
+    app = create_app(
+        db=db,
+        runner=runner,
+        gpt_mode="codex",
+        usage_provider=NoUsage(),
+        chat_pool=chat_pool,
+        env_path=tmp_path / ".env",
+        voice_opener=lambda *a, **kw: (_ for _ in ()).throw(RuntimeError("tests must never call ElevenLabs")),
+    )
     server = uvicorn.Server(uvicorn.Config(app, log_level="error"))
     with socket.socket() as sock:
         sock.bind(("127.0.0.1", 0))

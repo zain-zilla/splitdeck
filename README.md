@@ -32,6 +32,17 @@ $env:GPT_MODE = "codex"
 ```
 Then open **http://127.0.0.1:8765** (or install it as an app from Edge/Chrome's address bar).
 
+## Optional voice & custom sounds
+- **Voice (ElevenLabs `eleven_v4` or free local Windows voice):** Copy `.env.example` to `.env` and add `ELEVENLABS_API_KEY` and `ELEVENLABS_VOICE_ID` (optional `ELEVENLABS_MODEL_ID`, default `eleven_v4`). SplitDeck reads `.env` on each voice request (no restart needed) and falls back to your browser's local Windows voice when `.env` is empty. Open the **Sound** button in the top bar for voice toggle, volume, monthly character limit (default 20,000), and "What I read".
+- **Custom sound files:** SplitDeck generates gentle alien tones with Web Audio by default. To replace any sound with your own `.wav` file, drop files into `static/sounds/` with these exact names:
+  - `static/sounds/sent.wav` — message sent
+  - `static/sounds/reply_claude.wav` — Claude replied
+  - `static/sounds/reply_gemini.wav` — Gemini replied
+  - `static/sounds/reply_gpt.wav` — GPT replied
+  - `static/sounds/all_done.wav` — `@all` round finished
+  - `static/sounds/approve.wav` — Approve card ready
+  - `static/sounds/error.wav` — error or refused model
+
 ## Run tests
 ```powershell
 cd C:\ai-stack\splitdeck

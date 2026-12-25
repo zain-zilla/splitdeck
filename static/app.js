@@ -71,6 +71,14 @@ function syncLayoutMode() {
   const calm = el("btnCalm");
   const slot = wide ? el("btnEnergy").parentElement : el("controlOptions");
   if (calm.parentElement !== slot) slot.prepend(calm);
+  const soundBtn = el("btnSound");
+  if (soundBtn) {
+    const soundSlot = wide ? el("btnEnergy").parentElement : el("btnSwapHost").parentElement;
+    if (soundBtn.parentElement !== soundSlot) {
+      if (wide) soundSlot.insertBefore(soundBtn, el("btnEnergy"));
+      else soundSlot.appendChild(soundBtn);
+    }
+  }
   const vv = window.visualViewport;
   const keyboardOpen = Boolean(vv && vv.height < window.innerHeight * 0.78);
   const stacked = window.innerWidth <= 680 && el("missingList").childElementCount &&
@@ -585,6 +593,21 @@ function renderUsagePanel(data) {
     .join("");
 
   panel.innerHTML = html || "not available";
+}
+
+function playCue(name) {
+  if (window.SplitDeckSounds && typeof window.SplitDeckSounds.play === "function") {
+    window.SplitDeckSounds.play(name);
+  }
+}
+
+function syncSoundsUI() {
+  const s = window.SplitDeckSounds;
+  if (!s) return;
+  const chk = el("chkSoundsEnabled");
+  if (chk) chk.checked = Boolean(s.isEnabled());
+  const vol = el("soundsVolume");
+  if (vol) vol.value = String(s.getVolume());
 }
 
 function syncVoiceUI() {
@@ -1645,6 +1668,9 @@ async function triggerStop() {
 async function runRound(path, label) {
   if (!currentProjectId || busy) return;
   const view = selection;
+  const prevPendingIds = new Set(
+    ((currentState && currentState.approvals) || []).filter((a) => a.status === "pending").map((a) => a.id)
+  );
   stoppedAgentsNotice = [];
   setBusy(true, label);
   showRoundNotice("");
@@ -1653,11 +1679,18 @@ async function runRound(path, label) {
     if (view !== selection) return;
     currentState = r.state;
     renderState();
+    const newPending = ((r.state && r.state.approvals) || []).some(
+      (a) => a.status === "pending" && !prevPendingIds.has(a.id)
+    );
+    if (newPending) playCue("approve");
     if (r.stopped) showRoundNotice("Stopped. Some files may already have changed.");
     await loadProjects();
     loadUsage();
   } catch (e) {
-    if (view === selection) showRoundNotice(e.message);
+    if (view === selection) {
+      showRoundNotice(e.message);
+      playCue("error");
+    }
   } finally {
     if (view === selection) setBusy(false);
   }
@@ -1709,6 +1742,7 @@ async function sendLiveChat(txt, target, draft = txt, useTools = false) {
       let forceScroll = false;
       if (ev.type === "user_message" && ev.message) {
         msgList.appendChild(createMessageElement(ev.message));
+        playCue("sent");
         // Always scroll to the user's own message right after Send; after that follow only if near bottom!
         forceScroll = true;
       } else if (ev.type === "thinking" && Array.isArray(ev.agents)) {
@@ -1748,6 +1782,11 @@ async function sendLiveChat(txt, target, draft = txt, useTools = false) {
       } else if (ev.type === "agent_reply") {
         answeringAgents.delete(ev.agent);
         syncOrbStates();
+        if (ev.ok && ["claude", "gemini", "gpt"].includes(ev.agent)) {
+          playCue(`reply_${ev.agent}`);
+        } else if (!ev.ok) {
+          playCue("error");
+        }
         const placeholder = el(`think-${ev.agent}`);
         const msgEl = ev.message ? createMessageElement(ev.message) : null;
         if (placeholder && msgEl) {
@@ -1783,6 +1822,9 @@ async function sendLiveChat(txt, target, draft = txt, useTools = false) {
       } else if (ev.type === "done" && ev.state) {
         completed = true;
         currentState = ev.state;
+        if (ev.ok && !ev.stopped && ev.target === "all") {
+          playCue("all_done");
+        }
         loadUsage();
       }
       if (forceScroll || follow) feed.scrollTop = feed.scrollHeight;
@@ -1878,6 +1920,19 @@ if (el("voiceVolume")) {
   };
 }
 if (el("btnSaveVoiceLimit")) el("btnSaveVoiceLimit").onclick = saveVoiceLimit;
+if (el("chkSoundsEnabled")) {
+  el("chkSoundsEnabled").onchange = () => {
+    if (window.SplitDeckSounds) window.SplitDeckSounds.setEnabled(el("chkSoundsEnabled").checked);
+  };
+}
+if (el("soundsVolume")) {
+  el("soundsVolume").oninput = () => {
+    if (window.SplitDeckSounds) window.SplitDeckSounds.setVolume(el("soundsVolume").value);
+  };
+}
+if (el("btnTestSound")) {
+  el("btnTestSound").onclick = () => playCue("all_done");
+}
 el("btnCalm").onclick = toggleCalm;
 el("btnSwapHost").onclick = swapHost;
 el("btnHostStage").onclick = swapHost;
@@ -2000,6 +2055,7 @@ syncLayoutMode();
 syncMediaMotion();
 syncOrbStates();
 syncVoiceUI();
+syncSoundsUI();
 loadHealth();
 loadUsage();
 loadModels();

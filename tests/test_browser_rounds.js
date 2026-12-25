@@ -346,6 +346,104 @@ async function rounds() {
   check(approvalVisibleMidStream, "approval remained visible while long answer streamed");
   check(el("messagesList").innerText.includes("Paragraph 8"), "long streamed answer completed cleanly");
 
+  // --- v0.4 Part D (Model/Strength Picker, Voice, Sounds) tests in real Chromium/Edge ---
+  await selectProject(2);
+
+  // 11. Model & strength picker under orb: opens, shows warning, saves, updates orb label, Back to Auto works
+  const claudePickerBtn = document.querySelector('[data-model-picker="claude"]');
+  check(Boolean(claudePickerBtn) && claudePickerBtn.textContent.trim() === "Auto", "Claude orb starts Auto");
+  claudePickerBtn.click();
+  await wait(50);
+  check(el("modelPickerPanel").classList.contains("open"), "model picker opens");
+  check(
+    el("modelPickerNote").textContent.includes("High thinks longer, answers slower and uses more of your limit."),
+    "model picker shows exact strength warning"
+  );
+  el("pickerModelSelect").value = "sonnet";
+  el("pickerModelSelect").dispatchEvent(new Event("change"));
+  el("pickerStrengthSelect").value = "high";
+  el("btnPickerSave").click();
+  await wait(120);
+  check(!el("modelPickerPanel").classList.contains("open"), "model picker closes on save");
+  check(document.querySelector('[data-model-picker="claude"]').textContent.includes("Sonnet") &&
+        document.querySelector('[data-model-picker="claude"]').textContent.includes("high"), "orb shows Sonnet · high");
+  // Error card for overridden AI shows "Back to Auto" button
+  const fakeErrEl = createMessageElement({
+    id: 9999, sender: "system", kind: "error", content: "CLAUDE did not answer (chat): model refused"
+  });
+  check(Boolean(fakeErrEl.querySelector('[data-back-to-auto="claude"]')), "error card shows Back to Auto for overridden AI");
+  // Reset Claude back to Auto
+  claudePickerBtn.click();
+  await wait(40);
+  el("btnPickerResetAuto").click();
+  await wait(120);
+  check(document.querySelector('[data-model-picker="claude"]').textContent.trim() === "Auto", "Back to Auto restores Auto");
+
+  // 12. Unified Sound panel (Voice starts OFF, Sounds starts ON at 0.25) + persistence
+  check(el("chkVoiceEnabled").checked === false, "voice starts OFF");
+  check(el("chkSoundsEnabled").checked === true, "sounds start ON");
+  el("btnSound").click();
+  await wait(80);
+  check(el("soundPanel").classList.contains("open"), "Sound panel opens with Voice + Sounds");
+  check(Boolean(el("voiceSection")) && Boolean(el("soundsSection")), "Voice and Sounds together in Sound panel");
+  el("chkVoiceEnabled").checked = true;
+  el("chkVoiceEnabled").dispatchEvent(new Event("change"));
+  el("soundsVolume").value = "0.4";
+  el("soundsVolume").dispatchEvent(new Event("input"));
+  check(localStorage.getItem("splitdeck.voice.enabled") === "1", "voice toggle saved");
+  check(localStorage.getItem("splitdeck.sounds.volume") === "0.4", "sounds volume saved");
+
+  // 13. Voice Play + localService only + Stop / Escape / never two voices at once
+  let synthSpoken = [];
+  let synthCancels = 0;
+  const origSynth = window.speechSynthesis;
+  const origUtt = window.SpeechSynthesisUtterance;
+  try {
+    window.SpeechSynthesisUtterance = function FakeUtterance(text) {
+      this.text = text;
+      this.voice = null;
+      this.volume = 1;
+    };
+    Object.defineProperty(window, "speechSynthesis", {
+      configurable: true,
+      value: {
+        getVoices: () => [
+          { name: "Cloud Voice", lang: "en-US", localService: false },
+          { name: "Microsoft David", lang: "en-US", localService: true },
+        ],
+        speak: (u) => { synthSpoken.push({ text: u.text, voice: u.voice?.name, local: u.voice?.localService }); },
+        cancel: () => { synthCancels += 1; },
+      },
+    });
+    const playBtn = el("messagesList").querySelector(".msg-play-btn");
+    check(Boolean(playBtn), "Play button rendered on AI answers");
+    await speakText("Hello [calm] [badtag] world! Check https://example.com", { manual: true });
+    check(synthSpoken.length === 1 && synthSpoken[0].local === true, "fallback uses localService Windows voice only");
+    check(synthSpoken.length === 1 && !synthSpoken[0].text.includes("badtag") && !synthSpoken[0].text.includes("https://"), "voice text cleaned before speaking");
+    check(el("voiceWhatRead").textContent.includes("Hello [calm]"), "What I read shows exact cleaned text");
+    check(el("btnStopSpeaking").style.display !== "none", "Stop speaking button visible while speaking");
+    // Second play cancels first (never two voices at once)
+    const cancelsBefore = synthCancels;
+    await speakText("Second answer.", { manual: true });
+    check(synthCancels > cancelsBefore, "starting second voice cancels first");
+    // Escape stops speaking
+    document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }));
+    check(el("btnStopSpeaking").style.display === "none", "Escape stops speaking");
+  } finally {
+    window.SpeechSynthesisUtterance = origUtt;
+    Object.defineProperty(window, "speechSynthesis", { configurable: true, value: origSynth });
+  }
+  setSoundOpen(false);
+
+  // 14. Sounds never play for old messages when switching projects, only for live actions!
+  window.SplitDeckSounds.clearHistory();
+  await selectProject(1);
+  await selectProject(2);
+  check(window.SplitDeckSounds.getHistory().length === 0, "zero sounds played when switching projects");
+  await sendLiveChat("sound check live", "gpt");
+  const cues = window.SplitDeckSounds.getHistory().map((h) => h.name);
+  check(cues.includes("sent") && cues.includes("reply_gpt"), "live chat plays sent and reply_gpt cues");
+
   return failures;
 }
 
@@ -382,7 +480,7 @@ async function checkViewportRules(width, height) {
     }
     if (width <= 390) {
       toggleMapPanel();
-      for (const id of ["btnEnergy", "btnMap", "btnCalm", "btnSwapHost", "btnPlan", "btnFix", "btnSummarise"]) {
+      for (const id of ["btnSound", "btnEnergy", "btnMap", "btnCalm", "btnSwapHost", "btnPlan", "btnFix", "btnSummarise"]) {
         const b = el(id);
         const h = b ? b.getBoundingClientRect().height : 0;
         if (h < 43) issues.push(`phone button ${id} too short at ${width}x${height}: ${h}`);
@@ -458,10 +556,11 @@ async function main() {
   }
   const errors = [];
 
-  // Test ALL required widths (390, 768, 1024, 1280, 1440, 1920) x heights (700, 1000) plus 1280x860 & 390x844
+  // Test ALL required widths/heights including Part D required 390x660, 390x844, 907x1053, 1920x1000
   const matrix = [
-    [390, 700], [390, 844], [390, 1000],
+    [390, 660], [390, 700], [390, 844], [390, 1000],
     [768, 700], [768, 1000],
+    [907, 1053],
     [1024, 700], [1024, 1000],
     [1280, 700], [1280, 860], [1280, 1000],
     [1440, 700], [1440, 1000],
@@ -492,9 +591,11 @@ async function main() {
   const persisted = await evaluate(() => ({
     calm: document.body.classList.contains("calm"),
     maskVisible: !el("hostMask").classList.contains("hidden-host"),
+    voiceOn: el("chkVoiceEnabled").checked === true,
+    soundsVol: Number(el("soundsVolume").value),
   }));
-  if (!persisted.calm || !persisted.maskVisible) {
-    errors.push("host/calm not remembered after reload: " + JSON.stringify(persisted));
+  if (!persisted.calm || !persisted.maskVisible || !persisted.voiceOn || Math.abs(persisted.soundsVol - 0.4) > 0.01) {
+    errors.push("host/calm/voice/sounds not remembered after reload: " + JSON.stringify(persisted));
   }
 
   // Optional visual screenshots (when SPLITDECK_SCREENSHOT_DIR is provided)

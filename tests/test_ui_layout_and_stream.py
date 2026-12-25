@@ -57,7 +57,7 @@ def test_ui_layout_responsive_for_narrow_window_and_phone_width():
     assert "btnCloseMap" in html and "btnCloseProjects" in html
     assert "btnCalm" in html and "btnEnergy" in html and "btnSwapHost" in html
     # Service worker cache version bumped, still never caching /api/
-    assert 'const CACHE_NAME = "splitdeck-shell-v0.3-logo-v2"' in sw
+    assert 'const CACHE_NAME = "splitdeck-shell-v0.4-voice"' in sw
     assert "/api/" in sw
 
 
@@ -183,3 +183,19 @@ def test_safe_markdown_formatter_bold_lists_code_streaming_and_xss():
     """
     res = subprocess.run([node, "-e", js_test], capture_output=True, text=True, check=True)
     assert res.stdout.strip() == "OK"
+
+
+def test_part_d_sound_module_sw_cache_bump_and_readme_docs() -> None:
+    root = Path(__file__).resolve().parent.parent
+    sw_text = (root / "static" / "sw.js").read_text(encoding="utf-8")
+    assert "splitdeck-shell-v0.4-voice" in sw_text
+    assert 'url.pathname.startsWith("/api/")' in sw_text
+
+    sounds_js = (root / "static" / "sounds.js").read_text(encoding="utf-8")
+    for fname in ("sent.wav", "reply_claude.wav", "reply_gemini.wav", "reply_gpt.wav", "all_done.wav", "approve.wav", "error.wav"):
+        assert fname in sounds_js
+
+    readme = (root / "README.md").read_text(encoding="utf-8")
+    for fname in ("sent.wav", "reply_claude.wav", "reply_gemini.wav", "reply_gpt.wav", "all_done.wav", "approve.wav", "error.wav"):
+        assert fname in readme
+
