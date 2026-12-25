@@ -37,6 +37,7 @@ from app.protocol import (
     build_delta_prompt,
     build_recap_prompt,
     choose_model,
+    contains_secret_material,
     enabled_checkers,
     evaluate_merge_gate,
     extract_missing_questions,
@@ -1083,14 +1084,13 @@ def create_app(
 
         def _stream_and_cache():
             collected: list[bytes] = []
-            try:
-                for chunk in chunks_iter:
-                    if chunk:
-                        collected.append(chunk)
-                        yield chunk
-            finally:
-                if collected:
-                    voice_cache.put(cache_key, b"".join(collected))
+            for chunk in chunks_iter:
+                if chunk:
+                    collected.append(chunk)
+                    yield chunk
+            # Only a normal end of stream is replayable.
+            if collected:
+                voice_cache.put(cache_key, b"".join(collected))
 
         return StreamingResponse(
             _stream_and_cache(),
@@ -1481,6 +1481,8 @@ def create_app(
         return finish_round(project_id, work)
 
     def _resolve_and_remember_chat_target(proj: dict[str, Any], text: str, explicit_target: str | None) -> tuple[str, str]:
+        if contains_secret_material(text):
+            raise HTTPException(status_code=400, detail="Chat blocked: remove the secret before sending.")
         fallback = explicit_target if explicit_target is not None else (proj.get("last_chat_target") or DEFAULT_CHAT_TARGET)
         target, clean_text = parse_chat_target(text, explicit_target=fallback)
         if target in ("claude", "gemini", "gpt", "all") and target != proj.get("last_chat_target"):

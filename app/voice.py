@@ -24,11 +24,11 @@ ELEVENLABS_SIMILARITY_BOOST = 0.75
 
 ALLOWED_SPEECH_TAGS = {"calm", "serious", "upbeat"}
 
-_FENCED_CODE_RE = re.compile(r"```[\s\S]*?```", re.MULTILINE)
+_FENCED_CODE_RE = re.compile(r"(```|~~~).*?(?:\1|\Z)", re.DOTALL)
 _INLINE_CODE_RE = re.compile(r"`[^`\n]+`")
 _MD_LINK_RE = re.compile(r"\[([^\]]+)\]\((https?://[^)\s]+|www\.[^)\s]+)\)")
 _BARE_URL_RE = re.compile(r"(?:https?://|www\.)\S+", re.IGNORECASE)
-_BRACKET_TAG_RE = re.compile(r"\[([A-Za-z][A-Za-z0-9 _-]{0,30})\]")
+_BRACKET_TAG_RE = re.compile(r"\[([A-Za-z][^\[\]\r\n]*)\]")
 _TABLE_SEP_RE = re.compile(r"^\s*\|?[\s:-]+\|[\s|:-]*$")
 _MD_HEADING_RE = re.compile(r"^\s{0,3}#{1,6}\s+")
 _MD_QUOTE_RE = re.compile(r"^\s*>\s?")
@@ -54,7 +54,7 @@ def read_dotenv_voice_config(env_path: Path) -> VoiceConfig:
     values: dict[str, str] = {}
     if env_path.is_file():
         try:
-            raw = env_path.read_text(encoding="utf-8", errors="replace")
+            raw = env_path.read_text(encoding="utf-8-sig", errors="replace")
         except OSError:
             raw = ""
         for line in raw.splitlines():
@@ -302,9 +302,13 @@ def fetch_elevenlabs_stream(
 
     def _iter_chunks() -> Iterator[bytes]:
         try:
+            # HTTPResponse.read1 returns available bytes without waiting for a full buffer.
+            read = getattr(resp, "read1", resp.read)
             while True:
-                chunk = resp.read(16384)
+                chunk = read(16384)
                 if not chunk:
+                    if getattr(resp, "length", None):
+                        raise OSError("Incomplete voice response")
                     break
                 yield chunk
         finally:
