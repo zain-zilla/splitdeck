@@ -362,8 +362,7 @@ async function rounds() {
   el("pickerModelSelect").value = "sonnet";
   el("pickerModelSelect").dispatchEvent(new Event("change"));
   el("pickerStrengthSelect").value = "high";
-  el("btnPickerSave").click();
-  await wait(120);
+  await el("btnPickerSave").onclick();
   check(!el("modelPickerPanel").classList.contains("open"), "model picker closes on save");
   check(document.querySelector('[data-model-picker="claude"]').textContent.includes("Sonnet") &&
         document.querySelector('[data-model-picker="claude"]').textContent.includes("high"), "orb shows Sonnet · high");
@@ -375,8 +374,7 @@ async function rounds() {
   // Reset Claude back to Auto
   claudePickerBtn.click();
   await wait(40);
-  el("btnPickerResetAuto").click();
-  await wait(120);
+  await el("btnPickerResetAuto").onclick();
   check(claudePickerBtn.textContent.startsWith("Auto · "), "Back to Auto restores Auto");
 
   const auto = {model:"auto", strength:"auto"};
@@ -408,8 +406,7 @@ async function rounds() {
   modelCatalog = {...modelCatalog, loaded:true, loading:false, gemini:[]};
   window.fetch = (path, opts) => path === "/api/models?retry=true"
     ? Promise.resolve(Response.json({...modelCatalog, gemini:[{id:"neon",label:"Neon"}]})) : real(path, opts);
-  openModelPicker("gemini");
-  await wait(0);
+  await openModelPicker("gemini");
   check(Boolean(el("pickerModelSelect").querySelector('option[value="neon"]')), "empty catalog retries on open");
   closeModelPicker();
   modelCatalog = originalCatalog;

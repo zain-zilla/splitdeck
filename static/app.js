@@ -1118,7 +1118,7 @@ function openModelPicker(agent) {
     panel.setAttribute("aria-hidden", "false");
   }
   if (!modelCatalog.loading && !modelCatalog[agent].length) {
-    loadModels(true);
+    return loadModels(true);
   }
 }
 
@@ -2032,13 +2032,13 @@ if (el("pickerModelSelect")) {
 if (el("btnPickerSave")) {
   el("btnPickerSave").onclick = () => {
     if (!pickerAgent) return;
-    saveAgentModelPref(pickerAgent, el("pickerModelSelect").value, el("pickerStrengthSelect").value);
+    return saveAgentModelPref(pickerAgent, el("pickerModelSelect").value, el("pickerStrengthSelect").value);
   };
 }
 if (el("btnPickerResetAuto")) {
   el("btnPickerResetAuto").onclick = () => {
     if (!pickerAgent) return;
-    saveAgentModelPref(pickerAgent, "auto", "auto");
+    return saveAgentModelPref(pickerAgent, "auto", "auto");
   };
 }
 
