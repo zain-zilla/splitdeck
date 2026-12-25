@@ -220,7 +220,7 @@ def test_explicit_files_only(room):
 
 @pytest.mark.parametrize("request_text,reason",[
     ("a.txt b.txt c.txt d.txt","3 files"), ("../outside.txt","path"),
-    ("a.txt missing.txt","missing"), ("a.txt secret.txt","secret"),
+    ('a.txt "missing.txt"',"missing"), ("sub/missing.txt","missing"), ("a.txt secret.txt","secret"),
     ("a.txt blocked.txt","secret"), ("photo.png","text"), ("binary.txt","text"),
     ("large.txt","100 KB"), ("shortcut.lnk","text"), ("*.txt","path"),
     ("a.txt:stream.txt","path"), (".env","secret"), ("folder.txt","file"),
@@ -230,7 +230,8 @@ def test_explicit_files_only(room):
 def test_unsafe_batch_sends_nothing(room, request_text, reason):
     client, _, adapters, _, project = room
     root = Path(project["folder"])
-    (root/"a.txt").write_text("safe")
+    for name in ("a.txt","b.txt","c.txt","d.txt","photo.png","shortcut.lnk"):
+        (root/name).write_text("safe")
     (root/"nonutf.txt").write_bytes(bytes([255]))
     (root/"binary.txt").write_bytes(b"abc\x00")
     (root/"large.txt").write_bytes(b"a"*(100*1024+1))
@@ -380,3 +381,79 @@ def test_stop_leaves_other_turn_running(tmp_path):
         finally:
             cancels[1].set()
             tasks[1].result(timeout=5)
+
+
+@pytest.mark.parametrize("message", [
+    "Should I use Node.js or Python?", "ideas, e.g. a page", "Compare claude.ai and gemini",
+    "What is new in ASP.NET?", "Is my-draft.vercel.app good?", "I finished it.Now what?",
+    "Check notes.txt and tell me if Node.js is fine",
+    "See https://example.org/path/notes.txt and www.example.org/foo.md",
+    "Read notes.txt and absent.md",
+])
+def test_dotted_words(room, message):
+    client, _, adapters, _, project = room
+    (Path(project["folder"])/"notes.txt").write_text("named-file-value")
+    result = client.post("/api/projects/1/chat", json={
+        "text": message, "target": "gpt", "use_tools": True,
+    }).json()
+    assert result["ok"]
+    prompt = adapters["gpt"].calls[-1]["prompt"]
+    assert message in prompt
+    assert ("named-file-value" in prompt) == (" notes.txt" in message)
+    for name in ("Node.js", "absent.md"):
+        if name in message:
+            assert name + ": no file with this name was found" in prompt
+    if "https://" in message:
+        assert "no file with this name was found" not in prompt
+
+
+@pytest.mark.parametrize("agent", ["claude", "gemini", "gpt"])
+@pytest.mark.parametrize("tools", [True, False], ids=["tools","fallback"])
+def test_stop_one_shot_chat(room, tmp_path, monkeypatch, agent, tools):
+    import os
+    import sys
+    from app.adapters import ClaudeAdapter, GeminiAdapter, CodexAdapter
+    if os.name != "nt":
+        pytest.skip("Windows process handles")
+    import _winapi
+
+    client, db, adapters, _, _ = room
+    script = tmp_path/"slow.py"
+    script.write_text("""import os, pathlib, sys, time
+sys.stdin.read()
+root = pathlib.Path(__file__).parent
+(root/'pid').write_text(str(os.getpid()))
+time.sleep(7)
+(root/'late').touch()
+print('late answer')
+""")
+    wrapper = tmp_path/"slow.cmd"
+    wrapper.write_text(f'@echo off\n"{sys.executable}" "{script}"\n')
+    monkeypatch.setattr("app.adapters.shutil.which", lambda _: str(wrapper))
+    adapters[agent].send = {"claude":ClaudeAdapter, "gemini":GeminiAdapter, "gpt":CodexAdapter}[agent]().send
+    if not tools:
+        monkeypatch.setattr(RecordingWorker, "start", Mock(side_effect=RuntimeError("force fallback")))
+    base = "/api/projects/1"
+    with ThreadPoolExecutor(1) as executor:
+        request = executor.submit(client.post, base+"/chat/stream",
+                                  json={"text":"slow test","target":agent,"use_tools":tools})
+        for _ in range(200):
+            if (tmp_path/"pid").exists() and (tmp_path/"pid").stat().st_size:
+                break
+            time.sleep(.025)
+        pid = int((tmp_path/"pid").read_text())
+        handle = _winapi.OpenProcess(0x00100000, False, pid)
+        try:
+            start = time.monotonic()
+            response = client.post(base+"/stop")
+            elapsed = time.monotonic()-start
+            assert response.status_code == 200 and response.json()["stopped"]
+            print(f"{agent} tools={tools} Stop {elapsed:.3f}s")
+            assert elapsed < 2
+            assert _winapi.WaitForSingleObject(handle, 0) == 0
+        finally:
+            _winapi.CloseHandle(handle)
+        assert client.get(base).json()["active_round"] is None
+        assert request.result().status_code == 200
+        assert not (tmp_path/"late").exists()
+        assert [m["sender"] for m in db.get_messages(1)] == ["zilla"]

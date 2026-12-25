@@ -14,29 +14,30 @@ TEXT_EXTENSIONS = {
 TOKEN = re.compile(r'''"([^"\n]+)"|'([^'\n]+)'|`([^`\n]+)`|([^\s,;]+)''')
 
 
-def _names(message: str) -> list[str]:
-    names = []
+def _names(message: str) -> dict[str, bool]:
+    """Map each candidate to whether quoting or a path makes it explicit."""
+    names = {}
     for match in TOKEN.finditer(message):
         name = match.group(match.lastindex)
-        if match.lastindex == 4:
+        quoted = match.lastindex != 4
+        if not quoted:
             name = name.rstrip(".?!").strip("()")
-        if "://" in name or not re.search(r"\.[a-zA-Z_][a-zA-Z0-9_+-]*$", name):
+        if "://" in name or name.lower().startswith("www."):
             continue
-        if name not in names:
-            names.append(name)
-    if len(names) > 3:
-        raise ValueError("maximum 3 files per message")
+        if not re.search(r"\.[a-zA-Z_][a-zA-Z0-9_+-]*$", name):
+            continue
+        names[name] = names.get(name, False) or quoted or "/" in name or "\\" in name
     return names
 
 
-def collect_files(folder: Path, message: str) -> dict[str, str]:
+def collect_files(folder: Path, message: str, *, missing: list[str] | None = None) -> dict[str, str]:
     names = _names(message)
     if not names:
         return {}
     root = folder.resolve(strict=True)
     is_reserved = getattr(os.path, "isreserved", lambda _: False)
     files = {}
-    for name in names:
+    for name, strict in names.items():
         if is_secret_path(name) or contains_secret_material(name):
             raise ValueError("secret check failed on a file name")
         path = Path(name)
@@ -45,9 +46,20 @@ def collect_files(folder: Path, message: str) -> dict[str, str]:
                 (path.anchor and not path.is_absolute()) or
                 any(is_reserved(part) for part in path.parts if part != path.anchor)):
             raise ValueError("invalid file path")
-        if path.suffix.lower() not in TEXT_EXTENSIONS:
-            raise ValueError("only supported text files can be shared")
         candidate = root / path
+        supported = path.suffix.lower() in TEXT_EXTENSIONS
+        if not strict:
+            # lstat keeps even broken links on the strict validation path.
+            try:
+                candidate.lstat()
+            except FileNotFoundError:
+                if supported and missing is not None:
+                    missing.append(name)
+                continue
+        if not supported:
+            raise ValueError("only supported text files can be shared")
+        if len(files) >= 3:
+            raise ValueError("maximum 3 files per message")
         if not candidate.is_relative_to(root):
             raise ValueError("path outside project")
         relative = candidate.relative_to(root)
