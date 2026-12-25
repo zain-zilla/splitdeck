@@ -1,11 +1,21 @@
 from __future__ import annotations
 
 import json
+import shutil
 import sqlite3
 from contextlib import contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Iterator
+
+from app.protocol import (
+    DEFAULT_SPEAKER,
+    DEFAULT_V02_ROLES,
+    LEGACY_V01_ROLES,
+    VALID_AGENTS,
+    VALID_CHECKER_VALUES,
+    check_role_warnings,
+)
 
 DEFAULT_DB_PATH = Path(__file__).resolve().parent.parent / "splitdeck.db"
 
@@ -15,10 +25,11 @@ def utc_now() -> str:
 
 
 class Database:
-    """Thin SQLite persistence layer for Trio projects, delta cursors, cards, and usage logs."""
+    """Thin SQLite persistence layer for SplitDeck projects, delta cursors, roles, cards, and usage logs."""
 
     def __init__(self, path: Path | str = DEFAULT_DB_PATH) -> None:
         self.path = Path(path)
+        self.last_backup_path: Path | None = None
         self.init_schema()
 
     @contextmanager
@@ -33,7 +44,59 @@ class Database:
         finally:
             conn.close()
 
+    def _create_dated_backup(self) -> Path:
+        date_tag = datetime.now().strftime("%Y-%m-%d")
+        base = self.path.parent / f"{self.path.name}.bak-{date_tag}"
+        target = base
+        if target.exists():
+            time_tag = datetime.now().strftime("%H%M%S")
+            target = self.path.parent / f"{self.path.name}.bak-{date_tag}-{time_tag}"
+            counter = 1
+            while target.exists():
+                target = self.path.parent / f"{self.path.name}.bak-{date_tag}-{time_tag}-{counter}"
+                counter += 1
+        shutil.copy2(self.path, target)
+        self.last_backup_path = target
+        return target
+
+    def _needs_v02_migration(self) -> bool:
+        if not self.path.exists() or self.path.stat().st_size == 0:
+            return False
+        conn = sqlite3.connect(self.path)
+        try:
+            tbl = conn.execute(
+                "SELECT name FROM sqlite_master WHERE type='table' AND name='projects'"
+            ).fetchone()
+            if not tbl:
+                return False
+            cols = {row[1] for row in conn.execute("PRAGMA table_info(projects)").fetchall()}
+            required_cols = {
+                "role_planner",
+                "role_builder",
+                "role_checker_1",
+                "role_checker_2",
+                "speaker",
+                "last_gate_json",
+            }
+            if not required_cols.issubset(cols):
+                return True
+            missing_gpt = conn.execute(
+                """
+                SELECT COUNT(*) FROM projects p
+                WHERE NOT EXISTS (
+                    SELECT 1 FROM agent_state a WHERE a.project_id = p.id AND a.agent = 'gpt'
+                )
+                """
+            ).fetchone()[0]
+            return int(missing_gpt) > 0
+        finally:
+            conn.close()
+
     def init_schema(self) -> None:
+        needs_mig = self._needs_v02_migration()
+        if needs_mig:
+            self._create_dated_backup()
+
         with self.connect() as conn:
             conn.executescript(
                 """
@@ -47,6 +110,12 @@ class Database:
                     active_agent TEXT NOT NULL DEFAULT '',
                     active_model TEXT NOT NULL DEFAULT '',
                     last_review_score INTEGER,
+                    role_planner TEXT NOT NULL DEFAULT 'claude',
+                    role_builder TEXT NOT NULL DEFAULT 'gemini',
+                    role_checker_1 TEXT NOT NULL DEFAULT 'claude',
+                    role_checker_2 TEXT NOT NULL DEFAULT 'gpt',
+                    speaker TEXT NOT NULL DEFAULT 'gemini',
+                    last_gate_json TEXT NOT NULL DEFAULT '',
                     created_at TEXT NOT NULL
                 );
 
@@ -107,6 +176,32 @@ class Database:
                 """
             )
 
+            # Idempotent v0.1 -> v0.2 migration: existing v0.1 projects keep v0.1 roles.
+            cols = {row[1] for row in conn.execute("PRAGMA table_info(projects)").fetchall()}
+            legacy_additions = [
+                ("role_planner", f"TEXT NOT NULL DEFAULT '{LEGACY_V01_ROLES['planner']}'"),
+                ("role_builder", f"TEXT NOT NULL DEFAULT '{LEGACY_V01_ROLES['builder']}'"),
+                ("role_checker_1", f"TEXT NOT NULL DEFAULT '{LEGACY_V01_ROLES['checker_1']}'"),
+                ("role_checker_2", f"TEXT NOT NULL DEFAULT '{LEGACY_V01_ROLES['checker_2']}'"),
+                ("speaker", f"TEXT NOT NULL DEFAULT '{DEFAULT_SPEAKER}'"),
+                ("last_gate_json", "TEXT NOT NULL DEFAULT ''"),
+            ]
+            for col_name, col_def in legacy_additions:
+                if col_name not in cols:
+                    conn.execute(f"ALTER TABLE projects ADD COLUMN {col_name} {col_def}")
+
+            # Backfill per-model delta cursors for all 3 seats without altering existing cursors.
+            proj_ids = [int(r[0]) for r in conn.execute("SELECT id FROM projects").fetchall()]
+            for pid in proj_ids:
+                for agent in VALID_AGENTS:
+                    conn.execute(
+                        """
+                        INSERT OR IGNORE INTO agent_state (project_id, agent, last_seen_msg_id, cli_session_id)
+                        VALUES (?, ?, 0, '')
+                        """,
+                        (pid, agent),
+                    )
+
     # --- Projects ---
     def create_project(
         self,
@@ -114,18 +209,48 @@ class Database:
         folder: str,
         extra_folders: list[str],
         brief: str,
+        *,
+        roles: dict[str, str] | None = None,
+        speaker: str | None = None,
     ) -> dict[str, Any]:
         now = utc_now()
+        resolved_roles = dict(DEFAULT_V02_ROLES)
+        if roles:
+            for k in ("planner", "builder", "checker_1", "checker_2"):
+                if k in roles and roles[k]:
+                    val = roles[k].strip().lower()
+                    allowed = VALID_CHECKER_VALUES if k in ("checker_1", "checker_2") else VALID_AGENTS
+                    if val in allowed:
+                        resolved_roles[k] = val
+        resolved_speaker = (speaker or DEFAULT_SPEAKER).strip().lower()
+        if resolved_speaker not in VALID_AGENTS:
+            resolved_speaker = DEFAULT_SPEAKER
+
         with self.connect() as conn:
             cur = conn.execute(
                 """
-                INSERT INTO projects (name, folder, extra_folders, brief, stage, created_at)
-                VALUES (?, ?, ?, ?, 'ready', ?)
+                INSERT INTO projects (
+                    name, folder, extra_folders, brief, stage,
+                    role_planner, role_builder, role_checker_1, role_checker_2, speaker,
+                    created_at
+                )
+                VALUES (?, ?, ?, ?, 'ready', ?, ?, ?, ?, ?, ?)
                 """,
-                (name.strip(), folder.strip(), json.dumps(extra_folders), brief.strip(), now),
+                (
+                    name.strip(),
+                    folder.strip(),
+                    json.dumps(extra_folders),
+                    brief.strip(),
+                    resolved_roles["planner"],
+                    resolved_roles["builder"],
+                    resolved_roles["checker_1"],
+                    resolved_roles["checker_2"],
+                    resolved_speaker,
+                    now,
+                ),
             )
             pid = int(cur.lastrowid)
-            for agent in ("claude", "gemini"):
+            for agent in VALID_AGENTS:
                 conn.execute(
                     "INSERT INTO agent_state (project_id, agent, last_seen_msg_id, cli_session_id) VALUES (?, ?, 0, '')",
                     (pid, agent),
@@ -152,7 +277,22 @@ class Database:
     def update_project(self, project_id: int, **fields: Any) -> None:
         if not fields:
             return
-        allowed = {"stage", "active_agent", "active_model", "last_review_score", "extra_folders"}
+        if "last_gate" in fields:
+            gate = fields.pop("last_gate")
+            fields["last_gate_json"] = json.dumps(gate) if gate is not None else ""
+        allowed = {
+            "stage",
+            "active_agent",
+            "active_model",
+            "last_review_score",
+            "extra_folders",
+            "role_planner",
+            "role_builder",
+            "role_checker_1",
+            "role_checker_2",
+            "speaker",
+            "last_gate_json",
+        }
         cols = [k for k in fields if k in allowed]
         if not cols:
             return
@@ -168,6 +308,19 @@ class Database:
     def _row_to_project(row: sqlite3.Row) -> dict[str, Any]:
         d = dict(row)
         d["extra_folders"] = json.loads(d["extra_folders"] or "[]")
+        roles = {
+            "planner": d.get("role_planner") or DEFAULT_V02_ROLES["planner"],
+            "builder": d.get("role_builder") or DEFAULT_V02_ROLES["builder"],
+            "checker_1": d.get("role_checker_1") or DEFAULT_V02_ROLES["checker_1"],
+            "checker_2": d.get("role_checker_2") or DEFAULT_V02_ROLES["checker_2"],
+        }
+        d["roles"] = roles
+        d["role_warnings"] = check_role_warnings(roles)
+        raw_gate = d.get("last_gate_json") or ""
+        try:
+            d["last_gate"] = json.loads(raw_gate) if raw_gate else None
+        except json.JSONDecodeError:
+            d["last_gate"] = None
         return d
 
     # --- Messages & Delta Cursors ---

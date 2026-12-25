@@ -5,6 +5,7 @@ __pycache__/
 splitdeck.db
 splitdeck.db-wal
 splitdeck.db-shm
+*.db.bak*
 trio.db
 trio.db-wal
 trio.db-shm
