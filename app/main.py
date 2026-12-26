@@ -8,14 +8,16 @@ import json
 import os
 import queue
 import secrets
+import sys
 import threading
 import time
 import re
 from concurrent.futures import ThreadPoolExecutor, as_completed, wait
 from pathlib import Path
 from typing import Any, Callable, Literal
+from urllib.parse import urlsplit
 
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict, Field
@@ -249,6 +251,34 @@ def create_app(
                 persistent_pool.close_all()
 
     app = FastAPI(title="SplitDeck (Claude + Gemini + GPT)", version="0.3.0", lifespan=lifespan)
+
+    allowed_hosts = {"127.0.0.1", "localhost"}
+    if os.environ.get("PYTEST_CURRENT_TEST") or "pytest" in sys.modules:
+        allowed_hosts.add("testserver")
+
+    @app.middleware("http")
+    async def enforce_local_host(request: Request, call_next):
+        raw_host = (request.headers.get("host") or "").strip()
+        ok_host = False
+        if raw_host and not any(ch in raw_host for ch in (" ", "\t", "/", "\\", "@", "?", "#")):
+            try:
+                parsed = urlsplit(f"http://{raw_host}")
+                _ = parsed.port  # validates numeric port if present
+                host_name = (parsed.hostname or "").lower()
+                ok_host = (
+                    parsed.username is None
+                    and parsed.password is None
+                    and parsed.path == ""
+                    and host_name in allowed_hosts
+                )
+            except ValueError:
+                ok_host = False
+        if not ok_host:
+            return JSONResponse(
+                status_code=403,
+                content={"detail": "Host not allowed. SplitDeck only answers on 127.0.0.1 or localhost."},
+            )
+        return await call_next(request)
 
     # In-memory per-project lock (never persisted to SQLite, so restart always starts unlocked).
     round_lock = threading.Lock()

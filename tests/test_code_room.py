@@ -51,13 +51,16 @@ def test_step1_code_room_shell_token_and_css_variables(tmp_path: Path):
     t2 = _extract_code_token(r2.text)
     assert len(t1) >= 24 and t1 != t2
 
-    # 5. Status reports can_run=True ONLY on 127.0.0.1, False on other hosts
+    # 5. Status reports can_run=True ONLY on 127.0.0.1; localhost gets can_run=False; non-local Host gets 403
     st_local = c1.get("/api/code/status").json()
     assert st_local["ok"] is True and st_local["can_run"] is True
 
+    c_localhost = TestClient(app1, base_url="http://localhost:8766")
+    st_localhost = c_localhost.get("/api/code/status").json()
+    assert st_localhost["ok"] is True and st_localhost["can_run"] is False
+
     c_remote = TestClient(app1, base_url="http://192.168.1.50:8766")
-    st_remote = c_remote.get("/api/code/status").json()
-    assert st_remote["ok"] is True and st_remote["can_run"] is False
+    assert c_remote.get("/api/code/status").status_code == 403
 
 
 def _make_code_client(tmp_path: Path, **extra_kwargs):
@@ -782,6 +785,45 @@ def test_step3b_python_tokenizer_and_brackets():
     """
     res = subprocess.run([node, "-e", script], capture_output=True, text=True, check=True, timeout=30)
     assert "TOKENIZER_OK" in res.stdout
+
+
+def test_host_lock_blocks_dns_rebinding_across_app(tmp_path: Path):
+    client, headers, _, practice, _, _ = _make_code_client(tmp_path)
+    (practice / "delay.py").write_text("SECRET_NOTE = 42\n", encoding="utf-8")
+
+    # Seed a chat project so we can test chat endpoint too
+    chat_dir = tmp_path / "chat_proj"
+    chat_dir.mkdir()
+    proj = client.post(
+        "/api/projects",
+        json={"name": "Lock Test", "folder": str(chat_dir), "extra_folders": [], "brief": "Test"},
+    ).json()
+    pid = proj["id"]
+
+    # Local 127.0.0.1 and localhost are allowed
+    assert client.get("/").status_code == 200
+    assert client.get("/api/code/file", params={"name": "delay.py"}).status_code == 200
+    localhost_client = TestClient(client.app, base_url="http://localhost:8766")
+    assert localhost_client.get("/").status_code == 200
+    assert localhost_client.get("/api/health").status_code == 200
+
+    # Any foreign / DNS-rebound Host gets 403 on the page, on reading a file, and on chat
+    for bad_host in ("evil.example", "evil.example:8766", "127.0.0.1.evil.com:8766", "192.168.1.50:8766", "127.0.0.1@evil.com"):
+        r_page = client.get("/", headers={"Host": bad_host})
+        assert r_page.status_code == 403, bad_host
+        assert "splitdeck-code-token" not in r_page.text
+
+        r_file = client.get("/api/code/file", params={"name": "delay.py"}, headers={"Host": bad_host})
+        assert r_file.status_code == 403, bad_host
+        assert "SECRET_NOTE" not in r_file.text
+
+        r_chat = client.post(
+            f"/api/projects/{pid}/chat",
+            headers={"Host": bad_host},
+            json={"target": "claude", "text": "hello"},
+        )
+        assert r_chat.status_code == 403, bad_host
+
 
 
 
