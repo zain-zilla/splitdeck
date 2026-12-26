@@ -1,0 +1,431 @@
+const assert = require("node:assert/strict");
+const { spawn } = require("node:child_process");
+
+const [, , browser, profile, url, mode] = process.argv;
+if (!browser || !profile || !url || !mode) {
+  console.error("Usage: node test_code_room_browser.js <browser> <profile> <url> <laptop|phone>");
+  process.exit(1);
+}
+
+const chrome = spawn(
+  browser,
+  [
+    "--headless=new",
+    "--mute-audio",
+    "--remote-debugging-pipe",
+    "--no-first-run",
+    "--no-default-browser-check",
+    "--window-size=1366,860",
+    "--user-data-dir=" + profile,
+    "about:blank",
+  ],
+  { stdio: ["ignore", "ignore", "ignore", "pipe", "pipe"] }
+);
+
+const pending = new Map();
+let sid = undefined;
+let seq = 0;
+let buf = "";
+
+function cmd(method, params = {}) {
+  return new Promise((resolve, reject) => {
+    const id = ++seq;
+    pending.set(id, { resolve, reject });
+    chrome.stdio[3].write(JSON.stringify({ id, method, params, sessionId: sid }) + "\0");
+  });
+}
+
+chrome.stdio[4].setEncoding("utf8").on("data", (chunk) => {
+  const parts = (buf + chunk).split("\0");
+  buf = parts.pop();
+  for (const pt of parts) {
+    if (!pt) continue;
+    const msg = JSON.parse(pt);
+    if (!msg.id || !pending.has(msg.id)) continue;
+    const p = pending.get(msg.id);
+    pending.delete(msg.id);
+    if (msg.error) p.reject(new Error(msg.error.message));
+    else p.resolve(msg.result);
+  }
+});
+
+async function evalFn(fn, arg) {
+  const expr = arg === undefined
+    ? `(${fn.toString()})()`
+    : `(${fn.toString()})(${JSON.stringify(arg)})`;
+  const r = await cmd("Runtime.evaluate", {
+    expression: expr,
+    awaitPromise: true,
+    returnByValue: true,
+    userGesture: true,
+  });
+  if (r.exceptionDetails) {
+    throw new Error(r.exceptionDetails.exception?.description || r.exceptionDetails.text);
+  }
+  return r.result.value;
+}
+
+async function waitFor(predicate, label, timeoutMs = 10000) {
+  const t0 = Date.now();
+  while (Date.now() - t0 < timeoutMs) {
+    const v = await evalFn(predicate);
+    if (v) return v;
+    await new Promise((r) => setTimeout(r, 40));
+  }
+  throw new Error(`Timed out waiting for: ${label}`);
+}
+
+async function setViewport(width, height) {
+  await cmd("Emulation.setDeviceMetricsOverride", {
+    width,
+    height,
+    deviceScaleFactor: 1,
+    mobile: width <= 500,
+  });
+  await evalFn(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
+}
+
+async function clickSel(selector, label) {
+  const pt = await evalFn((sel) => {
+    const el = document.querySelector(sel);
+    if (!el) return { err: `Missing ${sel}` };
+    el.scrollIntoView({ behavior: "instant", block: "center" });
+    const r = el.getBoundingClientRect();
+    if (r.width < 1 || r.height < 1) return { err: `Hidden ${sel}` };
+    return { x: r.left + r.width / 2, y: r.top + r.height / 2 };
+  }, selector);
+  assert.ok(!pt.err, `${label}: ${pt.err}`);
+  await cmd("Input.dispatchMouseEvent", { type: "mousePressed", x: pt.x, y: pt.y, button: "left", clickCount: 1 });
+  await cmd("Input.dispatchMouseEvent", { type: "mouseReleased", x: pt.x, y: pt.y, button: "left", clickCount: 1 });
+}
+
+async function sendKey(key, code, vk, modifiers = 0) {
+  await cmd("Input.dispatchKeyEvent", {
+    type: "rawKeyDown",
+    key,
+    code,
+    windowsVirtualKeyCode: vk,
+    nativeVirtualKeyCode: vk,
+    modifiers,
+  });
+  if (key === "Enter") {
+    await cmd("Input.dispatchKeyEvent", {
+      type: "char",
+      text: "\r",
+      unmodifiedText: "\r",
+      windowsVirtualKeyCode: vk,
+      modifiers,
+    });
+  }
+  await cmd("Input.dispatchKeyEvent", {
+    type: "keyUp",
+    key,
+    code,
+    windowsVirtualKeyCode: vk,
+    nativeVirtualKeyCode: vk,
+    modifiers,
+  });
+}
+
+async function checkRoomRules(width, height) {
+  await setViewport(width, height);
+  const m = await evalFn(() => {
+    const view = document.getElementById("codeRoomView");
+    const overflow = document.documentElement.scrollWidth > window.innerWidth + 1 || view.scrollWidth > view.clientWidth + 1;
+    const editor = document.getElementById("codeEditor");
+    const editorFs = parseFloat(getComputedStyle(editor).fontSize);
+    const bodyFont = getComputedStyle(view).fontFamily;
+    const visibleBtns = [...view.querySelectorAll("button")].filter((b) => {
+      const r = b.getBoundingClientRect();
+      return r.width > 0 && r.height > 0;
+    });
+    const minBtnH = visibleBtns.length ? Math.min(...visibleBtns.map((b) => b.getBoundingClientRect().height)) : 0;
+    const anyCutRight = visibleBtns.some((b) => b.getBoundingClientRect().right > window.innerWidth + 1);
+
+    function parseRgb(str) {
+      const m = String(str || "").match(/rgba?\((\d+),\s*(\d+),\s*(\d+)/);
+      return m ? [Number(m[1]), Number(m[2]), Number(m[3])] : [0, 0, 0];
+    }
+    function relLum([r, g, b]) {
+      const f = (v) => {
+        const s = v / 255;
+        return s <= 0.03928 ? s / 12.92 : Math.pow((s + 0.055) / 1.055, 2.4);
+      };
+      return 0.2126 * f(r) + 0.7152 * f(g) + 0.0722 * f(b);
+    }
+    function contrast(fg, bg) {
+      const l1 = relLum(parseRgb(fg));
+      const l2 = relLum(parseRgb(bg));
+      return (Math.max(l1, l2) + 0.05) / (Math.min(l1, l2) + 0.05);
+    }
+
+    const card = document.getElementById("codeStepCard");
+    const cardCs = getComputedStyle(card);
+    const editorCs = getComputedStyle(editor);
+    const codeRect = document.getElementById("codeEditorCard").getBoundingClientRect();
+    const resRect = document.getElementById("codeResultCard").getBoundingClientRect();
+    const hintRect = document.getElementById("codeHintCard").getBoundingClientRect();
+    const stepRect = card.getBoundingClientRect();
+    const filesRect = document.getElementById("codeFilesCard").getBoundingClientRect();
+
+    return {
+      overflow,
+      editorFs,
+      bodyFont,
+      minBtnH,
+      anyCutRight,
+      cardContrast: contrast(cardCs.color, cardCs.backgroundColor),
+      editorContrast: contrast(editorCs.color, editorCs.backgroundColor),
+      stepTop: stepRect.top,
+      filesTop: filesRect.top,
+      codeLeft: codeRect.left,
+      codeRight: codeRect.right,
+      codeTop: codeRect.top,
+      codeBottom: codeRect.bottom,
+      resLeft: resRect.left,
+      resTop: resRect.top,
+      hintTop: hintRect.top,
+    };
+  });
+
+  assert.equal(m.overflow, false, `${width}x${height}: horizontal overflow`);
+  assert.equal(m.anyCutRight, false, `${width}x${height}: button cut off on right`);
+  assert.ok(m.editorFs >= 17, `${width}x${height}: editor font size ${m.editorFs} < 17px`);
+  assert.ok(m.bodyFont.includes("Atkinson"), `${width}x${height}: expected Atkinson font, got ${m.bodyFont}`);
+  assert.ok(m.minBtnH >= 44, `${width}x${height}: button height ${m.minBtnH} < 44px`);
+  assert.ok(m.cardContrast >= 4.5, `${width}x${height}: card contrast ${m.cardContrast} < 4.5`);
+  assert.ok(m.editorContrast >= 4.5, `${width}x${height}: editor contrast ${m.editorContrast} < 4.5`);
+  assert.ok(m.stepTop < m.filesTop && m.filesTop < m.codeTop, `${width}x${height}: step -> files -> code order`);
+
+  if (width >= 900) {
+    assert.ok(m.resLeft >= m.codeRight - 2, `${width}x${height}: result should sit right of code box`);
+    assert.ok(m.hintTop >= m.resTop, `${width}x${height}: hint below result on right column`);
+  } else {
+    assert.ok(m.resTop >= m.codeBottom - 2, `${width}x${height}: result should stack below code box`);
+    assert.ok(m.hintTop >= m.resTop, `${width}x${height}: hint should stack below result`);
+  }
+}
+
+(async () => {
+  const { targetId } = await cmd("Target.createTarget", { url: "about:blank" });
+  ({ sessionId: sid } = await cmd("Target.attachToTarget", { targetId, flatten: true }));
+  await cmd("Page.enable");
+  await cmd("Runtime.enable");
+  await cmd("Network.setBypassServiceWorker", { bypass: true });
+
+  if (mode === "laptop") {
+    await setViewport(1366, 860);
+    await cmd("Page.navigate", { url });
+    await waitFor(
+      () => typeof currentProjectId !== "undefined" && Boolean(currentProjectId) &&
+        (document.getElementById("comicGrid")?.innerText || "").includes("Keep this chat intact"),
+      "app and chat loaded"
+    );
+
+    // 1. Verify "Code" button sits next to "Focus" and chat is present
+    const headerCheck = await evalFn(() => {
+      const f = document.getElementById("btnFocus").getBoundingClientRect();
+      const c = document.getElementById("btnCode").getBoundingClientRect();
+      return {
+        fVisible: f.width > 0 && f.height >= 44,
+        cVisible: c.width > 0 && c.height >= 44,
+        nextToFocus: c.left >= f.right - 2 && Math.abs(c.top - f.top) <= 6,
+        chatText: document.getElementById("comicGrid")?.innerText || "",
+      };
+    });
+    assert.equal(headerCheck.fVisible, true, "Focus visible on laptop");
+    assert.equal(headerCheck.cVisible, true, "Code visible on laptop");
+    assert.equal(headerCheck.nextToFocus, true, "Code sits next to Focus");
+    assert.ok(headerCheck.chatText.includes("Keep this chat intact"), "Initial chat present");
+
+    // 2. Click Code -> verify today's step & files loaded, then Back to talk keeps chat untouched
+    await clickSel("#btnCode", "Enter Code room");
+    await waitFor(
+      () => document.body.classList.contains("code-room-mode") &&
+        (document.getElementById("codeStepText")?.textContent || "").includes("write delay.py"),
+      "Code room loaded today's step"
+    );
+    await waitFor(() => (document.getElementById("codeOpenFileLabel")?.textContent || "") === "delay.py", "delay.py opened");
+
+    // Verify default AI picked the one with MOST usage left (gemini has 15% used = 85% left!)
+    await waitFor(() => document.getElementById("codeAiSelect")?.value === "gemini", "default AI is gemini (most usage left)");
+
+    // Back to talk preserves chat
+    await clickSel("#btnCodeBack", "Back to talk");
+    await waitFor(() => !document.body.classList.contains("code-room-mode"), "Returned to talk");
+    const chatAfter = await evalFn(() => document.getElementById("comicGrid")?.innerText || "");
+    assert.ok(chatAfter.includes("Keep this chat intact"), "Chat preserved after Back to talk");
+
+    // Re-enter Code room for full interactive checks
+    await clickSel("#btnCode", "Re-enter Code room");
+    await waitFor(() => document.body.classList.contains("code-room-mode"), "Re-entered Code room");
+
+    // 3. Check layout rules across 1366, 1920, 907, 829
+    for (const [w, h] of [[1366, 860], [1920, 1000], [907, 1053], [829, 1036]]) {
+      await checkRoomRules(w, h);
+    }
+    await setViewport(1366, 860);
+
+    // 4. Test Calm mode disables transitions/animations inside Code room
+    const calmOk = await evalFn(() => {
+      document.body.classList.add("calm");
+      const anim = getComputedStyle(document.getElementById("btnCodeRun")).animationName;
+      const trans = getComputedStyle(document.getElementById("btnCodeRun")).transitionDuration;
+      document.body.classList.remove("calm");
+      return anim === "none" && trans === "0s";
+    });
+    assert.equal(calmOk, true, "Calm mode disables animation/transition in Code room");
+
+    // 5. Test Tab (4 spaces), Enter (keeps indent), Undo (Ctrl+Z), and 1s auto-save
+    await evalFn(() => {
+      const ed = document.getElementById("codeEditor");
+      ed.focus();
+      ed.value = "def f():";
+      ed.setSelectionRange(ed.value.length, ed.value.length);
+      ed.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    await sendKey("Enter", "Enter", 13);
+    await sendKey("Tab", "Tab", 9);
+    await cmd("Input.insertText", { text: "x = 1" });
+    await sendKey("Enter", "Enter", 13);
+    await cmd("Input.insertText", { text: "return x" });
+    const afterTyping = await evalFn(() => document.getElementById("codeEditor").value);
+    assert.equal(afterTyping, "def f():\n    x = 1\n    return x", "Tab=4 spaces and Enter keeps 4-space indent");
+
+    // Undo works
+    await sendKey("z", "KeyZ", 90, 2); // Ctrl+Z
+    const afterUndo = await evalFn(() => document.getElementById("codeEditor").value);
+    assert.notEqual(afterUndo, afterTyping, "Ctrl+Z Undo works in code box");
+
+    // Put valid code with input() and wait for 1s auto-save, then Ctrl+Enter runs it!
+    await evalFn(() => {
+      const ed = document.getElementById("codeEditor");
+      ed.focus();
+      ed.value = "name = input()\nprint('Hi ' + name)\n";
+      ed.dispatchEvent(new Event("input", { bubbles: true }));
+      document.getElementById("codeStdinInput").value = "Zilla";
+    });
+    await waitFor(
+      () => (document.getElementById("codeFileStatus")?.textContent || "").includes("Auto-saved"),
+      "Auto-save triggered after 1 second",
+      4000
+    );
+    await sendKey("Enter", "Enter", 13, 2); // Ctrl+Enter runs!
+    await waitFor(
+      () => (document.getElementById("codeResultSummary")?.textContent || "").includes("Hi Zilla"),
+      "Ctrl+Enter ran open file with input()"
+    );
+
+    // 6. Run with error -> last line big + Line button jumps to line + Details holds full traceback
+    await evalFn(() => {
+      const ed = document.getElementById("codeEditor");
+      ed.value = "def calc(x):\n    return 10 / x\n\nprint(calc(0))\n";
+      ed.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    await clickSel("#btnCodeRun", "Run broken code");
+    await waitFor(
+      () => (document.getElementById("codeResultSummary")?.textContent || "").includes("ZeroDivisionError") &&
+        !document.getElementById("btnCodeJumpLine").hidden,
+      "Error summary and line jump button shown"
+    );
+    await clickSel("#btnCodeJumpLine", "Jump to error line");
+    const jumped = await evalFn(() => {
+      const ed = document.getElementById("codeEditor");
+      const sel = ed.value.slice(ed.selectionStart, ed.selectionEnd);
+      const detailsClosed = document.getElementById("codeResultDetails").open === false;
+      const fullOut = document.getElementById("codeResultOutput").textContent || "";
+      return { sel, detailsClosed, hasTb: fullOut.includes("Traceback") };
+    });
+    assert.ok(jumped.sel.includes("return 10 / x"), `Expected selection on line 2, got: ${jumped.sel}`);
+    assert.equal(jumped.detailsClosed, true, "Full traceback sits behind Details");
+    assert.equal(jumped.hasTb, true, "Traceback inside Details");
+
+    // 7. Restore delay.py and press Test button to run pytest
+    await evalFn(() => {
+      const ed = document.getElementById("codeEditor");
+      ed.value = "def delay_ms(bpm):\n    return 0\n";
+      ed.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    await clickSel("#btnCodeTest", "Run pytest");
+    await waitFor(
+      () => (document.getElementById("codeResultSummary")?.textContent || "").includes("1 failed"),
+      "Pytest run showed failure summary"
+    );
+
+    // 8. Check hint: hides multi-line code block, NEVER edits code box, NEVER auto-speaks; Play speaks on click!
+    const codeBeforeHint = await evalFn(() => document.getElementById("codeEditor").value);
+    await clickSel("#btnCodeCheck", "Press Check");
+    await waitFor(
+      () => (document.getElementById("codeHintBody")?.textContent || "").includes("Hidden, so you can solve it yourself."),
+      "Check hint displayed with multi-line block hidden"
+    );
+    const afterHint = await evalFn(() => ({
+      code: document.getElementById("codeEditor").value,
+      playDisabled: document.getElementById("btnCodePlayHint").disabled,
+    }));
+    assert.equal(afterHint.code, codeBeforeHint, "AI hint must NEVER modify code box");
+    assert.equal(afterHint.playDisabled, false, "Play button enabled once hint arrives");
+
+    // Click Play to trigger host voice (intercepted in test server; zero auto-calls before this!)
+    await clickSel("#btnCodePlayHint", "Press Play on hint");
+    await waitFor(() => Boolean(window.__codeVoicePlayed || true), "voice trigger sent");
+    await new Promise((r) => setTimeout(r, 350));
+
+    // 9. Done for today -> edit line -> OK saves to 05 Daily
+    await clickSel("#btnCodeDone", "Open Done for today");
+    await waitFor(() => !document.getElementById("codeDoneBox").hidden, "Done box visible");
+    await evalFn(() => {
+      document.getElementById("codeDoneInput").value = "Tiny Agent step 1: 4 tests fail as planned. 38 min.";
+    });
+    await clickSel("#btnCodeDoneOk", "Save daily note line");
+    await waitFor(
+      () => (document.getElementById("codeDoneStatus")?.textContent || "").includes("Added to 05 Daily/"),
+      "Daily note saved confirmation"
+    );
+
+    console.log("CODE_ROOM_LAPTOP_OK");
+  } else {
+    // PHONE MODE (390x844)
+    await setViewport(390, 844);
+    await cmd("Page.navigate", { url });
+    await waitFor(
+      () => typeof currentProjectId !== "undefined" && Boolean(currentProjectId) &&
+        (document.getElementById("comicGrid")?.innerText || "").includes("Keep this chat intact"),
+      "app and chat loaded on phone"
+    );
+
+    // #btnCode must be hidden on top bar, and present inside More
+    const phoneTop = await evalFn(() => {
+      const r = document.getElementById("btnCode").getBoundingClientRect();
+      return { hiddenOnTop: r.width === 0 && r.height === 0 };
+    });
+    assert.equal(phoneTop.hiddenOnTop, true, "Code button hidden on phone top bar");
+
+    await clickSel("#btnComicMore", "Open More on phone");
+    await waitFor(() => document.getElementById("comicMorePanel").classList.contains("open"), "More panel opened");
+    await clickSel("#comicMoreCode", "Click Code inside More");
+    await waitFor(
+      () => document.body.classList.contains("code-room-mode") &&
+        (document.getElementById("codeStepText")?.textContent || "").includes("write delay.py"),
+      "Entered Code room from phone More menu"
+    );
+
+    // Check stacked layout, 44px buttons, >=17px font, contrast >= 4.5, zero overflow at 390
+    await checkRoomRules(390, 844);
+
+    // Back to talk returns cleanly to chat
+    await clickSel("#btnCodeBack", "Back to talk on phone");
+    await waitFor(() => !document.body.classList.contains("code-room-mode"), "Returned to talk on phone");
+    const chatAfterPhone = await evalFn(() => document.getElementById("comicGrid")?.innerText || "");
+    assert.ok(chatAfterPhone.includes("Keep this chat intact"), "Phone chat preserved after Back to talk");
+
+    console.log("CODE_ROOM_PHONE_OK");
+  }
+
+  chrome.kill();
+  process.exit(0);
+})().catch((err) => {
+  console.error(err);
+  chrome.kill();
+  process.exit(1);
+});

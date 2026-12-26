@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import codecs
+from datetime import date
 import hashlib
 import os
 import re
@@ -67,6 +68,10 @@ class HintCodeInput(BaseModel):
     selected_line_number: int | None = None
     last_result: str = Field(default="", max_length=12000)
     question: str = Field(default="", max_length=2000)
+
+
+class DoneSessionInput(BaseModel):
+    line: str = Field(..., min_length=1, max_length=400)
 
 
 def _parse_host_header(raw_host: str) -> tuple[str, int | None]:
@@ -822,6 +827,45 @@ def pick_agent_most_usage_left(usage_payload: dict[str, Any] | None) -> str:
     return best_agent or "claude"
 
 
+def append_daily_note_line(vault_root: Path, raw_line: str, today: date | None = None) -> dict[str, Any]:
+    """
+    Appends ONE plain-text bullet line to the end of today's note in `05 Daily`.
+    Never modifies any other file in the vault.
+    """
+    clean = re.sub(r"[\r\n]+", " ", str(raw_line or "")).strip()
+    clean = re.sub(r"\s{2,}", " ", clean)
+    clean = re.sub(r"^[-*]+\s+", "", clean).strip()
+    if not clean:
+        raise HTTPException(status_code=400, detail="Write a short one-line summary first.")
+
+    vault_real = Path(os.path.realpath(str(vault_root)))
+    daily_dir = vault_real / "05 Daily"
+    if daily_dir.is_symlink() or not _is_within_real(daily_dir, vault_real):
+        raise HTTPException(status_code=403, detail="05 Daily folder cannot link outside the vault.")
+    daily_dir.mkdir(parents=True, exist_ok=True)
+    daily_dir_real = Path(os.path.realpath(str(daily_dir)))
+
+    day = today or date.today()
+    daily_file = daily_dir_real / f"{day.isoformat()}.md"
+    if daily_file.is_symlink() or not _is_within_real(daily_file, daily_dir_real):
+        raise HTTPException(status_code=403, detail="Daily note cannot link outside 05 Daily.")
+
+    entry = f"- {clean}\n"
+    if daily_file.is_file():
+        existing = daily_file.read_text(encoding="utf-8", errors="replace")
+        sep = "" if (not existing or existing.endswith("\n")) else "\n"
+        daily_file.write_text(existing + sep + entry, encoding="utf-8")
+    else:
+        daily_file.write_text(f"# {day.isoformat()}\n\n{entry}", encoding="utf-8")
+
+    return {
+        "ok": True,
+        "daily_file": str(daily_file),
+        "daily_name": daily_file.name,
+        "line": clean,
+    }
+
+
 def register_code_room_routes(
     app: FastAPI,
     *,
@@ -1021,6 +1065,11 @@ def register_code_room_routes(
             "redacted": redacted,
             "model": res.model or model,
         }
+
+    @app.post("/api/code/done")
+    def code_room_done(request: Request, body: DoneSessionInput) -> dict[str, Any]:
+        require_code_room_request(request, token)
+        return append_daily_note_line(vault_root, body.line)
 
     return {
         "token": token,

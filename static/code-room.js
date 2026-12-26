@@ -381,6 +381,86 @@
       }
     }
 
+    function buildDefaultDoneLine() {
+      const project = (state.stepInfo && state.stepInfo.project_name) || "Code practice";
+      const stepNum = state.stepInfo && state.stepInfo.step_number;
+      const prefix = stepNum ? `${project} step ${stepNum}` : project;
+      const mins = Math.max(1, Math.round((Date.now() - (state.enteredAt || Date.now())) / 60000));
+      let outcome = state.openFile ? `worked on ${state.openFile}` : "practised Python";
+      if (state.lastResult) {
+        if (state.lastResult.pytest_summary) {
+          const mFail = state.lastResult.pytest_summary.match(/(\d+)\s+failed/i);
+          const mPass = state.lastResult.pytest_summary.match(/(\d+)\s+passed/i);
+          if (mFail && mPass) outcome = `${mPass[1]} tests pass, ${mFail[1]} fail`;
+          else if (mFail) outcome = `${mFail[1]} tests fail`;
+          else if (mPass) outcome = `${mPass[1]} tests pass`;
+        } else if (state.lastResult.summary_line) {
+          outcome = String(state.lastResult.summary_line).replace(/[.]+$/, "");
+        }
+      }
+      return `${prefix}: ${outcome}. ${mins} min.`;
+    }
+
+    function openDoneBox() {
+      const box = state.nodes.doneBox;
+      if (!box) return;
+      box.replaceChildren();
+      box.append(makeNode("span", { className: "cr-label" }, "Save to today's daily note (05 Daily)"));
+      const row = makeNode("div", { className: "cr-row" });
+      const input = makeNode("input", {
+        id: "codeDoneInput",
+        type: "text",
+        className: "cr-input cr-row-grow",
+        "aria-label": "Session summary line",
+      });
+      input.value = buildDefaultDoneLine();
+      const btnOk = makeNode("button", { id: "btnCodeDoneOk", type: "button", className: "cr-btn primary" }, "OK, save line");
+      const btnCancel = makeNode("button", { id: "btnCodeDoneCancel", type: "button", className: "cr-btn" }, "Cancel");
+      row.append(input, btnOk, btnCancel);
+      const status = makeNode("div", { id: "codeDoneStatus", className: "cr-status-line", role: "status" }, "");
+      box.append(row, status);
+      box.hidden = false;
+
+      btnCancel.addEventListener("click", () => {
+        box.hidden = true;
+      });
+      const submitDone = async () => {
+        const line = input.value.trim();
+        if (!line) {
+          status.textContent = "Write a short line first.";
+          return;
+        }
+        btnOk.disabled = true;
+        status.textContent = "Saving…";
+        try {
+          const res = await fetch("/api/code/done", {
+            method: "POST",
+            headers: codeHeaders(),
+            body: JSON.stringify({ line }),
+          });
+          const data = await res.json().catch(() => ({}));
+          if (!res.ok || !data.ok) {
+            status.textContent = data.detail || "Could not save daily note.";
+            btnOk.disabled = false;
+            return;
+          }
+          status.textContent = `Added to 05 Daily/${data.daily_name}.`;
+          btnOk.disabled = false;
+        } catch {
+          status.textContent = "Could not reach SplitDeck to save daily note.";
+          btnOk.disabled = false;
+        }
+      };
+      btnOk.addEventListener("click", submitDone);
+      input.addEventListener("keydown", (ev) => {
+        if (ev.key === "Enter") {
+          ev.preventDefault();
+          submitDone();
+        }
+      });
+      try { input.focus(); } catch { /* ignore */ }
+    }
+
     function playHintWithHostVoice() {
       if (!state.lastHintText) return;
       if (ctx && typeof ctx.isVoiceSpeaking === "function" && ctx.isVoiceSpeaking()) {
@@ -839,6 +919,7 @@
       };
 
       btnBack.addEventListener("click", () => leave());
+      btnDone.addEventListener("click", () => openDoneBox());
       btnChangeNote.addEventListener("click", () => {
         notePickerRow.hidden = !notePickerRow.hidden;
       });

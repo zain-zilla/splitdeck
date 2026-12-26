@@ -499,4 +499,214 @@ def test_step4_hints_no_tools_multiline_redaction_and_best_usage(tmp_path: Path)
     assert red_t is True and HIDDEN_SOLUTION_MSG in out_t
 
 
+def test_step5_done_appends_only_daily_note(tmp_path: Path):
+    from datetime import date
+
+    client, headers, vault, _, tiny_note, other_note = _make_code_client(tmp_path)
+    tiny_before = tiny_note.read_bytes()
+    other_before = other_note.read_bytes()
+
+    today_str = date.today().isoformat()
+    daily_file = vault / "05 Daily" / f"{today_str}.md"
+    daily_file.write_text(f"# {today_str}\n\n- Morning coffee\n", encoding="utf-8")
+
+    # Safety check: strange origin and bad token rejected on /api/code/done
+    assert client.post(
+        "/api/code/done",
+        headers={"Origin": "https://evil.example", "X-SplitDeck-Code-Token": headers["X-SplitDeck-Code-Token"]},
+        json={"line": "Should fail"},
+    ).status_code == 403
+    assert client.post(
+        "/api/code/done",
+        headers={"Origin": "http://127.0.0.1:8766", "X-SplitDeck-Code-Token": "wrong"},
+        json={"line": "Should fail"},
+    ).status_code == 403
+
+    r_done = client.post(
+        "/api/code/done",
+        headers=headers,
+        json={"line": "Tiny Agent step 1: 4 tests fail as planned. 38 min."},
+    )
+    assert r_done.status_code == 200
+    d = r_done.json()
+    assert d["ok"] is True
+    assert d["daily_name"] == f"{today_str}.md"
+
+    text = daily_file.read_text(encoding="utf-8")
+    assert text.endswith("- Morning coffee\n- Tiny Agent step 1: 4 tests fail as planned. 38 min.\n")
+    # Nothing else in the vault changed
+    assert tiny_note.read_bytes() == tiny_before
+    assert other_note.read_bytes() == other_before
+
+
+def _find_browser() -> str | None:
+    import shutil
+    for p in [
+        shutil.which("google-chrome"),
+        shutil.which("chrome"),
+        "C:/Program Files/Google/Chrome/Application/chrome.exe",
+        "C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe",
+    ]:
+        if p and Path(p).exists():
+            return p
+    return None
+
+
+def _run_code_room_browser_test(tmp_path: Path, mode: str) -> None:
+    import base64
+    import json
+    import shutil
+    import socket
+    import subprocess
+    import threading
+    import time
+    from datetime import date
+
+    import pytest
+    import uvicorn
+
+    from app.adapters import AdapterRegistry, AdapterResult
+    from app.runners import CliAgentRunner
+
+    browser = _find_browser()
+    if shutil.which("node") is None or browser is None:
+        pytest.skip("Node or Chrome/Edge not installed")
+
+    vault = tmp_path / "vault"
+    (vault / "02 Projects").mkdir(parents=True)
+    (vault / "05 Daily").mkdir(parents=True)
+    tiny_note = vault / "02 Projects" / "Tiny Agent.md"
+    tiny_content = (
+        "# Tiny Agent\n\n## Steps (one session each)\n"
+        "- [ ] **1. The target:** write delay.py (broken) and test_delay.py (4 tests).\n"
+    )
+    tiny_note.write_text(tiny_content, encoding="utf-8")
+
+    practice = tmp_path / "practice"
+    practice.mkdir()
+    (practice / "delay.py").write_text("def delay_ms(bpm):\n    return 0\n", encoding="utf-8")
+    (practice / "test_delay.py").write_text(
+        "from delay import delay_ms\n"
+        "def test_quarter():\n"
+        "    assert delay_ms(120) == 500\n",
+        encoding="utf-8",
+    )
+
+    db = Database(tmp_path / "code_browser.db")
+    proj_dir = tmp_path / "chat_proj"
+    proj_dir.mkdir()
+    proj = db.create_project("Studio", str(proj_dir), [], "Music practice")
+    db.add_message(proj["id"], "zilla", "Keep this chat intact", "chat")
+    db.add_message(proj["id"], "claude", "Keep this chat intact while you practise Python.", "chat")
+
+    class PretendAdapter:
+        def __init__(self, name: str):
+            self.name = name
+            self.is_fake = False
+
+        def send(self, **request):
+            return AdapterResult(
+                ok=True,
+                text=(
+                    "This works:\nYour code structure is clear.\n\n"
+                    "Look here:\nLine 2 divides by zero.\n\n"
+                    "Try this:\nCheck the input before dividing.\n"
+                    "```python\ndef safe(x):\n    return 1\n```"
+                ),
+                model=f"pretend-{self.name}",
+            )
+
+    class FakeUsage:
+        def get_gemini_limits(self):
+            return {"available": True, "source": "fake", "windows": [{"label": "5h", "percent": 15, "resets_at": None}]}
+
+        def get_gpt_limits(self):
+            return {"available": True, "source": "fake", "windows": [{"label": "5h", "percent": 50, "resets_at": None}]}
+
+    voice_calls: list[dict] = []
+    env_file = tmp_path / ".env"
+    env_file.write_text("ELEVENLABS_API_KEY=sk_fake_test_only_123456\n", encoding="utf-8")
+    mp3_b64 = base64.b64encode((bytes([0xFF, 0xFB, 0x90, 0x64]) + bytes(413)) * 8).decode("ascii")
+
+    class FakeVoiceResp:
+        def __init__(self, payload: bytes):
+            self._data = payload
+            self._done = False
+
+        def read1(self, _n: int = 16384) -> bytes:
+            if self._done:
+                return b""
+            self._done = True
+            return self._data
+
+        def read(self, n: int = 16384) -> bytes:
+            return self.read1(n)
+
+        def close(self) -> None:
+            pass
+
+    def fake_voice_opener(req, timeout=25.0):
+        body = json.loads(req.data.decode("utf-8"))
+        voice_calls.append(body)
+        line = (json.dumps({"audio_base64": mp3_b64, "alignment": None}) + "\n").encode("utf-8")
+        return FakeVoiceResp(line)
+
+    registry = AdapterRegistry(adapters={ag: PretendAdapter(ag) for ag in ("claude", "gemini", "gpt")})
+    app = create_app(
+        db=db,
+        runner=CliAgentRunner(registry=registry),
+        usage_provider=FakeUsage(),
+        gpt_mode="codex",
+        env_path=env_file,
+        voice_opener=fake_voice_opener,
+        code_room_config={
+            "vault_root": str(vault),
+            "default_note": str(tiny_note),
+            "default_folder": str(practice),
+        },
+    )
+
+    server = uvicorn.Server(uvicorn.Config(app, log_level="error"))
+    with socket.socket() as sock:
+        sock.bind(("127.0.0.1", 0))
+        port = sock.getsockname()[1]
+        url = f"http://127.0.0.1:{port}"
+        thread = threading.Thread(target=server.run, kwargs={"sockets": [sock]}, daemon=True)
+        thread.start()
+        try:
+            deadline = time.time() + 10
+            while not server.started and time.time() < deadline:
+                time.sleep(0.02)
+            assert server.started
+            script = Path(__file__).parent / "test_code_room_browser.js"
+            res = subprocess.run(
+                ["node", str(script), browser, str(tmp_path / f"prof_{mode}"), url, mode],
+                capture_output=True,
+                text=True,
+                timeout=90,
+            )
+            if res.returncode != 0:
+                pytest.fail(f"test_code_room_browser.js ({mode}) failed:\nSTDOUT:\n{res.stdout}\nSTDERR:\n{res.stderr}")
+        finally:
+            server.should_exit = True
+            thread.join(timeout=5)
+
+    if mode == "laptop":
+        # Verify Play button called voice ONCE (only when pressed, never automatically)
+        assert len(voice_calls) == 1
+        # Verify daily note updated and Tiny Agent.md untouched
+        daily_file = vault / "05 Daily" / f"{date.today().isoformat()}.md"
+        assert "Tiny Agent step 1: 4 tests fail as planned. 38 min." in daily_file.read_text(encoding="utf-8")
+        assert tiny_note.read_text(encoding="utf-8") == tiny_content
+
+
+def test_code_room_browser_laptop(tmp_path: Path):
+    _run_code_room_browser_test(tmp_path, "laptop")
+
+
+def test_code_room_browser_phone(tmp_path: Path):
+    _run_code_room_browser_test(tmp_path, "phone")
+
+
+
 
