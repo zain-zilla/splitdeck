@@ -97,7 +97,7 @@
    * Rule 5: Short first — 1 to 2 sentences, 160 chars at most, cut cleanly at sentence or word end,
    * without code blocks or tables, and with zero extra AI calls.
    */
-  const caution = /\b(?:emergency (?:help|care|services|treatment)|urgent (?:care|help|medical attention)|call (?:a |your |the )?doctor|call (?:911|112|999)|danger(?:ous)?|live wires?|electric shock|(?:los(?:e|ing|s)|lost|erase|delete|wipe|destroy)\b[^.!?\n]{0,55}\b(?:money|funds|savings|data|files?|folder)|(?:money|data|file) loss)\b/i;
+  const caution = /\b(?:emergency (?:help|care|services|treatment)|urgent (?:care|help|medical attention)|(?:seek|get) medical (?:help|care|attention|advice)|(?:go|get|head|rush) to (?:the |a |an )?(?:er|a&e|emergency room|hospital)|(?:call|see|visit|contact|ask) (?:a |your |the )?(?:doctor|physician|gp|pharmacist|dentist|vet|nurse)|call (?:911|112|999)|(?:stop|do not|don['’]t|never) (?:taking|take) (?:the |this |that |your |any )?(?:pills?|meds?|medications?|medicines?|tablets?|capsules?|drugs?|supplements?)|(?:do not|don['’]t|never) (?:eat|drink|swallow|ingest)|danger(?:ous)?|live wires?|electric shock|(?:los(?:e|ing|s)|lost|erase|delete|wipe|destroy)\b[^.!?\n]{0,55}\b(?:money|funds|savings|data|files?|folder)|(?:money|data|file) loss)\b/i;
   function warningLines(raw) {
     return String(raw || "").split(/(?<=[.!?])\s+|\n+/).map(s => s.trim())
       .filter(s => /\bNOT\s+SAFE\b/.test(s) ||
