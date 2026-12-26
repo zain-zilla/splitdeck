@@ -8,6 +8,7 @@ const chrome = spawn(
   browser,
   [
     "--headless=new",
+    "--disable-gpu",
     "--mute-audio",
     "--remote-debugging-pipe",
     "--no-first-run",
@@ -997,6 +998,15 @@ async function main() {
     focusController.leave({restoreFocus:false});
   });
   await checkLook("punk", errors);
+  await evaluate(() => {
+    const grid = el("comicGrid");
+    const paper = grid.querySelector(".comic-paper");
+    if (!getComputedStyle(paper).filter.includes("rough") || !paper.children[1].getAttribute("d").startsWith("M8 ") ||
+        !grid.querySelector(".comic-host-img").src.endsWith("/punk_host.webp") ||
+        !grid.querySelector(".comic-art image").getAttribute("href").includes("shell_punk2") ||
+        !getComputedStyle(grid.querySelector(".comic-tag-picker")).fontFamily.includes("Permanent Marker") ||
+        !getComputedStyle(grid.querySelector(".comic-say")).fontFamily.includes("Atkinson")) throw Error("Punk artwork");
+  });
   if (errors.length) throw Error(errors.join("; "));
   console.log("Comic View Chrome tests passed across all 6 sizes (390x660, 390x844, 829x1036, 907x1053, 1280x860, 1920x1000)");
 }

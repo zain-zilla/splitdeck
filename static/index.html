@@ -1616,6 +1616,7 @@
       .energy-overlay { top: 64px; right: 20px; left: auto; width: 416px; max-height: calc(100% - 76px); }
     }
   </style>
+  <link rel="stylesheet" href="/static/violet.css" />
 </head>
 <body class="comic-theme-alien view-comic" data-paper="dark">
   <script>
@@ -1625,6 +1626,17 @@
         document.body.classList.replace("comic-theme-alien", "comic-theme-punk");
     } catch {}
   </script>
+  <svg width="0" height="0" aria-hidden="true" style="position:absolute;pointer-events:none">
+    <defs>
+      <filter id="rough" x="-25%" y="-35%" width="150%" height="170%">
+        <feTurbulence type="fractalNoise" baseFrequency=".055" numOctaves="3" result="grain"/>
+        <feDisplacementMap in="SourceGraphic" in2="grain" scale="7" xChannelSelector="R" yChannelSelector="G"/>
+      </filter>
+      <pattern id="punkDots" width="9" height="9" patternUnits="userSpaceOnUse" patternTransform="rotate(28)">
+        <circle cx="4.5" cy="4.5" r="2" fill="var(--punk-line)"/>
+      </pattern>
+    </defs>
+  </svg>
   <script>
     (function () {
       try {
