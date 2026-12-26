@@ -224,7 +224,36 @@
     return parts.join("");
   }
 
+  function appendDetails(container, text) {
+    if (!text) return;
+    const details = document.createElement("details");
+    const title = document.createElement("summary");
+    title.textContent = "Details";
+    details.append(title, document.createTextNode(text));
+    container.append(details);
+  }
+
+  function appendSources(parent, sources, ms) {
+    if (!sources) return;
+    const row = document.createElement("div");
+    row.className = "web-sources";
+    for (const {url, site} of sources.slice(0, 3)) {
+      const link = document.createElement("a");
+      link.href = url;
+      link.target = "_blank";
+      link.rel = "noopener noreferrer";
+      link.textContent = site;
+      link.onclick = e => e.stopPropagation();
+      row.append(link);
+    }
+    if (!row.childElementCount) row.append("No sources given");
+    if (ms != null) row.append(" · " + (ms / 1000).toFixed(1) + "s");
+    parent.append(row);
+  }
+
   const api = {
+    appendSources,
+    appendDetails,
     renderFormattedText: renderFormattedText,
     stripMissingPrefix: stripMissingPrefix,
   };

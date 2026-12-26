@@ -374,3 +374,24 @@ setTimeout(()=>process.exit(),8000);
     finally:
         unrelated.terminate()
         unrelated.wait(timeout=3)
+
+
+def test_codex_json_failure_beats_warning_and_wraps_details(tmp_path):
+    from app.adapters import CodexAdapter
+    from app.usage import chat_failure
+
+    event = {"type": "turn.failed", "error": {"message": "Usage limit reached. Try again at 10:49."}}
+    proc = MagicMock(returncode=1, stderr="WARNING: " + "approval " * 80, stdout=json.dumps(event))
+    with patch("app.adapters.shutil.which", return_value="codex"), patch("app.adapters.subprocess.run", return_value=proc):
+        result = CodexAdapter().send("News?", "chat", "read-only", work_dir=str(tmp_path))
+    assert "WARNING" not in result.error
+    assert chat_failure("gpt", result.error) == "GPT is out of usage. Back at 10:49."
+    assert chat_failure("gpt", "usage limit") == "GPT is out of usage."
+    assert "connection" in chat_failure("gpt", "network failure")
+    assert "sign in" in chat_failure("gpt", "login required")
+    db = Database(tmp_path / "errors.db")
+    pid = db.create_project("Limit", str(tmp_path), [], "Chat")["id"]
+    db.add_message(pid, "system", "GPT did not answer (chat): " + result.error, kind="error")
+    msg = TestClient(create_app(db=db)).get(f"/api/projects/{pid}").json()["messages"][-1]
+    assert msg["content"] == "GPT is out of usage. Back at 10:49."
+    assert "codex exit" in msg["details"]

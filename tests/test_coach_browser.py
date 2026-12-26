@@ -126,7 +126,7 @@ def test_coach_voice_browser_end_to_end(tmp_path: Path) -> None:
     claude_msg = db.add_message(
         pid,
         "claude",
-        "Line 12 is missing a closing bracket, and estimated run cost is $42. Fix line 12 before merging.\nNOT SAFE",
+        "Line 12 is missing a closing bracket, and estimated run cost is $42. Fix line 12 before merging. You could lose your data.\nNOT SAFE",
         kind="review_build",
         model="claude-sonnet-4-5",
         strength="medium",

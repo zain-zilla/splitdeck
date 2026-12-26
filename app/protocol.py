@@ -411,7 +411,7 @@ def _build_role_rules(
 
 def _history_messages(all_messages: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """Filters out stopped/incomplete or transient error notices so they are never treated as finished answers."""
-    return [m for m in all_messages if m.get("kind") not in ("stopped", "speaker_error")]
+    return [m for m in all_messages if m.get("model") != "web-recap" and m.get("kind") not in ("stopped", "speaker_error", "web")]
 
 
 def build_recap_prompt(

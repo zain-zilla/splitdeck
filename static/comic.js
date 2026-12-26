@@ -97,7 +97,45 @@
    * Rule 5: Short first — 1 to 2 sentences, 160 chars at most, cut cleanly at sentence or word end,
    * without code blocks or tables, and with zero extra AI calls.
    */
+  const caution = /\b(?:emergency (?:help|care|services|treatment)|urgent (?:care|help|medical attention)|(?:seek|get) medical (?:help|care|attention|advice)|(?:go|get|head|rush) to (?:the |a |an )?(?:er|a&e|emergency room|hospital)|(?:call|see|visit|contact|ask) (?:a |your |the )?(?:doctor|physician|gp|pharmacist|dentist|vet|nurse)|call (?:911|112|999)|(?:stop|do not|don['’]t|never) (?:taking|take) (?:the |this |that |your |any )?(?:pills?|meds?|medications?|medicines?|tablets?|capsules?|drugs?|supplements?)|(?:do not|don['’]t|never) (?:eat|drink|swallow|ingest)|danger(?:ous)?|live wires?|electric shock|(?:los(?:e|ing|s)|lost|erase|delete|wipe|destroy)\b[^.!?\n]{0,55}\b(?:money|funds|savings|data|files?|folder)|(?:money|data|file) loss)\b/i;
+  function warningLines(raw) {
+    return String(raw || "").split(/(?<=[.!?])\s+|\n+/).map(s => s.trim())
+      .filter(s => /\bNOT\s+SAFE\b/.test(s) ||
+        (!s.startsWith("#") && !/:[* ]*$/.test(s) && caution.test(s)));
+  }
+  const hasWarning = text => warningLines(text).length > 0;
+
+  function includeWarnings(short, raw) {
+    if (!hasWarning(raw)) return short;
+    const {text} = stripCodeAndTables(raw);
+    const missing = [...new Set(warningLines(raw).map(line => stripCodeAndTables(line).text))]
+      .filter(line => line && text.includes(line) && !short.preview.includes(line));
+    let fenced = false;
+    const hidden = missing.length > 2 || raw.split(/\r?\n/).some(line => {
+      if (line.trimStart().startsWith("\x60\x60\x60")) fenced = !fenced;
+      return hasWarning(line) && (fenced || !stripCodeAndTables(line).text);
+    });
+    if (!missing.length && !hidden) return short;
+    const lead = short.preview.startsWith("NOT SAFE.") ? "NOT SAFE." : "";
+    const rest = [...missing.slice(0, 2), short.preview.slice(lead.length).trim()].filter(Boolean).join(" ");
+    return {...short, lead, rest, preview: (lead + " " + rest).trim(), truncated: true, hidden};
+  }
+
+  function skipSearchIntro(raw) {
+    const text = String(raw || "").trim();
+    const label = text.match(/^(?:Unverified|News date not confirmed)\.\s+/)?.[0] || "";
+    const intro = text.slice(label.length).match(/^(?:web search (?:worked|is available)|i (?:have (?:live )?web (?:search|access)|can (?:now )?search)|i(?:['’]ll| will) (?:check|look|search))[^!?\n]*?(?:\.{1,3}|[!?…])(?:\s+|$)/i);
+    return intro && !hasWarning(intro[0]) ? label + text.slice(label.length + intro[0].length).trim() || text : text;
+  }
+
   function makeShortPreview(rawText, maxChars = 160) {
+    const answer = skipSearchIntro(rawText);
+    const result = includeWarnings(shortText(answer, maxChars), answer);
+    if (answer !== rawText) result.truncated = true;
+    return result;
+  }
+
+  function shortText(rawText, maxChars) {
     const raw = String(rawText || "").trim();
     if (!raw) {
       return { preview: "", lead: "", rest: "", truncated: false, isCodeOnly: false };
@@ -136,7 +174,7 @@
   }
 
   function hostPreview(summary, verdict = "") {
-    const {text, removedBlock} = stripCodeAndTables(summary);
+    const {text, removedBlock} = stripCodeAndTables(skipSearchIntro(summary));
     const legacy = text.match(/\bwhat you need to do\b\s*:?\s*(.+)$/i);
     // A restored warning is a verdict (uppercase NOT SAFE only), not ordinary prose like "not safe".
     const warning = /\bNOT\s+SAFE\b/;
@@ -145,6 +183,9 @@
     const ends = sentenceEnds(talk, Infinity);
     if (ends.at(-1) !== talk.length) ends.push(talk.length);
     const sentences = ends.map((end, i) => talk.slice(ends[i-1] || 0, end).trim());
+    if (text.length <= 220 && /gave (sources|none)\./.test(text) && !legacy && !verdict && !unsafe) {
+      return {preview:text, lead:"", rest:text, truncated:removedBlock};
+    }
     const last = sentences.pop();
     const intro = sentences.slice(0, 2).join(" ");
     function fit(prefix) {
@@ -161,8 +202,8 @@
       preview = fit(prefix);
     }
     const lead = prefix.trim() || preview.slice(0, sentenceEnds(preview)[0] || 0);
-    return {preview, lead, rest:preview.slice(lead.length).trim(), truncated:removedBlock || !!legacy ||
-      preview !== prefix + text};
+    return includeWarnings({preview, lead, rest:preview.slice(lead.length).trim(), truncated:removedBlock || !!legacy ||
+      preview !== prefix + text}, summary);
   }
 
   function createEmptyLiveTurn() {
@@ -246,7 +287,7 @@
       } else if (m.kind === "gate_verdict") {
         current.gateVerdict = m;
       } else if (m.kind === "error") {
-        const failedAg = FIXED_AI_ORDER.includes(m.sender) ? m.sender : detectErrorAgent(m.content);
+        const failedAg = m.error_agent || (FIXED_AI_ORDER.includes(m.sender) ? m.sender : detectErrorAgent(m.content));
         if (failedAg && FIXED_AI_ORDER.includes(failedAg)) {
           current.errors[failedAg] = m;
           current.replies.push({ ...m, sender: failedAg });
@@ -304,7 +345,7 @@
             id: `think-${ag}`,
             sender: ag,
             kind: "thinking",
-            content: `${SEAT_NAMES[ag]} is thinking…`,
+            content: liveTurn.web ? "Searching the web..." : `${SEAT_NAMES[ag]} is thinking…`,
             model: "",
             strength: "",
             thinking: true,
@@ -349,7 +390,10 @@
     const summary = round.speakerSummary;
     const gate = round.gateVerdict?.content?.replace(/^MERGE GATE:\s*/i, "") || "";
     const notices = round.notices.map(m => m.content).filter(Boolean);
-    const solo = seats.length === 1 && !summary && !round.speakerThinking &&
+    const refused = round.replies.some(m => m.kind === "chat" && !m.streaming &&
+      /(?:can(?:not|['’]t)|couldn['’]t|don['’]t|do not|no|without|unable to|lack)\b[^.!?\n]{0,70}\b(?:web|internet|brows(?:e|ing)|live (?:search|access|news|updates))\b|\b(?:web|internet|browsing)[^.!?\n]{0,30}\b(?:unavailable|disabled|not available)/i.test(m.content));
+    const retryQuestion = refused && round.userMessage?.content;
+    const solo = !retryQuestion && seats.length === 1 && !summary && !round.speakerThinking &&
       !round.speakerError && !gate && !notices.length;
     const panels = seats.map(seat => {
       const entries = round.replies.flatMap((msg, order) => {
@@ -361,6 +405,7 @@
           messageId: typeof msg.id === "number" ? msg.id : null,
           title: phase ? SEAT_NAMES[seat] + " · " + phase : SEAT_NAMES[seat],
           kind,
+          sources: msg.sources, details: msg.details,
           fullText: cleanChatText(kind, msg.content, Boolean(msg.streaming)),
           model: msg.model || "",
           strength: msg.strength || "",
@@ -406,7 +451,8 @@
     panels.push({
       seat: "host", title: summary ? "Host summary" : "Host", kind,
       messageId: typeof summary?.id === "number" ? summary.id : null,
-      summary: summary?.content, verdict,
+      retryQuestion, retryTarget: seats.length === 1 ? seats[0] : seats.length === 2 ? "both" : "all",
+      summary: summary?.content, verdict, details: round.speakerError?.details,
       fullText: parts.join("\n\n"), model: summary?.model || "", strength: summary?.strength || "",
       solo: !seats.length,
       thinking: Boolean(round.speakerThinking && parts.length === 1),
@@ -869,12 +915,16 @@
         (ctx.shouldUseStill() ? avatar.dataset.still : avatar.dataset.anim);
       if (avatar.getAttribute("src") !== src) avatar.src = src;
 
-      if (!old || old.fullText !== panel.fullText || old.thinking !== panel.thinking) {
+      if (!old || old.fullText !== panel.fullText || old.thinking !== panel.thinking ||
+          old.messageId !== panel.messageId || old.kind !== panel.kind) {
         const preview = panel.thinking
           ? { preview: panel.fullText, lead: panel.fullText, rest: "", truncated: false }
           : panel.summary ? hostPreview(panel.summary, panel.verdict) : makeShortPreview(panel.fullText);
         if (panel.summary && stripCodeAndTables(panel.fullText).text !== preview.preview) preview.truncated = true;
         if (refs.preview?.preview !== preview.preview) setSayContent(say, preview);
+        refs.bubble.querySelector(".web-sources")?.remove();
+        SplitDeckFormat.appendSources(refs.bubble, panel.sources, panel.totalMs);
+        if (panel.sources) refs.bubble.append(actions);
         refs.preview = preview;
       }
 
@@ -882,14 +932,14 @@
       const ai = panel.seat !== "host";
       const showWhereWasI = !ai && isLastMessageOlderThan3Hours(ctx.getState()?.messages);
       const controls = JSON.stringify([
-        panel.title, panel.kind, panel.streaming, panel.thinking, panel.isFake,
+        panel.retryQuestion, Boolean(refs.preview.hidden), Boolean(panel.details), panel.title, panel.kind, panel.streaming, panel.thinking, panel.isFake,
         panel.entries?.length, Boolean(panel.fullText), panel.needsSummariseButton,
         panel.needsSummariseButton && ctx.isBusy(), showWhereWasI,
         ai && ctx.getSeatTagMeta(panel.seat, panel), ai && ctx.getUsagePercent(panel.seat),
         ai && panel.kind === "error" && ctx.hasModelOverride(panel.seat),
       ]);
       if (refs.controls === controls) {
-        if (refs.readAll && refs.readAll.hidden === refs.preview.truncated) refs.readAll.hidden = !refs.preview.truncated;
+        if (refs.readAll && refs.readAll.hidden === Boolean(refs.preview.truncated || panel.details)) refs.readAll.hidden = !(refs.preview.truncated || panel.details);
         return;
       }
       refs.controls = controls;
@@ -903,13 +953,29 @@
         btnAll.className = "comic-btn";
         btnAll.dataset.readAll = panel.seat;
         refs.readAll = btnAll;
-        btnAll.hidden = !refs.preview.truncated;
-        btnAll.textContent = "Read all";
+        btnAll.hidden = !(refs.preview.truncated || panel.details);
+        if (refs.preview.hidden) btnAll.style.whiteSpace = "normal";
+        btnAll.textContent = panel.details ? "Details" : refs.preview.hidden ? "Important warning inside. Read all" : "Read all";
         btnAll.onclick = (ev) => {
           ev.stopPropagation();
           openReader(refs.index, article);
+          const detail = $("comicReaderBody").querySelector("details");
+          if (detail) detail.open = true;
         };
         actions.appendChild(btnAll);
+      }
+
+      if (panel.retryQuestion) {
+        const retry = document.createElement("button");
+        retry.type = "button";
+        retry.className = "comic-btn";
+        retry.style.whiteSpace = "normal";
+        retry.textContent = "Search the web for this";
+        retry.onclick = event => {
+          event.stopPropagation();
+          ctx.searchAgain(refs.panel.retryQuestion, refs.panel.retryTarget);
+        };
+        actions.appendChild(retry);
       }
 
       if (panel.needsSummariseButton) {
@@ -970,7 +1036,7 @@
         btnPlay.setAttribute("aria-label", `Play ${panel.title} answer aloud`);
         btnPlay.onclick = (ev) => {
           ev.stopPropagation();
-          ctx.speakText(refs.panel.summary ? refs.preview.preview : refs.panel.fullText, { manual: true, targetEl: refs.say });
+          ctx.speakText(refs.panel.summary || hasWarning(refs.panel.fullText) ? refs.preview.preview : refs.panel.fullText, { manual: true, targetEl: refs.say });
         };
         btnPlay.textContent = "▶";
         btnPlay.classList.add("comic-panel-play");
@@ -1411,7 +1477,7 @@
       state.readerIndex = state.readerSeatIndex;
       state.readerNavigation = navigation;
       state.readerEntries = panels;
-      if (!same || previous.fullText !== panel.fullText || previous.streaming !== panel.streaming) {
+      if (!same || previous.fullText !== panel.fullText || previous.details !== panel.details || previous.streaming !== panel.streaming) {
         if (same && previous.streaming && panel.streaming && panel.fullText.startsWith(previous.fullText)) {
           const added = panel.fullText.slice(previous.fullText.length);
           if (bodyEl.lastChild?.nodeType === Node.TEXT_NODE) bodyEl.lastChild.appendData(added);
@@ -1419,6 +1485,8 @@
         } else {
           const top = same ? bodyEl.scrollTop : 0;
           ctx.renderSafeBody(bodyEl, panel.fullText, panel.streaming);
+          SplitDeckFormat.appendDetails(bodyEl, panel.details);
+          SplitDeckFormat.appendSources(bodyEl, panel.sources, panel.totalMs);
           bodyEl.scrollTop = top;
         }
       }
@@ -1679,6 +1747,7 @@
         state.pinnedToLatest = true;
         renderComicPage();
       } else if (ev.type === "thinking" && Array.isArray(ev.agents)) {
+        lt.web = Boolean(ev.web);
         lt.agents = ev.agents.slice();
         for (const ag of ev.agents) lt.thinking.add(ag);
         renderComicPage();
@@ -1824,7 +1893,10 @@
       if (moreTools) {
         moreTools.onchange = () => {
           const chk = $("chkUseTools");
-          if (chk) chk.checked = moreTools.checked;
+          if (chk) {
+            chk.checked = moreTools.checked;
+            chk.dispatchEvent(new Event("change"));
+          }
         };
       }
 
@@ -1880,6 +1952,7 @@
 
   return {
     FIXED_AI_ORDER,
+    hasWarning,
     makeShortPreview,
     hostPreview,
     groupMessagesIntoRounds,

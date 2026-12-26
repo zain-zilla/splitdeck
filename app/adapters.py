@@ -5,6 +5,7 @@ from contextvars import ContextVar
 from app.win_job import TurnTree, reap_process_tree
 import inspect
 import json
+import re
 import os
 import shutil
 import subprocess
@@ -251,6 +252,10 @@ class GuardedAdapter:
             "extra_dirs": extra_dirs,
             "timeout_sec": timeout_sec,
         }
+        if role in ("web", "web_context"):
+            if self.is_fake and role == "web":
+                return AdapterResult(ok=False, text="", model=model, error="GPT can't search here")
+            kwargs.update(mode="read-only", work_dir="", session_id="", extra_dirs=[], timeout_sec=min(90, timeout_sec))
         target_fn = getattr(self.inner.send, "_mock_wraps", None) or self.inner.send
         try:
             sig = inspect.signature(target_fn)
@@ -287,7 +292,7 @@ class ClaudeAdapter:
             return AdapterResult(ok=False, text="", model=model, strength=effort, error="claude CLI not found on PATH")
 
         allow_edits = mode == "write"
-        perm = "acceptEdits" if allow_edits else "plan"
+        perm = "dontAsk" if role in ("web", "web_context") else "acceptEdits" if allow_edits else "plan"
         cmd = [
             exe,
             "-p",
@@ -302,6 +307,10 @@ class ClaudeAdapter:
             cmd.extend(["--model", model])
         if effort:
             cmd.extend(["--effort", effort])
+        if role in ("web", "web_context"):
+            tools = "WebSearch,WebFetch" if role == "web" else ""
+            cmd.extend(["--safe-mode", "--strict-mcp-config", "--no-session-persistence",
+                        "--tools", tools, "--allowedTools", tools])
         if session_id:
             cmd.extend(["--resume", session_id])
         for d in extra_dirs or []:
@@ -479,6 +488,15 @@ class GeminiAdapter:
         allow_edits = mode == "write"
         agy_mode = "accept-edits" if allow_edits else "plan"
         cmd = [exe, "--mode", agy_mode, "--disable-slash-commands", "--output-format", "text"]
+        if role in ("web", "web_context"):
+            # Session only. Plan mode alone still allows workspace reads.
+            permissions = {"allow": ["read_url(*)"], "deny": [
+                "read_file(*)", "write_file(*)", "command(*)", "unsandboxed(*)", "mcp(*)", "execute_url(*)",
+            ]}
+            if role == "web_context":
+                permissions["allow"] = []
+                permissions["deny"].append("read_url(*)")
+            cmd.extend(["--no-server", "--settings", json.dumps({"permissions": permissions})])
         slug_strength = ""
         if model and model != "gemini-default":
             cmd.extend(["--model", model])
@@ -567,6 +585,29 @@ def parse_codex_jsonl(raw_stdout: str, fallback_session_id: str = "") -> tuple[s
 
     text = "\n\n".join(messages).strip()
     return text, thread_id, usage
+
+
+def codex_failure(stdout: str, stderr: str) -> str:
+    """Only consider diagnostics, never a successful item or the user's prompt."""
+    lines = []
+    for line in (stderr + "\n" + stdout).splitlines():
+        line = line.strip()
+        if line.startswith("{"):
+            try:
+                event = json.loads(line)
+            except ValueError:
+                continue
+            if event.get("type") not in ("error", "turn.failed", "response.failed") and not event.get("error"):
+                continue
+            error = event.get("error") or event
+            line = str(error.get("message") or error) if isinstance(error, dict) else str(error)
+        if line and not line.upper().startswith("WARNING"):
+            lines.append(line)
+    for pattern in (r"usage.limit|rate.limit|quota|out of credits|429", r"login|sign in|logged in|authentication|401", r"network|connect|timeout|dns"):
+        for line in reversed(lines):
+            if re.search(pattern, line, re.I):
+                return line[:2000]
+    return lines[-1][:2000] if lines else "No error message returned"
 
 
 def is_codex_auth_error(text: str) -> bool:
@@ -663,6 +704,12 @@ class CodexAdapter:
             effort=effort,
         )
 
+        if role in ("web", "web_context"):
+            disabled = ("shell_tool", "unified_exec", "plugins", "apps", "hooks", "multi_agent",
+                        "browser_use", "computer_use", "image_generation", "view_image")
+            cmd[2:2] = ["--ignore-user-config", "--ignore-rules", "--ephemeral",
+                        "-c", "project_doc_max_bytes=0", "-c", "web_search=live" if role == "web" else "web_search=disabled",
+                        *[arg for feature in disabled for arg in ("--disable", feature)]]
         if project_tools:
             # Explicit file data is already guarded and in the prompt.
             # Do not let a file cause additional shell reads.
@@ -691,8 +738,8 @@ class CodexAdapter:
             )
 
         ms = int((time.perf_counter() - started) * 1000)
-        combined_err = (proc.stderr or proc.stdout or "").strip()
         if proc.returncode != 0:
+            combined_err = codex_failure(proc.stdout or "", proc.stderr or "")
             if is_codex_auth_error(combined_err):
                 return AdapterResult(
                     ok=False,
@@ -706,7 +753,7 @@ class CodexAdapter:
                 text=proc.stdout.strip(),
                 model=model or "gpt-default",
                 duration_ms=ms,
-                error=f"codex exit {proc.returncode}: {combined_err[:400]}",
+                error=f"codex exit {proc.returncode}: {combined_err}",
             )
 
         text, new_thread_id, usage = parse_codex_jsonl(proc.stdout, fallback_session_id=session_id)

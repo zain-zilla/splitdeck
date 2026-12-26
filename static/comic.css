@@ -230,14 +230,17 @@ body.calm .read-along-sent {
   font-weight: 500;
 }
 
-/* In List mode on very narrow phones, show only the "Comic" button so #projTitle never clips */
-body.view-list .view-switch-btn[data-view-mode="list"] {
+body.view-list #btnComicMore {
   display: inline-flex;
 }
+body.view-list .deck-header :is(#btnCalm, #btnReading, #btnEnergy) { display: none; }
+body.view-list .deck-header :is(.hdr-btn, .view-switch-btn, .proj-caret, .count-pill, .badge) {
+  font-size: 13px;
+}
+body.view-list .deck-header #projTitle { font-size: 20px; }
 @media (max-width: 520px) {
-  body.view-list .view-switch-btn[data-view-mode="list"] {
-    display: none;
-  }
+  body.view-list #btnMap { display: none; }
+  body.view-list .deck-header #projTitle { font-size: 14px; }
   body.view-list .view-switch {
     padding: 0;
     border: 0;
@@ -245,9 +248,10 @@ body.view-list .view-switch-btn[data-view-mode="list"] {
   }
   body.view-list .view-switch-btn {
     min-height: 44px;
-    padding: 0 9px;
-    font-size: 12px;
+    padding: 0 5px;
     border: 1px solid rgba(255, 255, 255, 0.24);
+  }
+  body.view-list .view-switch-btn:not(.active) {
     background: rgba(12, 18, 18, 0.85);
   }
 }
@@ -1621,7 +1625,10 @@ body.view-list:not(.focus-mode) .questions-drawer {
   gap: 10px;
 }
 
-body.view-comic .comic-more-overlay.open {
+/* Keep the phone host controls below the open menu. */
+body.view-list .panel-wrap:has(.comic-more-overlay.open) { z-index: 4; }
+body.view-list .comic-more-overlay { position: fixed; }
+.comic-more-overlay.open {
   max-height: calc(100dvh - 76px);
   overflow-y: auto;
   display: flex;
@@ -2138,4 +2145,27 @@ body.focus-mode *::after {
   .focus-body {
     font-size: calc(19px * var(--read-scale, 1));
   }
+}
+
+
+#webProgress {
+  padding: 2px 12px;
+  font-size: 14px;
+  color: #a9f0dc;
+}
+.web-sources {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  font: 700 15px/1.4 var(--comic-body-font);
+  overflow-wrap: anywhere;
+  color: var(--comic-paper-muted);
+}
+.web-sources a {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  color: var(--comic-paper-ink);
+  text-decoration: underline;
 }

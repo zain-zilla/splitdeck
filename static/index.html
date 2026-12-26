@@ -1069,6 +1069,25 @@
       outline: 2px solid #e9f3ee;
       outline-offset: 2px;
     }
+    #btnWeb {
+      display: grid;
+      place-items: center;
+      flex: 0 0 44px;
+      height: 44px;
+      border: 1px solid #78998f;
+      border-radius: 50%;
+      color: #e6eeea;
+      background: #14201e;
+    }
+    #btnWeb[aria-pressed="true"] {
+      background: #a9f0dc;
+      color: #08211b;
+      box-shadow: 0 0 0 2px #447768;
+    }
+    @media (max-width: 520px) {
+      .composer-pill { gap: 5px; }
+      body.view-comic #comicTargetBtn img { display: none; }
+    }
     #btnSend {
       flex: none;
       width: 52px;
@@ -1579,9 +1598,8 @@
         gap: 3px;
         background: transparent;
       }
-      #projTitle { font-size: 15px; }
-      .hdr-btn { min-height: 44px; padding: 0 5px; font-size: 11px; gap: 3px; }
-      body.view-list .view-switch-btn { padding: 0 5px; font-size: 11px; }
+      .hdr-btn { min-height: 44px; padding: 0 5px; gap: 3px; }
+      body.view-list .view-switch-btn { padding: 0 5px; }
       body.view-list .view-switch { gap: 2px; }
       .proj-trigger { min-height: 44px; padding: 0 3px 0 0; gap: 4px; }
       .header-actions { gap: 3px; }
@@ -2076,8 +2094,12 @@
             <button id="comicMoreSwapHost" type="button" class="d plate">Change host</button>
           </div>
           <label class="comic-more-row" style="cursor:pointer;">
-            <span>Use tools (files/web)</span>
+            <span>Use files</span>
             <input id="comicMoreUseTools" type="checkbox" />
+          </label>
+          <label class="comic-more-row">
+            <span>Web</span>
+            <input id="comicMoreWeb" type="checkbox" />
           </label>
           <label class="comic-more-row">
             <span>Talk to</span>
@@ -2140,9 +2162,9 @@
               <button id="btnStopSpeaking" type="button" class="d danger slim-btn" style="display:none;">Stop speaking</button>
             </div>
             <div class="action-group">
-              <label class="tools-label" title="Use slower read-only tools (files/web) for this message">
+              <label class="tools-label" title="Use read-only project files for this message">
                 <input id="chkUseTools" type="checkbox" />
-                Use tools
+                Use files
               </label>
               <select id="chatTarget" class="target-select" title="Who should respond?" aria-label="Chat target">
                 <option value="gpt" selected>@gpt</option>
@@ -2155,6 +2177,7 @@
             </div>
           </div>
 
+          <div id="webProgress" role="status" hidden></div>
           <div class="composer-pill">
             <button id="comicTargetBtn" type="button" aria-label="Switch AI target">
               <img src="/static/look/orb_gpt_still.webp" alt="" />
@@ -2165,6 +2188,11 @@
               <input id="chatInput" type="text" placeholder="Message GPT" aria-label="Your message" autocomplete="off" />
             </label>
             <button id="btnStop" type="button" class="d danger" style="display:none;">Stop</button>
+            <button id="btnWeb" type="button" aria-label="Web search" aria-pressed="false" title="Search the web">
+              <svg width="23" height="23" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
+                <circle cx="12" cy="12" r="10"/><ellipse cx="12" cy="12" rx="4.5" ry="10"/><path d="M2 12h20M4 6.5h16M4 17.5h16"/>
+              </svg>
+            </button>
             <button id="btnSend" type="submit" aria-label="Send">
               <svg aria-hidden="true" viewBox="0 0 58 58">
                 <g fill="none" stroke="#0a100e" stroke-width="2.8" stroke-linecap="round">

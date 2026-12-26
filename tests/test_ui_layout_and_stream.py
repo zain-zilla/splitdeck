@@ -57,7 +57,7 @@ def test_ui_layout_responsive_for_narrow_window_and_phone_width():
     assert "btnCloseMap" in html and "btnCloseProjects" in html
     assert "btnCalm" in html and "btnEnergy" in html and "btnSwapHost" in html
     # Service worker cache version bumped, still never caching /api/
-    assert 'const CACHE_NAME = "splitdeck-shell-quiet-questions-v2"' in sw
+    assert 'const CACHE_NAME = "splitdeck-shell-web-v1"' in sw
     assert "/static/look/logo_top.webp" in sw
     assert "/api/" in sw
 
@@ -189,7 +189,7 @@ def test_safe_markdown_formatter_bold_lists_code_streaming_and_xss():
 def test_part_d_sound_module_sw_cache_bump_and_readme_docs() -> None:
     root = Path(__file__).resolve().parent.parent
     sw_text = (root / "static" / "sw.js").read_text(encoding="utf-8")
-    assert "splitdeck-shell-quiet-questions-v2" in sw_text
+    assert "splitdeck-shell-web-v1" in sw_text
     html = (root / "static" / "index.html").read_text(encoding="utf-8")
     assert html.index("/static/voice-fx.js") < html.index("/static/host-voice.js") < html.index("/static/app.js")
     assert 'url.pathname.startsWith("/api/")' in sw_text

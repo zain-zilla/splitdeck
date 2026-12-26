@@ -303,3 +303,33 @@ def test_baseline_stays_server_side(round_client):
         assert "baseline_manifest" not in response
         assert "private-file" not in response
     assert db.get_project(project["id"])["baseline_manifest"] == {"private-file": "digest"}
+
+
+@pytest.mark.parametrize("limited", ["claude", "gemini", "gpt"])
+def test_known_limit_skips_only_exhausted_agent(tmp_path, limited):
+    from app.usage import format_quota_window
+
+    reset = time.time() + 1800
+    db = Database(tmp_path / "limit.db")
+    pid = db.create_project("Limit", str(tmp_path), [], "Chat")["id"]
+    db.save_provider_limit("claude", {"rate_limit_info": {"unifiedWindows": {
+        "five_hour": {"utilization": 1 if limited == "claude" else 0, "resetsAt": reset}}}})
+
+    class Quota:
+        def limits(self, name):
+            return {"windows": [format_quota_window("5-hour", 0 if name == limited else 90, reset)]}
+
+        def get_gpt_limits(self):
+            return self.limits("gpt")
+
+        def get_gemini_limits(self):
+            return self.limits("gemini")
+
+    adapters = {a: ControlledAdapter(a, started=threading.Event()) for a in ("claude", "gemini", "gpt")}
+    runner = CliAgentRunner(registry=AdapterRegistry(adapters=adapters, gpt_mode="codex"))
+    client = TestClient(create_app(db=db, runner=runner, gpt_mode="codex", usage_provider=Quota()))
+    client.get("/api/usage").raise_for_status()
+    data = client.post(f"/api/projects/{pid}/chat", json={"target":"all","text":"Hello"}).json()
+    assert data["failed_agents"] == [limited]
+    assert all(a.started.is_set() == (name != limited) for name, a in adapters.items())
+    assert any("is out of usage. Back at" in m["content"] for m in data["state"]["messages"])

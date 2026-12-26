@@ -5,12 +5,27 @@ from typing import Any, Callable
 
 from app.db import Database
 from app.protocol import DEFAULT_SPEAKER, VALID_AGENTS
-from app.usage import is_claude_limit_exhausted, is_rate_limit_error
+from app.usage import is_claude_limit_exhausted, is_rate_limit_error, chat_failure
 
 CLAUDE_LIMIT_FALLBACK_PREFIX = "Claude's limit is out — Gemini summarised instead.\n\n"
 
 
 _NOT_SAFE = re.compile(r"\bNOT\s+SAFE\b")
+
+
+_CAUTION = re.compile(r"\b(?:emergency (?:help|care|services|treatment)|urgent (?:care|help|medical attention)|(?:seek|get) medical (?:help|care|attention|advice)|(?:go|get|head|rush) to (?:the |a |an )?(?:er|a&e|emergency room|hospital)|(?:call|see|visit|contact|ask) (?:a |your |the )?(?:doctor|physician|gp|pharmacist|dentist|vet|nurse)|call (?:911|112|999)|(?:stop|do not|don['’]t|never) (?:taking|take) (?:the |this |that |your |any )?(?:pills?|meds?|medications?|medicines?|tablets?|capsules?|drugs?|supplements?)|(?:do not|don['’]t|never) (?:eat|drink|swallow|ingest)|danger(?:ous)?|live wires?|electric shock|(?:los(?:e|ing|s)|lost|erase|delete|wipe|destroy)\b[^.!?\n]{0,55}\b(?:money|funds|savings|data|files?|folder)|(?:money|data|file) loss)\b", re.I)
+
+
+def warnings_in(*texts: str) -> tuple[str, ...]:
+    lines = {}
+    for text in texts:
+        for line in re.split(r"(?<=[.!?])\s+|\n+", text):
+            line = line.strip()
+            if line.startswith("#") or line.rstrip("* ").endswith(":"):
+                continue
+            if _CAUTION.search(line) or (_NOT_SAFE.search(line) and line.strip(".!") != "NOT SAFE"):
+                lines.setdefault(line, None)
+    return tuple(lines)
 
 
 def needs_warning(*answers: str) -> bool:
@@ -24,7 +39,10 @@ def needs_gate_warning(project: dict[str, Any]) -> bool:
     return bool(_NOT_SAFE.search(str(gate.get("verdict") or "")))
 
 
-def preserve_warning(text: str, required: bool) -> str:
+def preserve_warning(text: str, required: bool, warnings: tuple[str, ...] = ()) -> str:
+    missing = [line for line in warnings if line not in text]
+    if missing:
+        text = " ".join(missing) + "\n\n" + text
     if required and not _NOT_SAFE.search(text):
         return "NOT SAFE. " + text
     return text
@@ -49,7 +67,7 @@ def build_speaker_prompt(
             prefix = "[FAKE GPT] " if r.get("is_fake") else ""
             lines.append(f"--- {agent} ({prefix}replied) ---\n{(r.get('text') or '').strip()}")
         else:
-            err = (r.get("error") or "no response").strip()
+            err = chat_failure(agent.lower(), r.get("error") or "")
             lines.append(f"--- {agent} (DID NOT ANSWER) ---\nReason: {err}")
 
     joined = "\n\n".join(lines) if lines else "(No replies recorded.)"
@@ -64,6 +82,7 @@ def build_speaker_prompt(
         "Describe confidence, uncertainty or worry only if expressed, naming whose view it is.\n"
         "End with the one action Zilla needs to take. If none, end with \"You don't need to do anything.\"\n"
         "Never approve anything for Zilla. Do NOT invent facts, decisions, feelings or tasks. "
+        "Put the most important warning, if any, in the second sentence. "
         "Preserve NOT SAFE, warnings, numbers and costs. Identify FAKE GPT as simulated; "
         "never treat it as independent confirmation.\n\n"
         f"ZILLA ASKED:\n{user_question.strip()}\n\n"
@@ -105,6 +124,7 @@ def run_speaker_summary(
             hint_text=user_question,
             advance_cursor=False,
             content_prefix=prefix,
+            warnings=warnings_in(*(r.get("text", "") for r in replies if r.get("ok"))),
             require_warning=needs_warning(*(r.get("text", "") for r in replies if r.get("ok"))),
         )
 

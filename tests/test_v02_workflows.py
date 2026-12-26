@@ -160,7 +160,7 @@ def test_default_roles_and_self_check_warning_via_api(tmp_path: Path):
     assert r.status_code == 200
     proj = r.json()
     assert proj["roles"] == DEFAULT_V02_ROLES
-    assert proj["speaker"] == DEFAULT_SPEAKER
+    assert proj["speaker"] == DEFAULT_SPEAKER == "claude"
     assert proj["role_warnings"] == []
 
     # Setting builder == checker_1 triggers exact self-check warning

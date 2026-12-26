@@ -88,7 +88,7 @@ def build_where_was_i_prompt(
     # Filter to real recorded project activity (skip transient system errors/brief-only noise)
     relevant = [
         m for m in recent_messages
-        if str(m.get("kind") or "") not in ("error", "stopped", "thinking")
+        if str(m.get("kind") or "") not in ("error", "stopped", "thinking", "web")
         and str(m.get("content") or "").strip()
     ]
     tail = relevant[-12:]

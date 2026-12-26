@@ -82,6 +82,11 @@ async function checkSize(width, height) {
   // ResizeObserver draws after layout. Check the painted frame, even on a
   // slow resize or a simultaneous usage refresh.
   await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+  const globe = el("btnWeb");
+  const rect = globe.getBoundingClientRect();
+  if (rect.width < 44 || rect.height < 44 || !globe.contains(document.elementFromPoint(rect.x+22, rect.y+22))) {
+    issues.push("Web button not reachable at " + width);
+  }
   if (document.documentElement.scrollWidth > window.innerWidth + 1) {
     issues.push(`horizontal overflow ${width}x${height}: ${document.documentElement.scrollWidth} > ${window.innerWidth}`);
   }
@@ -397,8 +402,9 @@ async function runComicChecks() {
   await wait(140);
   el("btnViewList").click();
   check(document.body.classList.contains("view-list"), "Switched to List mid-stream");
-  await wait(140);
-  check(el("feed").innerText.includes("Live"), "List view shows live streaming text mid-stream");
+  const liveDeadline = performance.now() + 3000;
+  while (busy && !el("feed").innerText.includes("Live") && performance.now() < liveDeadline) await wait(16);
+  check(busy && el("feed").innerText.includes("Live"), "List view shows live streaming text mid-stream");
   el("btnViewComic").click();
   check(document.body.classList.contains("view-comic"), "Switched back to Comic mid-stream");
   await switchPromise;
@@ -501,7 +507,7 @@ async function runComicChecks() {
   return failures;
 }
 
-function checkFixes() {
+function checkFixes(warnings) {
   const errors = [];
   const check = (n, ok, label) => { if (!ok) errors.push("Fix " + n + " - " + label); };
   const C = SplitDeckComic;
@@ -539,6 +545,70 @@ function checkFixes() {
   const spoken = [];
   try {
     speakText = text => spoken.push(text);
+    const globe = el("btnWeb");
+    const off = getComputedStyle(globe).backgroundColor;
+    check("web", !webOn(), "off at startup");
+    globe.click();
+    check("web", webOn() && getComputedStyle(globe).backgroundColor !== off, "visible on");
+    globe.click();
+    show(msg("gpt","chat","I cannot check the web in quick chat."));
+    const retry = [...panel("host").querySelectorAll("button")].find(b => b.innerText === "Search the web for this");
+    const send = sendLiveChat;
+    let sent;
+    try {
+      sendLiveChat = (...args) => { sent = args; };
+      retry.click();
+      check("retry", webOn() && sent[0] === question.content && sent[1] === "gpt" && sent[4], "same question with web");
+    } finally {
+      sendLiveChat = send;
+      globe.click();
+    }
+    const failure = "GPT is out of usage. Back at 10:49.";
+    show({...msg("system", "error", failure), error_agent: "gpt", details: "codex exit 1"});
+    const failed = panel("gpt");
+    check("limit", failed.innerText.includes(failure) && !failed.innerText.includes("codex exit"), "plain failure");
+    failed.querySelector("[data-comic-play]").click();
+    check("limit", spoken.pop() === failure, "only plain text spoken");
+    failed.querySelector("[data-read-all]").click();
+    check("limit", el("comicReaderBody").innerText.includes("codex exit 1"), "technical details on demand");
+    comicView.closeReader();
+    focusController.enter();
+    check("limit", el("focusBody").innerText.includes(failure) && !el("focusBody").innerText.includes("codex exit"), "Focus");
+    focusController.leave();
+    for (const [line, expected] of Object.entries(warnings)) {
+      check("warning", C.hasWarning(line) === expected, line);
+    }
+    show(msg("claude","chat","A beat. A loop. Call a doctor. Get emergency help. You could lose money."));
+    const say = panel("claude").querySelector(".comic-say");
+    check("warning", !say.innerText.includes("lose money") && panel("claude").innerText.includes("Important warning inside"), "two extras");
+    panel("claude").querySelector("[data-comic-play]").click();
+    const voice = spoken.pop();
+    check("warning", voice === say.innerText, "screen order");
+    readAlongController.start({container:say, spoken:voice});
+    readAlongController.highlightByCharIndex(voice.indexOf("emergency"));
+    check("warning", say.querySelector(".is-spoken")?.innerText.includes("emergency"), "matching light");
+    readAlongController.stop();
+    for (const warning of [
+      "Get emergency help right away for chest pain.",
+      "You could lose your money.",
+      "This can cause data loss.",
+      "Danger! Do not touch live wires.",
+    ]) {
+      const answer = "We checked. Here is our answer. " + warning + " More details. Check again.";
+      show(...["claude", "gemini", "gpt"].map(a => msg(a, "chat", answer)), msg("claude", "speaker_summary", answer));
+      for (const seat of ["claude", "gemini", "gpt", "host"]) {
+        const bubble = panel(seat).querySelector(".comic-say");
+        check("warning", bubble.checkVisibility() && bubble.innerText.includes(warning), seat + " " + warning);
+        panel(seat).querySelector("[data-comic-play]").click();
+        check("warning", spoken.pop().includes(warning), "speech " + seat + " " + warning);
+      }
+    }
+    show(msg("claude", "chat", "Details below.\n| Risk | Danger of data loss |"));
+    const alert = panel("claude").querySelector("[data-read-all]");
+    check("warning", alert.checkVisibility() && alert.innerText.includes("Important warning inside. Read all"), "table alert");
+    alert.click();
+    check("warning", el("comicReaderBody").innerText.includes("Danger of data loss"), "full warning");
+    comicView.closeReader();
     for (const verdict of ["NOT SAFE", "SAFE", "SAFE TO MERGE"]) {
       show(msg("system","gate_verdict","MERGE GATE: " + verdict),msg("claude","speaker_summary","Two agree."));
       const expected = verdict + ". Two agree.";
@@ -645,7 +715,7 @@ async function main() {
   console.log("Opacity test", JSON.stringify(await evaluate(() => window.opacityResult)));
 
   await command("Emulation.setDeviceMetricsOverride", {width:907,height:1053,deviceScaleFactor:1,mobile:false});
-  errors.push(...await evaluate(checkFixes));
+  errors.push(...await evaluate(checkFixes, JSON.parse(fs.readFileSync(path.join(__dirname,"warnings.json"),"utf8"))));
 
 
   // Prepare a clean rich 3-AI + Host summary round + pending approval for all 5 size checks & screenshots!
@@ -762,6 +832,62 @@ async function main() {
     await new Promise((r) => setTimeout(r, 200));
     await captureShot("comic-one-at-a-time-1280x860.png");
     await evaluate(() => comicView.closeReader({ restoreFocus: false }));
+  }
+
+  // Use the real form and streaming endpoint with the offline web adapters.
+  for (const [width, height] of [[829,1036], [390,844]]) {
+    await command("Emulation.setDeviceMetricsOverride", {width,height,deviceScaleFactor:1,mobile:false});
+    errors.push(...await evaluate(async () => {
+      const issues = [];
+      const delay = ms => new Promise(resolve => setTimeout(resolve, ms));
+      const click = node => {
+        node.scrollIntoView({block: "nearest"});
+        const r = node.getBoundingClientRect();
+        const hit = document.elementFromPoint(r.x+r.width/2, r.y+r.height/2);
+        if (!node.contains(hit)) throw Error(node.id + " is covered by " + hit?.id);
+        node.click();
+      };
+      voiceEnabled = false;
+      click(el("btnComicMore"));
+      await delay(250);
+      click(el("comicMoreUseTools"));
+      click(el("comicMoreWeb"));
+      if (!webOn() || el("comicMoreUseTools").checked || el("chkUseTools").checked) issues.push("Web must deselect files");
+      click(el("btnCloseComicMore"));
+      pickTarget("all");
+      el("chatInput").value = "When did Apollo 11 land on the Moon?";
+      click(el("btnSend"));
+      const until = performance.now() + 10000;
+      const grid = el("comicGrid");
+      while (busy && !grid.innerText.includes("Apollo 11 landed") && performance.now() < until) await delay(30);
+      if (!busy || !grid.innerText.includes("Apollo 11 landed") ||
+          !el("webProgress").innerText.includes("Searching the web...") || !el("btnStop").checkVisibility()) {
+        issues.push("first answer, progress and Stop visible while Gemini still searching");
+      }
+      while (busy && performance.now() < until) await delay(30);
+      await delay(350);
+      if (busy || !webOn() || !/\d+\.\ds/.test(el("webProgress").innerText)) issues.push("elapsed time or Web state");
+      const panel = name => grid.querySelector('.comic-panel[data-seat="' + name + '"]');
+      const links = [...grid.querySelectorAll(".web-sources a")];
+      if (innerWidth <= 520 && links.some(a => a.getBoundingClientRect().height < 44)) issues.push("phone source targets under 44px");
+      if (links.length !== 3 || links.some(a => !a.checkVisibility() || !a.href.startsWith("https:"))) issues.push("clickable sources");
+      if (!panel("gemini")?.innerText.includes("No sources given")) issues.push("missing source label");
+      if (/worked this time|check NASA|available now/.test(grid.innerText)) issues.push("preamble in preview");
+      const full = panel("claude").querySelector("[data-read-all]");
+      click(full);
+      if (!el("comicReaderBody").innerText.includes("worked this time")) issues.push("full answer must keep intro");
+      comicView.closeReader();
+      const saved = speakText;
+      let spoken = "";
+      try {
+        speakText = text => { spoken = text; };
+        click(panel("gpt").querySelector("[data-comic-play]"));
+      } finally { speakText = saved; }
+      if (!spoken.includes("Apollo") || /https?:|nasa\.gov/i.test(spoken)) issues.push("voice read URLs");
+      return issues;
+    }));
+    await captureShot("web-" + width + "x" + height + ".png");
+    await evaluate(() => setWeb(false));
   }
 
   // Check Comic / List persistence across full page reload

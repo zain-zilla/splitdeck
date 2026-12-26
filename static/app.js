@@ -106,14 +106,6 @@ function syncLayoutMode() {
       soundSlot.insertBefore(readBtn, soundBtn);
     }
   }
-  const viewSwitch = el("btnViewComic") && el("btnViewComic").parentElement;
-  if (viewSwitch) {
-    const vsSlot = (wide || viewMode === "comic") ? el("btnEnergy").parentElement : el("btnSwapHost").parentElement;
-    if (viewSwitch.parentElement !== vsSlot) {
-      if (wide || viewMode === "comic") vsSlot.prepend(viewSwitch);
-      else vsSlot.appendChild(viewSwitch);
-    }
-  }
   const vv = window.visualViewport;
   const keyboardOpen = Boolean(vv && vv.height < window.innerHeight * 0.78);
   const stacked = window.innerWidth <= 680 && el("missingList").childElementCount &&
@@ -471,6 +463,7 @@ async function pickTarget(target) {
 }
 
 function setBusy(flag, label = "") {
+  if (label === "Loading...") el("webProgress").hidden = true;
   busy = flag;
   el("btnPlan").disabled = flag || !currentProjectId;
   el("btnFix").disabled = flag || !currentProjectId;
@@ -1693,14 +1686,16 @@ function createMessageElement(m) {
   const body = document.createElement("div");
   body.className = "msg-body";
   renderSafeBody(body, shownText, false);
+  SplitDeckFormat.appendDetails(body, m.details);
+  SplitDeckFormat.appendSources(body, m.sources, m.total_ms);
 
   article.appendChild(head);
   article.appendChild(body);
 
   if (m.kind === "error") {
     const errMatch = String(m.content || "").match(/^(CLAUDE|GEMINI|GPT)\s+did not answer/i);
-    if (errMatch) {
-      const failedAg = errMatch[1].toLowerCase();
+    if (m.error_agent || errMatch) {
+      const failedAg = m.error_agent || errMatch[1].toLowerCase();
       const pref = getAgentModelPref(failedAg);
       if (pref.model !== "auto" || pref.strength !== "auto") {
         const actions = document.createElement("div");
@@ -2351,7 +2346,20 @@ async function runRound(path, label) {
   }
 }
 
-async function sendLiveChat(txt, target, draft = txt, useTools = false) {
+function setWeb(enabled) {
+  el("btnWeb").setAttribute("aria-pressed", String(enabled));
+  el("btnWeb").title = enabled ? "Web search on" : "Search the web";
+  el("comicMoreWeb").checked = enabled;
+  if (enabled) el("chkUseTools").checked = el("comicMoreUseTools").checked = false;
+}
+el("comicMoreWeb").onchange = event => setWeb(event.target.checked);
+const webOn = () => el("btnWeb").getAttribute("aria-pressed") === "true";
+el("btnWeb").onclick = () => setWeb(!webOn());
+el("chkUseTools").addEventListener("change", () => {
+  if (el("chkUseTools").checked) setWeb(false);
+});
+
+async function sendLiveChat(txt, target, draft = txt, useTools = false, web = webOn()) {
   const view = selection;
   const id = currentProjectId;
   let completed = false;
@@ -2360,7 +2368,11 @@ async function sendLiveChat(txt, target, draft = txt, useTools = false) {
   const feed = el("feed");
   const msgList = el("messagesList");
   stoppedAgentsNotice = [];
-  setBusy(true, target === "all" ? "Asking Claude, Gemini & GPT..." : `${target} thinking...`);
+  const progress = el("webProgress");
+  const started = performance.now();
+  progress.hidden = !web || target === "note";
+  progress.textContent = "Searching the web...";
+  setBusy(true, web ? "Searching the web..." : target === "all" ? "Asking Claude, Gemini & GPT..." : `${target} thinking...`);
   showRoundNotice("");
   if (comicView) comicView.startLiveTurn(target);
   if (focusController) focusController.startLiveTurn();
@@ -2369,7 +2381,7 @@ async function sendLiveChat(txt, target, draft = txt, useTools = false) {
     const res = await fetch(`/api/projects/${currentProjectId}/chat/stream`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ text: txt, target, use_tools: Boolean(useTools) }),
+      body: JSON.stringify({ text: txt, target, use_tools: Boolean(useTools && !web), web }),
     });
 
     if (res.status === 409) {
@@ -2408,7 +2420,7 @@ async function sendLiveChat(txt, target, draft = txt, useTools = false) {
         for (const ag of ev.agents) {
           answeringAgents.add(ag);
           const pretty = ag === "gpt" ? "GPT" : ag.charAt(0).toUpperCase() + ag.slice(1);
-          msgList.appendChild(createThinkingElement(`think-${ag}`, ag, `${pretty} is thinking...`));
+          msgList.appendChild(createThinkingElement(`think-${ag}`, ag, web ? "Searching the web..." : `${pretty} is thinking...`));
         }
         syncOrbStates();
       } else if (ev.type === "agent_delta" && ev.agent && ev.delta) {
@@ -2543,6 +2555,9 @@ async function sendLiveChat(txt, target, draft = txt, useTools = false) {
     }
     if (view === selection) {
       setBusy(false);
+      if (!progress.hidden) {
+        progress.textContent = "Web · " + ((performance.now() - started) / 1000).toFixed(1) + "s";
+      }
       if (comicView) comicView.finishLiveTurn();
       if (focusController) focusController.finishLiveTurn();
       renderState();
@@ -2838,6 +2853,11 @@ if (window.SplitDeckComic && typeof window.SplitDeckComic.createComicController 
     isCalm: () => calmPref,
     shouldUseStill: () => shouldUseStill(),
     isVoiceSpeaking: () => voiceSpeaking,
+    searchAgain: (question, target) => {
+      if (busy || currentState?.active_round) return;
+      setWeb(true);
+      return sendLiveChat(question, target, question, false, true);
+    },
     getTarget: () => currentChatTarget(),
     pickTarget: (t) => pickTarget(t),
     renderSafeBody: (container, text, streaming) => renderSafeBody(container, text, streaming),

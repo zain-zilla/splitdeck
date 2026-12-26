@@ -9,6 +9,7 @@ import os
 import queue
 import threading
 import time
+import re
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
 from typing import Any, Callable, Literal
@@ -58,8 +59,9 @@ from app.runners import (
     capture_folder_manifest,
     diff_folder_manifests_detailed,
 )
-from app.speaker import needs_gate_warning, needs_warning, preserve_warning, run_speaker_summary
-from app.usage import CliUsageProvider, UsageProvider, parse_claude_rate_limit_event
+from app.web import present_web, web_prompt, web_summary, follow_up
+from app.speaker import needs_gate_warning, needs_warning, preserve_warning, run_speaker_summary, warnings_in
+from app.usage import CliUsageProvider, UsageProvider, parse_claude_rate_limit_event, exhausted_until, chat_failure
 from app.voice import (
     AlignmentPrefixStripper,
     COACH_DEFAULT_STYLE,
@@ -131,6 +133,7 @@ class ChatInput(BaseModel):
     text: str = Field(..., min_length=1)
     target: str | None = Field(default=None, pattern="^(claude|gemini|gpt|all|both|note)$")
     use_tools: bool = False
+    web: bool = False
 
 
 class MissingAnswer(BaseModel):
@@ -186,6 +189,35 @@ def create_app(
     effective_gpt_mode = get_gpt_mode(gpt_mode)
     agent_runner: AgentRunner = runner or CliAgentRunner(gpt_mode=effective_gpt_mode)
     quota_provider: UsageProvider = usage_provider or CliUsageProvider()
+    # Chat never waits on a quota CLI. Reuse only known, unexpired zero windows.
+    blocked_until: dict[str, float] = {}
+
+    def quota_error(agent: str) -> str:
+        reset = blocked_until.get(agent, 0)
+        if agent == "claude":
+            reset = exhausted_until(parse_claude_rate_limit_event(store.get_provider_limit(agent)))
+        return chat_failure(agent, "", reset) if reset > time.time() else ""
+
+    def public_message(msg, question=''):
+        if msg and msg["kind"] == "web":
+            return present_web(msg, question)
+        if not msg or msg["kind"] not in ("error", "speaker_error"):
+            return msg
+        match = re.match(r"(?:(CLAUDE|GEMINI|GPT) did not answer[^:]*|Speaker summary \((\w+)\) failed):\s*(.*)", msg["content"], re.S | re.I)
+        if not match:
+            return msg
+        agent = (match[1] or match[2]).lower()
+        reason = match[3]
+        if "can't search here" in reason or (agent == "gemini" and "agy" in reason and ("flag" in reason or "not found" in reason)):
+            return {**msg, "error_agent": agent, "content": ("GPT" if agent == "gpt" else agent.title()) + " can't search here"}
+        if reason.startswith(("GPT is out of usage.", "Gemini is out of usage.", "Claude is out of usage.")):
+            return {**msg, "error_agent": agent, "content": reason}
+        if "did not answer (web)" in msg["content"] and chat_failure(agent, reason).endswith("did not answer."):
+            return {**msg, "error_agent": agent, "content": "Web search failed. Please try again.",
+                    "details": "" if contains_secret_material(reason) else reason[:2000]}
+        detail = "" if contains_secret_material(reason) else reason[:2000]
+        return {**msg, "error_agent": agent, "content": chat_failure(agent, reason), "details": detail}
+
     catalog_cache: ModelCatalogCache = model_catalog or ModelCatalogCache(
         gpt_mode=effective_gpt_mode,
         auto_fetch=(runner is None),
@@ -310,6 +342,8 @@ def create_app(
         phase: str,
         effort: str = "",
     ) -> RunResult:
+        if reason := quota_error(agent):
+            return RunResult(ok=False, text="", model=model, error=reason)
         guard_err = check_adapter_guards(
             prompt=prompt,
             work_dir=proj["folder"],
@@ -386,6 +420,8 @@ def create_app(
         if cancel_event.is_set():
             return {"ok": False, "stopped": True, "text": "", "error": "Stopped."}
 
+        if reason := quota_error(agent):
+            return {"ok": False, "stopped": False, "text": "", "error": reason}
         guard_err = check_adapter_guards(
             prompt=prompt,
             work_dir=proj["folder"],
@@ -488,9 +524,12 @@ def create_app(
         full_chars: int | None = None,
         content_prefix: str = "",
         require_warning: bool = False,
+        warnings: tuple[str, ...] = (),
     ) -> dict[str, Any]:
         pid = proj["id"]
         state = store.get_agent_state(pid, agent)
+        if phase == "speaker_summary" and (reason := quota_error(agent)):
+            return {"ok": False, "error": reason, "message": None}
         use_pool_summary = (
             phase == "speaker_summary"
             and persistent_pool is not None
@@ -593,7 +632,7 @@ def create_app(
             }
 
         formatted = f"{content_prefix}{_format_reply_text(res.text, is_fake)}"
-        formatted = preserve_warning(formatted, require_warning)
+        formatted = preserve_warning(formatted, require_warning, warnings)
         msg = store.add_message(
             pid,
             agent,
@@ -687,6 +726,7 @@ def create_app(
         hint_text: str = "",
         *,
         use_tools: bool = False,
+        web: bool = False,
         on_delta: Callable[[str], None] | None = None,
         cancel_event: threading.Event | None = None,
         max_msg_id: int | None = None,
@@ -696,6 +736,9 @@ def create_app(
         Uses the kept-open ChatSessionPool when `use_tools=False` and available; falls back cleanly to one-shot.
         """
         pid = proj["id"]
+        if reason := quota_error(agent):
+            msg = store.add_message(pid, "system", f"{agent.upper()} did not answer (chat): {reason}", kind="error")
+            return {"ok": False, "agent": agent, "message": msg, "text": "", "error": reason, "is_fake": False}
         all_msgs = store.get_messages(pid)
         if max_msg_id is not None:
             all_msgs = [m for m in all_msgs if m["id"] <= max_msg_id]
@@ -703,8 +746,9 @@ def create_app(
         chat_seen = state["chat_last_seen_msg_id"]
         chat_sess = state["chat_session_id"]
         seen_up_to = max((m["id"] for m in all_msgs), default=chat_seen)
+        context = "" if use_tools else follow_up(all_msgs, web)
         can_use_pool = (
-            not use_tools
+            not use_tools and not web and not context
             and persistent_pool is not None
             and (agent != "gpt" or effective_gpt_mode == "codex" or custom_chat_pool_injected)
         )
@@ -882,14 +926,17 @@ def create_app(
             }
 
         # One-shot read-only chat path (`use_tools=True`, FakeGPT, or test runner without persistent pool)
-        if use_tools:
+        if use_tools or web or context:
             # A persistent thread ID is not a resumable CLI session. Invalidate
             # both caches so the following quick turn includes the tools reply.
             chat_sess = ""
             store.set_agent_state(pid, agent, chat_session_id="")
             if persistent_pool is not None:
                 persistent_pool.reset(pid, agent)
-        if not chat_sess:
+        if web:
+            prompt = context + web_prompt(hint_text)
+            delta_chars = full_chars = len(prompt)
+        elif not chat_sess:
             prompt, delta_chars, full_chars = build_recap_prompt(
                 agent=agent,
                 phase="chat",
@@ -907,6 +954,10 @@ def create_app(
                 quick_chat_no_tools=not use_tools,
             )
 
+        if context and not web:
+            prompt = context + prompt
+            delta_chars += len(context)
+            full_chars += len(context)
         gpt_tools = agent == "gpt" and use_tools
         files = {}
         if gpt_tools:
@@ -936,7 +987,7 @@ def create_app(
         store.update_project(pid, active_agent=agent, active_model=model)
         t0 = time.perf_counter()
         try:
-            res = run_one_shot(prompt, chat_sess, "chat_tools" if gpt_tools else "chat")
+            res = run_one_shot(prompt, chat_sess, "web" if web else "web_context" if context else "chat_tools" if gpt_tools else "chat")
             if files:
                 label = "Shared with GPT" if res.ok else "GPT file request failed"
                 store.add_message(pid, "system", label + ": " + ", ".join(files), kind="notice")
@@ -986,7 +1037,7 @@ def create_app(
             msg = store.add_message(
                 pid,
                 "system",
-                f"{agent.upper()} did not answer (chat): {res.error or 'unknown error'}",
+                f"{agent.upper()} did not answer ({'web' if web else 'chat'}): {res.error or 'unknown error'}",
                 kind="error",
                 model=effective_model,
                 strength=effective_strength,
@@ -1008,7 +1059,7 @@ def create_app(
             pid,
             agent,
             formatted,
-            kind="chat",
+            kind="web" if web else "chat",
             used_auto=_used_auto(proj, agent, hint_text),
             model=effective_model,
             strength=effective_strength,
@@ -1016,7 +1067,7 @@ def create_app(
             total_ms=total_ms,
         )
         new_chat_seen = max(chat_seen, seen_up_to)
-        store.set_agent_state(pid, agent, chat_last_seen_msg_id=new_chat_seen, chat_session_id="" if use_tools else res.session_id)
+        store.set_agent_state(pid, agent, chat_last_seen_msg_id=new_chat_seen, chat_session_id="" if use_tools or web or context else res.session_id)
         return {
             "ok": True,
             "stopped": False,
@@ -1375,6 +1426,7 @@ def create_app(
         claude_limits = parse_claude_rate_limit_event(claude_saved)
         gemini_limits = quota_provider.get_gemini_limits()
         gpt_limits = quota_provider.get_gpt_limits()
+        blocked_until.update(gemini=exhausted_until(gemini_limits), gpt=exhausted_until(gpt_limits))
 
         return {
             "gpt_mode": effective_gpt_mode,
@@ -1471,7 +1523,7 @@ def create_app(
         if get_active_round(project_id) is not None or persistent_pool is None:
             return {"ok": True, "warmed": False}
         chosen = (proj.get("last_chat_target") or DEFAULT_CHAT_TARGET).strip().lower()
-        if chosen not in VALID_AGENTS:
+        if chosen not in VALID_AGENTS or quota_error(chosen):
             return {"ok": True, "warmed": False}
         model, effort = resolve_model_and_effort(
             chosen,
@@ -1529,9 +1581,10 @@ def create_app(
             )
 
         required = needs_warning(msg["content"])
+        warnings = warnings_in(msg["content"])
         cached = store.get_coach_note(project_id, body.message_id, body.style, body.level)
         if cached:
-            guarded = preserve_warning(cached["content"], required)
+            guarded = preserve_warning(cached["content"], required, warnings)
             if guarded != cached["content"]:
                 cached = store.save_coach_note(
                     project_id=project_id, message_id=body.message_id, style=body.style, level=body.level,
@@ -1587,7 +1640,7 @@ def create_app(
             message_id=body.message_id,
             style=body.style,
             level=body.level,
-            content=preserve_warning(res["text"], required),
+            content=preserve_warning(res["text"], required, warnings),
             speaker=res.get("speaker") or "",
         )
         return {
@@ -1655,6 +1708,11 @@ def create_app(
             "fell_back_from_claude": bool(res.get("fell_back_from_claude")),
         }
 
+    def web_recap(pid, answers):
+        # No page text goes to a second tool-enabled agent. Report attribution only.
+        msg = store.add_message(pid, "system", web_summary(answers), kind="speaker_summary", model="web-recap")
+        return {"ok": True, "message": msg, "speaker": "host"}
+
     @app.post("/api/projects/{project_id}/summarise")
     def summarise_project_chat(project_id: int) -> dict[str, Any]:
         """Manual Summarise button: runs a clean standalone speaker summary of the latest chat round."""
@@ -1673,6 +1731,9 @@ def create_app(
                     break
             tail = msgs[latest_user_idx + 1 :] if latest_user_idx >= 0 else msgs[-6:]
             replies: list[dict[str, Any]] = []
+            web_answers = [m for m in tail if m["kind"] == "web"]
+            if web_answers:
+                return web_recap(project_id, web_answers)
             for m in tail:
                 if m["sender"] in VALID_AGENTS and m["kind"] == "chat":
                     replies.append(
@@ -1715,12 +1776,19 @@ def create_app(
 
         return finish_round(project_id, work)
 
+    def public_history(project_id):
+        question = ""
+        for msg in store.get_messages(project_id):
+            if msg["sender"] == "zilla":
+                question = msg["content"]
+            yield public_message(msg, question)
+
     @app.get("/api/projects/{project_id}")
     def project_state(project_id: int) -> dict[str, Any]:
         proj = require_project(project_id)
         return {
             "project": public_project(proj),
-            "messages": store.get_messages(project_id),
+            "messages": list(public_history(project_id)),
             "missing_cards": store.list_missing_cards(project_id),
             "approvals": store.list_approvals(project_id),
             "stats": store.get_stats(project_id),
@@ -1912,7 +1980,8 @@ def create_app(
     def post_chat_stream(project_id: int, body: ChatInput) -> StreamingResponse:
         proj = require_project(project_id)
         target, clean_text = _resolve_and_remember_chat_target(proj, body.text, body.target)
-        use_tools = bool(body.use_tools)
+        web = body.web
+        use_tools = body.use_tools and not web
 
         if target == "note":
             targets: list[str] = []
@@ -1933,7 +2002,7 @@ def create_app(
             if target == "note":
                 return {"type": "done", "ok": True, "target": "note"}
 
-            emit({"type": "thinking", "agents": list(targets)})
+            emit({"type": "thinking", "agents": list(targets), "web": web})
             remaining = list(targets)
             replies: list[dict[str, Any]] = []
 
@@ -1952,7 +2021,7 @@ def create_app(
                             "type": "agent_reply",
                             "agent": ag_name,
                             "ok": res["ok"],
-                            "message": res["message"],
+                            "message": public_message(res["message"], clean_text),
                             "error": res.get("error", ""),
                             "model_override_active": bool(res.get("model_override_active")),
                         }
@@ -1965,7 +2034,7 @@ def create_app(
                         proj,
                         ag,
                         hint_text=clean_text,
-                        use_tools=use_tools,
+                        use_tools=use_tools, web=web,
                         on_delta=_make_delta_cb(ag),
                         cancel_event=cancel_ev,
                     )
@@ -1983,7 +2052,7 @@ def create_app(
                             proj,
                             ag,
                             clean_text,
-                            use_tools=use_tools,
+                            use_tools=use_tools, web=web,
                             on_delta=_make_delta_cb(ag),
                             cancel_event=cancel_ev,
                             max_msg_id=cutoff_id,
@@ -2022,7 +2091,10 @@ def create_app(
                     )
                     emit({"type": "notice", "message": notice_msg})
 
-                if bool(proj.get("auto_summary", 1)):
+                if web and proj.get("auto_summary", 1) and any(r["ok"] for r in replies):
+                    recap = web_recap(project_id, [r["message"] for r in replies if r["ok"]])
+                    emit({"type": "speaker_summary", **recap})
+                if not web and bool(proj.get("auto_summary", 1)):
                     speaker = (proj.get("speaker") or DEFAULT_SPEAKER).strip().lower()
                     update_project_round(project_id, [f"{speaker} (speaker)"])
                     emit({"type": "thinking_speaker", "speaker": speaker})
@@ -2039,7 +2111,7 @@ def create_app(
                             "type": "speaker_summary",
                             "ok": speaker_ok,
                             "speaker": speaker_res.get("speaker", speaker),
-                            "message": speaker_res.get("message"),
+                            "message": public_message(speaker_res.get("message")),
                             "error": speaker_res.get("error", ""),
                         }
                     )
@@ -2084,7 +2156,8 @@ def create_app(
     def post_chat(project_id: int, body: ChatInput) -> dict[str, Any]:
         proj = require_project(project_id)
         target, clean_text = _resolve_and_remember_chat_target(proj, body.text, body.target)
-        use_tools = bool(body.use_tools)
+        web = body.web
+        use_tools = body.use_tools and not web
         wait_list = list(VALID_AGENTS) if target == "all" else (["claude", "gemini"] if target == "both" else [target])
         cancel_ev = acquire_project_round(project_id, "chat", wait_list)
 
@@ -2098,8 +2171,8 @@ def create_app(
             if target == "both":
                 # Backwards-compatible v0.1 parallel turn for Claude + Gemini
                 with ThreadPoolExecutor(max_workers=2) as pool:
-                    f_c = pool.submit(execute_chat_turn, proj, "claude", clean_text, use_tools=use_tools, cancel_event=cancel_ev, max_msg_id=cutoff_id)
-                    f_g = pool.submit(execute_chat_turn, proj, "gemini", clean_text, use_tools=use_tools, cancel_event=cancel_ev, max_msg_id=cutoff_id)
+                    f_c = pool.submit(execute_chat_turn, proj, "claude", clean_text, use_tools=use_tools, web=web, cancel_event=cancel_ev, max_msg_id=cutoff_id)
+                    f_g = pool.submit(execute_chat_turn, proj, "gemini", clean_text, use_tools=use_tools, web=web, cancel_event=cancel_ev, max_msg_id=cutoff_id)
                     r_c, r_g = f_c.result(), f_g.result()
                 return {"ok": r_c["ok"] and r_g["ok"], "target": "both"}
 
@@ -2108,7 +2181,7 @@ def create_app(
                 replies: list[dict[str, Any]] = []
                 with ThreadPoolExecutor(max_workers=3) as pool:
                     futs = [
-                        (ag, pool.submit(execute_chat_turn, proj, ag, clean_text, use_tools=use_tools, cancel_event=cancel_ev, max_msg_id=cutoff_id))
+                        (ag, pool.submit(execute_chat_turn, proj, ag, clean_text, use_tools=use_tools, web=web, cancel_event=cancel_ev, max_msg_id=cutoff_id))
                         for ag in VALID_AGENTS
                     ]
                     for ag, fut in futs:
@@ -2136,7 +2209,9 @@ def create_app(
                             kind="notice",
                         )
 
-                    if bool(proj.get("auto_summary", 1)):
+                    if web and proj.get("auto_summary", 1) and any(r["ok"] for r in replies):
+                        web_recap(project_id, [r["message"] for r in replies if r["ok"]])
+                    if not web and bool(proj.get("auto_summary", 1)):
                         # Separate speaker summary step (non-fatal if speaker fails)
                         speaker_res = run_speaker_summary(
                             store=store,
@@ -2155,7 +2230,7 @@ def create_app(
                     "speaker_ok": speaker_ok,
                 }
 
-            res = execute_chat_turn(proj, target, hint_text=clean_text, use_tools=use_tools, cancel_event=cancel_ev)
+            res = execute_chat_turn(proj, target, hint_text=clean_text, use_tools=use_tools, web=web, cancel_event=cancel_ev)
             return {"ok": res["ok"], "stopped": bool(res.get("stopped")), "target": target}
 
         return finish_round(project_id, work)

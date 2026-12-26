@@ -754,8 +754,18 @@ async function checkViewportRules(width, height) {
       if (stH > 160) issues.push(`compact host did not shrink at ${width}x${height}: ${stH}`);
     }
     if (width <= 390) {
-      toggleMapPanel();
-      for (const id of ["btnSound", "btnEnergy", "btnMap", "btnCalm", "btnSwapHost", "btnPlan", "btnFix", "btnSummarise"]) {
+      el("btnComicMore").click();
+      await new Promise(r => requestAnimationFrame(r));
+      for (const id of ["btnComicMore", "comicMoreEnergy", "comicMoreControl", "comicMoreCalm", "comicMoreReading"]) {
+        const b = el(id);
+        const r = b.getBoundingClientRect();
+        if (r.height < 44 || !b.contains(document.elementFromPoint(r.x + r.width/2, r.y + r.height/2))) {
+          issues.push("Unreachable List action " + id + " at " + width + "x" + height);
+        }
+      }
+      el("comicMoreControl").click();
+      if (!el("layout").classList.contains("map-drawer-open")) issues.push("Control room did not open");
+      for (const id of ["btnSound", "btnCalm", "btnSwapHost", "btnPlan", "btnFix", "btnSummarise"]) {
         const b = el(id);
         const h = b ? b.getBoundingClientRect().height : 0;
         if (h < 43) issues.push(`phone button ${id} too short at ${width}x${height}: ${h}`);

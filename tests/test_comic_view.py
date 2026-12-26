@@ -42,6 +42,14 @@ class ComicTestAdapter:
         self.is_fake = False
 
     def send(self, prompt, role, mode, *, model="", work_dir="", session_id="", extra_dirs=None, timeout_sec=300, effort=""):
+        if role == "web":
+            time.sleep({"claude": 0.1, "gpt": 0.3, "gemini": 1.5}[self.name])
+            answers = {
+                "claude": "Web search worked this time. Apollo 11 landed on the Moon on 1969-07-20.\nhttps://www.nasa.gov/mission/apollo-11/",
+                "gpt": "I'll check NASA and ESA... Apollo 11 returned to Earth on 1969-07-24.\nhttps://www.nasa.gov/mission/apollo-11/\nhttps://www.esa.int/",
+                "gemini": "I have web search available now. Apollo 11 launched on 1969-07-16.",
+            }
+            return AdapterResult(ok=True, text=answers[self.name], model="test", duration_ms=1500)
         if role == "speaker_summary":
             return AdapterResult(
                 ok=True,
