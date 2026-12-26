@@ -106,14 +106,6 @@ function syncLayoutMode() {
       soundSlot.insertBefore(readBtn, soundBtn);
     }
   }
-  const viewSwitch = el("btnViewComic") && el("btnViewComic").parentElement;
-  if (viewSwitch) {
-    const vsSlot = (wide || viewMode === "comic") ? el("btnEnergy").parentElement : el("btnSwapHost").parentElement;
-    if (viewSwitch.parentElement !== vsSlot) {
-      if (wide || viewMode === "comic") vsSlot.prepend(viewSwitch);
-      else vsSlot.appendChild(viewSwitch);
-    }
-  }
   const vv = window.visualViewport;
   const keyboardOpen = Boolean(vv && vv.height < window.innerHeight * 0.78);
   const stacked = window.innerWidth <= 680 && el("missingList").childElementCount &&

@@ -344,6 +344,34 @@ async function realClick(selector, label) {
   assert.equal(freeVoiceRes.afterBoundary, "Second free sentence.");
   assert.equal(freeVoiceRes.afterStop2, 0);
 
+  // A silent gap holds the last highlight. Unmatched speech clears it.
+  const pauseFrames = await evalFn(async () => {
+    const box = document.querySelector('#comicGrid [data-seat="host"] .comic-say');
+    const spoken = "First line. Second line. Offscreen words. Last line.";
+    box.textContent = "First line. Second line. Last line.";
+    const ctrl = SplitDeckReadAlong.createReadAlongController({ isEnabled: () => true });
+    ctrl.start({ container: box, spoken });
+    const starts = [...spoken].map((_, i) => i * 0.04 + (i >= spoken.indexOf("Second") ? 0.6 : 0));
+    ctrl.pushAlignment({ characters: [...spoken], character_start_times_seconds: starts,
+      character_end_times_seconds: starts.map(t => t + 0.04) });
+    const audio = Object.assign(new EventTarget(), { duration: 3, currentTime: 0 });
+    ctrl.attachAudio(audio);
+    const frames = [];
+    for (const time of [0.2, 0.55, 0.8, 1.05, 1.1, 1.8, 2.4, 3]) {
+      audio.currentTime = time;
+      audio.dispatchEvent(new Event("timeupdate"));
+      await new Promise(requestAnimationFrame);
+      await Promise.all(box.getAnimations({ subtree: true }).map(a => a.finished));
+      frames.push([...box.querySelectorAll("span.read-along-sent")].filter(n =>
+        n.getBoundingClientRect().width && getComputedStyle(n).backgroundColor !== "rgba(0, 0, 0, 0)"
+      ).map(n => n.innerText).join(""));
+    }
+    ctrl.stop();
+    return frames;
+  });
+  assert.deepEqual(pauseFrames, ["First line.", "First line.", "First line.", "First line.",
+    "Second line.", "", "Last line.", ""]);
+
   // --- TEST 8: Reader auto-scroll respects 5-second manual scroll ---
   await realClick('#comicGrid .comic-panel[data-seat="gpt"] [data-read-all="gpt"]', "Open GPT Read all");
   await waitFor(() => document.getElementById("comicReader").classList.contains("open"), "reader open");

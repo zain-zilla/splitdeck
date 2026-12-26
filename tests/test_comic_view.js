@@ -397,8 +397,9 @@ async function runComicChecks() {
   await wait(140);
   el("btnViewList").click();
   check(document.body.classList.contains("view-list"), "Switched to List mid-stream");
-  await wait(140);
-  check(el("feed").innerText.includes("Live"), "List view shows live streaming text mid-stream");
+  const liveDeadline = performance.now() + 3000;
+  while (busy && !el("feed").innerText.includes("Live") && performance.now() < liveDeadline) await wait(16);
+  check(busy && el("feed").innerText.includes("Live"), "List view shows live streaming text mid-stream");
   el("btnViewComic").click();
   check(document.body.classList.contains("view-comic"), "Switched back to Comic mid-stream");
   await switchPromise;

@@ -191,10 +191,12 @@ async function testReadingInteractions() {
   hitClick(el("btnCloseReading"), "Close Reading");
   await wait(120);
 
-  // 8. List view: Reading button sits next to Sound, and List message body uses reading settings + Dark paper contrast
+  // 8. List view: Reading opens from More, and List uses the selected paper.
   setViewMode("list");
   await wait(120);
-  hitClick(el("btnReading"), "List Reading button next to Sound");
+  hitClick(el("btnComicMore"), "List More");
+  await wait(100);
+  hitClick(el("comicMoreReading"), "List More -> Reading");
   await wait(580);
   check(el("readingPanel").classList.contains("open"), "List Reading button opened Reading panel");
   hitClick(document.querySelector('[data-read-paper="dark"]'), "Paper Dark in List");

@@ -537,19 +537,20 @@
     }
 
     function pickSentenceAtTime(t, duration) {
+      if (duration > 0 && t >= duration) return -1;
       const hasAnyTiming = groupTimings.some(Boolean);
       if (hasAnyTiming) {
-        for (let i = 0; i < groupTimings.length; i++) {
+        for (let i = groupTimings.length - 1; i >= 0; i--) {
           const seg = groupTimings[i];
-          if (seg && t >= seg.start && t <= seg.end) {
-            return i;
-          }
-        }
-        for (let i = 0; i < groupTimings.length; i++) {
-          const seg = groupTimings[i];
-          if (seg && t >= seg.start - 0.03 && t <= seg.end + 0.06) {
-            return i;
-          }
+          if (!seg || t < seg.start) continue;
+          if (t <= seg.end) return i;
+          // Hold across punctuation and silence, never across off-screen speech.
+          const end = domRanges[i].end;
+          const nextWord = spokenText.slice(end).search(/[\p{L}\p{N}]/u);
+          if (nextWord < 0) return i;
+          if (domRanges[i + 1]?.start === end + nextWord) return i;
+          const nextStart = alignStarts[end + nextWord];
+          return nextStart != null && t < nextStart ? i : -1;
         }
         return -1;
       }

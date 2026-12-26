@@ -225,7 +225,18 @@ async function pressKey(key) {
     assert.equal(comicCheck.ctrlQuiet, false, `Control room pill stays orange when approval waits at ${w}x${h}`);
 
     // Opening the line MUST NOT rebuild any comic panels and MUST NOT shift panels (no flash!)
-    await evalFn(() => {
+    await evalFn(async () => {
+      const deadline = performance.now() + 3000;
+      let previous, stable = 0;
+      while (stable < 5) {
+        await new Promise(requestAnimationFrame);
+        const rects = [...document.querySelectorAll("#comicGrid .comic-panel")]
+          .map(panel => panel.getBoundingClientRect().toJSON());
+        const current = JSON.stringify(rects);
+        stable = rects.length && current === previous ? stable + 1 : 0;
+        previous = current;
+        if (performance.now() > deadline) throw new Error("Comic panels did not settle");
+      }
       window.__panelsBefore = [...document.querySelectorAll("#comicGrid .comic-panel")];
       window.__rectsBefore = window.__panelsBefore.map((p) => {
         const r = p.getBoundingClientRect();

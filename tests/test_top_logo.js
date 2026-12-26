@@ -247,6 +247,31 @@ const LONG_NAME = "SplitDeck Very Long Project Name That Must End With Ellipsis 
       };
 
       await checkHeader(`${mode} ${s.w}x${s.h} Team Test`, false);
+      if (mode === "list") {
+        const metrics = await evalFn(() => {
+          const header = document.querySelector(".deck-header");
+          const visible = [...header.querySelectorAll("*")].filter(n => n.getClientRects().length);
+          const size = n => parseFloat(getComputedStyle(n).fontSize);
+          const labels = visible.filter(n => [...n.childNodes].some(c => c.nodeType === 3 && c.textContent.trim()));
+          return {
+            selectedPaper: getComputedStyle(el("btnViewList")).backgroundColor,
+            smallest: Math.min(...labels.map(size)),
+            title: size(el("projTitle")),
+            height: Math.min(...visible.filter(n => n.matches("button")).map(n => n.getBoundingClientRect().height)),
+            modes: [...header.querySelectorAll(".view-switch-btn")].filter(n => {
+              const r = n.getBoundingClientRect();
+              return n.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2));
+            }).map(n => n.innerText),
+          };
+        });
+        assert.deepEqual(metrics.modes, ["Comic", "List"], "Both view buttons visible and clickable at " + s.w);
+        assert.equal(metrics.selectedPaper, "rgb(169, 240, 220)", "Dark List label on mint background");
+        assert.ok(metrics.height >= 44, "List buttons at least 44px tall");
+        if (s.w >= 1280) {
+          assert.ok(metrics.smallest >= 13 && metrics.title >= 20, JSON.stringify(metrics));
+        }
+        if (shotDir) await captureShot("list-" + s.w + "x" + s.h + ".png");
+      }
 
       // Capture clean Comic screenshots at 829x1036 and 907x1053 (approval + 3 quiet questions closed & opened + top logo!)
       if (shotDir && mode === "comic" && (s.w === 829 || s.w === 907)) {
