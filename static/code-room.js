@@ -69,6 +69,8 @@
       conflictDiskSha: "",
       saveTimer: null,
       saving: false,
+      running: false,
+      lastResult: null,
       nodes: {},
     };
 
@@ -122,6 +124,162 @@
       row.append(btnOverwrite, btnReload);
       box.append(row);
       box.hidden = false;
+    }
+
+    function insertTextAtCursor(editor, text) {
+      if (!editor) return;
+      editor.focus();
+      let inserted = false;
+      try {
+        inserted = Boolean(document.execCommand && document.execCommand("insertText", false, text));
+      } catch {
+        inserted = false;
+      }
+      if (!inserted) {
+        const start = editor.selectionStart ?? 0;
+        const end = editor.selectionEnd ?? start;
+        editor.setRangeText(text, start, end, "end");
+        editor.dispatchEvent(new Event("input", { bubbles: true }));
+      }
+    }
+
+    function jumpToLine(lineNumber, targetFile) {
+      const go = async () => {
+        if (targetFile && targetFile !== state.openFile && state.files.includes(targetFile)) {
+          await openPracticeFile(targetFile);
+        }
+        const editor = state.nodes.editor;
+        if (!editor) return;
+        const lines = String(editor.value || "").split("\n");
+        const clamped = Math.max(1, Math.min(lines.length, Number(lineNumber) || 1));
+        let offset = 0;
+        for (let i = 0; i < clamped - 1; i++) {
+          offset += lines[i].length + 1;
+        }
+        const lineLen = lines[clamped - 1].length;
+        editor.focus();
+        editor.setSelectionRange(offset, offset + lineLen);
+        const lh = parseFloat(getComputedStyle(editor).lineHeight) || 26;
+        editor.scrollTop = Math.max(0, (clamped - 3) * lh);
+        updateLineNumbers(clamped);
+      };
+      go();
+    }
+
+    function syncRunButtons() {
+      const { btnRun, btnTest, btnStop } = state.nodes;
+      if (btnRun) btnRun.disabled = !state.canRun || state.running;
+      if (btnTest) btnTest.disabled = !state.canRun || state.running;
+      if (btnStop) btnStop.disabled = !state.running;
+    }
+
+    function renderRunResult(data) {
+      state.lastResult = data;
+      const { resultSummary, resultDetails, resultPre, btnJumpLine } = state.nodes;
+      if (resultSummary) {
+        resultSummary.textContent = data.summary_line || "Done.";
+      }
+      if (btnJumpLine) {
+        if (data.error_line) {
+          const label = data.error_file && data.error_file !== state.openFile
+            ? `${data.error_file}: line ${data.error_line}`
+            : `Line ${data.error_line}`;
+          btnJumpLine.textContent = label;
+          btnJumpLine.hidden = false;
+          btnJumpLine.onclick = () => jumpToLine(data.error_line, data.error_file);
+        } else {
+          btnJumpLine.hidden = true;
+          btnJumpLine.onclick = null;
+        }
+      }
+      if (resultPre) {
+        resultPre.textContent = data.output || "(no output)";
+      }
+      if (resultDetails) {
+        resultDetails.hidden = !data.output;
+        resultDetails.open = false;
+      }
+    }
+
+    async function runOpenFile() {
+      if (!state.canRun || state.running) return;
+      if (!state.openFile) {
+        renderRunResult({ summary_line: "Open or create a .py file first.", output: "" });
+        return;
+      }
+      if (state.dirty) {
+        const savedOk = await saveCurrentFile({ force: false, auto: false });
+        if (!savedOk) return;
+      }
+      state.running = true;
+      syncRunButtons();
+      if (state.nodes.resultSummary) state.nodes.resultSummary.textContent = `Running ${state.openFile}…`;
+      if (state.nodes.btnJumpLine) state.nodes.btnJumpLine.hidden = true;
+      try {
+        const res = await fetch("/api/code/run", {
+          method: "POST",
+          headers: codeHeaders(),
+          body: JSON.stringify({
+            folder: state.folderPath,
+            name: state.openFile,
+            stdin_text: state.nodes.stdinInput ? state.nodes.stdinInput.value : "",
+          }),
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok || !data.ok) {
+          renderRunResult({ summary_line: data.detail || "Run failed.", output: "" });
+          return;
+        }
+        renderRunResult(data);
+      } catch {
+        renderRunResult({ summary_line: "Could not reach SplitDeck to run code.", output: "" });
+      } finally {
+        state.running = false;
+        syncRunButtons();
+      }
+    }
+
+    async function runTests() {
+      if (!state.canRun || state.running) return;
+      if (state.openFile && state.dirty) {
+        const savedOk = await saveCurrentFile({ force: false, auto: false });
+        if (!savedOk) return;
+      }
+      state.running = true;
+      syncRunButtons();
+      if (state.nodes.resultSummary) state.nodes.resultSummary.textContent = "Running pytest…";
+      if (state.nodes.btnJumpLine) state.nodes.btnJumpLine.hidden = true;
+      try {
+        const res = await fetch("/api/code/test", {
+          method: "POST",
+          headers: codeHeaders(),
+          body: JSON.stringify({ folder: state.folderPath }),
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok || !data.ok) {
+          renderRunResult({ summary_line: data.detail || "Test run failed.", output: "" });
+          return;
+        }
+        renderRunResult(data);
+      } catch {
+        renderRunResult({ summary_line: "Could not reach SplitDeck to run tests.", output: "" });
+      } finally {
+        state.running = false;
+        syncRunButtons();
+      }
+    }
+
+    async function stopRun() {
+      if (!state.running) return;
+      try {
+        await fetch("/api/code/stop", {
+          method: "POST",
+          headers: codeHeaders(),
+          body: "{}",
+        });
+      } catch {
+        /* ignore */
+      }
     }
 
     function updateLineNumbers(highlightLine) {
@@ -595,6 +753,33 @@
         }
       });
       btnSaveFile.addEventListener("click", () => saveCurrentFile({ force: false, auto: false }));
+      btnRun.addEventListener("click", () => runOpenFile());
+      btnTest.addEventListener("click", () => runTests());
+      btnStop.addEventListener("click", () => stopRun());
+      editor.addEventListener("keydown", (ev) => {
+        if ((ev.ctrlKey || ev.metaKey) && ev.key === "Enter") {
+          ev.preventDefault();
+          runOpenFile();
+          return;
+        }
+        if (ev.key === "Tab" && !ev.ctrlKey && !ev.metaKey && !ev.altKey) {
+          ev.preventDefault();
+          insertTextAtCursor(editor, "    ");
+          return;
+        }
+        if (ev.key === "Enter" && !ev.ctrlKey && !ev.metaKey && !ev.altKey && !ev.shiftKey) {
+          const pos = editor.selectionStart ?? 0;
+          const before = editor.value.slice(0, pos);
+          const lineStart = before.lastIndexOf("\n") + 1;
+          const currentLine = before.slice(lineStart);
+          const indentMatch = currentLine.match(/^[ \t]*/);
+          const indent = indentMatch ? indentMatch[0] : "";
+          if (indent) {
+            ev.preventDefault();
+            insertTextAtCursor(editor, "\n" + indent);
+          }
+        }
+      });
       editor.addEventListener("input", () => {
         updateLineNumbers();
         scheduleAutoSave();

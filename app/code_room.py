@@ -1,9 +1,14 @@
 from __future__ import annotations
 
+import codecs
 import hashlib
 import os
 import re
 import secrets
+import subprocess
+import sys
+import threading
+import time
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
@@ -12,7 +17,9 @@ from fastapi import FastAPI, HTTPException, Query, Request
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 
+from app.adapters import BLOCKED_ENV_KEYS
 from app.protocol import is_secret_path
+from app.win_job import TurnTree, reap_process_tree
 
 DEFAULT_VAULT_ROOT = Path(r"C:\ai-stack\Zilla Vault")
 DEFAULT_STEP_NOTE = DEFAULT_VAULT_ROOT / "02 Projects" / "Tiny Agent.md"
@@ -22,6 +29,13 @@ CODE_TOKEN_HEADER = "X-SplitDeck-Code-Token"
 ALLOWED_CODE_EXTENSIONS = frozenset({".py", ".txt", ".md", ".csv", ".json"})
 SKIP_DIRS = frozenset({".git", "__pycache__", ".venv", "venv", ".pytest_cache", "node_modules", ".mypy_cache"})
 MAX_FILE_BYTES = 512 * 1024
+MAX_OUTPUT_CHARS = 20_000
+DEFAULT_RUN_TIMEOUT_SEC = 10.0
+
+_SENSITIVE_ENV_RE = re.compile(
+    r"(?:api_?key|secret|token|password|passwd|credential|private_?key|auth|elevenlabs|openai|anthropic|gemini|claude|codex)",
+    re.I,
+)
 
 
 class SaveFileInput(BaseModel):
@@ -31,6 +45,16 @@ class SaveFileInput(BaseModel):
     expected_sha256: str | None = None
     force: bool = False
     create_only: bool = False
+
+
+class RunCodeInput(BaseModel):
+    folder: str = ""
+    name: str = Field(..., min_length=1, max_length=260)
+    stdin_text: str = Field(default="", max_length=4000)
+
+
+class TestCodeInput(BaseModel):
+    folder: str = ""
 
 
 def _parse_host_header(raw_host: str) -> tuple[str, int | None]:
@@ -48,7 +72,7 @@ def is_local_127_host(request: Request) -> bool:
 
 def require_code_room_request(request: Request, expected_token: str) -> None:
     """
-    Safety gate for Run, Test, Save, Hint, and Done:
+    Safety gate for Run, Test, Save, Stop, Hint, and Done:
     - Host MUST be 127.0.0.1
     - Origin MUST be present, use http/https on 127.0.0.1, and match Host port
     - X-SplitDeck-Code-Token MUST match this server run's secret token
@@ -161,14 +185,12 @@ def resolve_safe_practice_file(folder: Path, raw_name: str) -> tuple[Path, str]:
     root_real = Path(os.path.realpath(str(folder)))
     candidate = root_real.joinpath(*parts)
 
-    # Check every ancestor and the candidate itself so symlinks/junctions out of the folder are blocked
     walk = root_real
     for seg in parts:
         walk = walk / seg
         if walk.is_symlink() or os.path.islink(str(walk)):
             if not _is_within_real(walk, root_real):
                 raise HTTPException(status_code=403, detail="Links outside the practice folder are refused.")
-            # Even if pointing inside, refuse links that point to disallowed/secret targets
             real_target = Path(os.path.realpath(str(walk)))
             if _is_env_or_secret_name(str(real_target)):
                 raise HTTPException(status_code=403, detail="Links to secret files are refused.")
@@ -189,7 +211,6 @@ def list_practice_files(folder: Path) -> list[str]:
     found: list[str] = []
     for dirpath, dirnames, filenames in os.walk(root_real, followlinks=False):
         cur = Path(dirpath)
-        # Prune skipped/hidden/escaping directories
         kept_dirs: list[str] = []
         for d in sorted(dirnames):
             if d in SKIP_DIRS or d.startswith("."):
@@ -327,6 +348,346 @@ def parse_today_step(note_path: Path) -> dict[str, Any]:
     }
 
 
+def sanitized_practice_env() -> dict[str, str]:
+    """Starts practice code without API keys, tokens, or secret environment variables."""
+    env: dict[str, str] = {}
+    for k, v in os.environ.items():
+        if k.upper() in BLOCKED_ENV_KEYS or _SENSITIVE_ENV_RE.search(k):
+            continue
+        env[k] = v
+    env["PYTHONIOENCODING"] = "utf-8"
+    env["PYTHONUTF8"] = "1"
+    env["PYTHONDONTWRITEBYTECODE"] = "1"
+    return env
+
+
+def parse_run_result(
+    *,
+    mode: str,
+    folder: Path,
+    open_file: str,
+    returncode: int | None,
+    stdout: str,
+    stderr: str,
+    timed_out: bool,
+    stopped: bool,
+    timeout_sec: float,
+) -> dict[str, Any]:
+    combined = (stdout or "") + (("\n" if stdout and stderr and not stdout.endswith("\n") else "") + (stderr or ""))
+    combined = combined.strip("\r\n")
+    folder_real = Path(os.path.realpath(str(folder)))
+
+    if stopped:
+        return {
+            "summary_line": "Stopped.",
+            "error_line": None,
+            "error_file": "",
+            "pytest_summary": "",
+        }
+    if timed_out:
+        secs = int(timeout_sec) if float(timeout_sec).is_integer() else round(timeout_sec, 1)
+        return {
+            "summary_line": f"Stopped after {secs} seconds.",
+            "error_line": None,
+            "error_file": "",
+            "pytest_summary": "",
+        }
+
+    # Find error line number inside the practice folder (traceback or pytest format)
+    error_line: int | None = None
+    error_file = ""
+
+    tb_matches = list(re.finditer(r'File "([^"]+)", line (\d+)', combined))
+    for m in tb_matches:
+        fpath, lno = m.group(1), int(m.group(2))
+        try:
+            real_f = Path(os.path.realpath(fpath))
+            if real_f.is_relative_to(folder_real):
+                rel = real_f.relative_to(folder_real).as_posix()
+                error_file = rel
+                error_line = lno
+                if open_file and rel.lower() == open_file.lower():
+                    # Keep checking in case a later frame is also in open_file
+                    pass
+        except (OSError, ValueError):
+            if open_file and Path(fpath).name.lower() == Path(open_file).name.lower():
+                error_file = open_file
+                error_line = lno
+
+    if error_line is None:
+        # Pytest failure line format: delay.py:12: ZeroDivisionError or test_delay.py:8: AssertionError
+        for m in re.finditer(r"(?m)^([^\s:]+\.py):(\d+):", combined):
+            fname, lno = m.group(1).replace("\\", "/"), int(m.group(2))
+            cand = folder_real / fname
+            if _is_within_real(cand, folder_real) and cand.is_file():
+                error_file = Path(os.path.realpath(str(cand))).relative_to(folder_real).as_posix()
+                error_line = lno
+
+    non_empty = [ln.strip() for ln in combined.splitlines() if ln.strip()]
+    pytest_summary = ""
+    if mode == "test":
+        for ln in reversed(non_empty):
+            m_py = re.search(r"(\d+\s+(?:failed|passed|errors?)(?:,\s*\d+\s+(?:failed|passed|skipped|errors?))*)", ln, re.I)
+            if m_py:
+                pytest_summary = m_py.group(1)
+                break
+
+    if returncode == 0:
+        if mode == "test":
+            summary_line = non_empty[-1] if non_empty else "Tests passed."
+        else:
+            summary_line = non_empty[-1] if non_empty else "Finished with no output."
+        return {
+            "summary_line": summary_line,
+            "error_line": None,
+            "error_file": "",
+            "pytest_summary": pytest_summary,
+        }
+
+    # Non-zero exit: pick the clearest final error line
+    err_lines = [ln.strip() for ln in (stderr or "").splitlines() if ln.strip()]
+    summary_line = ""
+    if mode == "test":
+        e_lines = [
+            ln[1:].strip()
+            for ln in non_empty
+            if (ln.startswith("E ") or ln.startswith("E\t")) and not ln[1:].lstrip().startswith("+")
+        ]
+        if e_lines and pytest_summary:
+            summary_line = f"{pytest_summary}: {e_lines[0]}"
+        elif pytest_summary:
+            summary_line = pytest_summary
+        elif err_lines:
+            summary_line = err_lines[-1]
+        elif non_empty:
+            summary_line = non_empty[-1]
+        else:
+            summary_line = f"Tests failed (exit code {returncode})."
+    else:
+        if err_lines:
+            summary_line = err_lines[-1]
+        elif non_empty:
+            summary_line = non_empty[-1]
+        else:
+            summary_line = f"Program exited with code {returncode}."
+
+    return {
+        "summary_line": summary_line,
+        "error_line": error_line,
+        "error_file": error_file,
+        "pytest_summary": pytest_summary,
+    }
+
+
+class PracticeRunner:
+    """Runs Python files or pytest inside the practice folder with process-tree cleanup and output caps."""
+
+    def __init__(self, *, timeout_sec: float = DEFAULT_RUN_TIMEOUT_SEC, max_output_chars: int = MAX_OUTPUT_CHARS) -> None:
+        self.timeout_sec = float(timeout_sec)
+        self.max_output_chars = int(max_output_chars)
+        self._lock = threading.Lock()
+        self._active: dict[str, Any] | None = None
+
+    def stop_active(self) -> bool:
+        with self._lock:
+            cur = self._active
+            if not cur:
+                return False
+            cur["cancel"].set()
+            tree = cur.get("tree")
+            proc = cur.get("proc")
+        if tree is not None:
+            try:
+                tree.stop()
+            except Exception:
+                pass
+        elif proc is not None:
+            reap_process_tree(proc)
+        return True
+
+    def execute(
+        self,
+        *,
+        cmd: list[str],
+        folder: Path,
+        mode: str,
+        open_file: str = "",
+        stdin_text: str = "",
+    ) -> dict[str, Any]:
+        cancel_ev = threading.Event()
+        entry: dict[str, Any] = {"cancel": cancel_ev, "tree": None, "proc": None}
+        with self._lock:
+            if self._active is not None:
+                raise HTTPException(status_code=409, detail="Code is already running. Press Stop first.")
+            self._active = entry
+
+        t0 = time.perf_counter()
+        tree = TurnTree() if os.name == "nt" else None
+        entry["tree"] = tree
+        proc: subprocess.Popen[bytes] | None = None
+        timed_out = False
+        stopped = False
+
+        out_lock = threading.Lock()
+        cap_state = {"remaining": self.max_output_chars, "truncated": False}
+        stdout_parts: list[str] = []
+        stderr_parts: list[str] = []
+
+        def drain(stream: Any, sink: list[str]) -> None:
+            decoder = codecs.getincrementaldecoder("utf-8")("replace")
+            try:
+                while True:
+                    chunk = stream.read(4096)
+                    if not chunk:
+                        tail = decoder.decode(b"", final=True)
+                        if tail:
+                            with out_lock:
+                                if cap_state["remaining"] > 0:
+                                    take = tail[: cap_state["remaining"]]
+                                    sink.append(take)
+                                    cap_state["remaining"] -= len(take)
+                                    if len(take) < len(tail):
+                                        cap_state["truncated"] = True
+                                else:
+                                    cap_state["truncated"] = True
+                        break
+                    text = decoder.decode(chunk)
+                    if not text:
+                        continue
+                    with out_lock:
+                        if cap_state["remaining"] > 0:
+                            take = text[: cap_state["remaining"]]
+                            sink.append(take)
+                            cap_state["remaining"] -= len(take)
+                            if len(take) < len(text):
+                                cap_state["truncated"] = True
+                        else:
+                            cap_state["truncated"] = True
+            except Exception:
+                pass
+            finally:
+                try:
+                    stream.close()
+                except Exception:
+                    pass
+
+        try:
+            popen_kwargs: dict[str, Any] = {
+                "cwd": str(folder),
+                "stdin": subprocess.PIPE,
+                "stdout": subprocess.PIPE,
+                "stderr": subprocess.PIPE,
+                "env": sanitized_practice_env(),
+                "shell": False,
+            }
+            if os.name == "nt":
+                popen_kwargs["creationflags"] = 0x00000004 | subprocess.CREATE_NO_WINDOW  # CREATE_SUSPENDED | CREATE_NO_WINDOW
+
+            proc = subprocess.Popen(cmd, **popen_kwargs)
+            entry["proc"] = proc
+
+            if tree is not None:
+                tree.join_and_resume(proc)
+
+            t_out = threading.Thread(target=drain, args=(proc.stdout, stdout_parts), daemon=True)
+            t_err = threading.Thread(target=drain, args=(proc.stderr, stderr_parts), daemon=True)
+            t_out.start()
+            t_err.start()
+
+            def feed_stdin() -> None:
+                try:
+                    if proc and proc.stdin:
+                        if stdin_text:
+                            payload = stdin_text if stdin_text.endswith("\n") else (stdin_text + "\n")
+                            proc.stdin.write(payload.encode("utf-8"))
+                            proc.stdin.flush()
+                        proc.stdin.close()
+                except Exception:
+                    pass
+
+            t_in = threading.Thread(target=feed_stdin, daemon=True)
+            t_in.start()
+
+            deadline = time.monotonic() + self.timeout_sec
+            while proc.poll() is None:
+                if cancel_ev.is_set():
+                    stopped = True
+                    if tree is not None:
+                        tree.stop()
+                    else:
+                        reap_process_tree(proc)
+                    break
+                if time.monotonic() >= deadline:
+                    timed_out = True
+                    if tree is not None:
+                        tree.stop()
+                    else:
+                        reap_process_tree(proc)
+                    break
+                time.sleep(0.025)
+
+            if cancel_ev.is_set() and not timed_out:
+                stopped = True
+
+            if tree is not None:
+                tree.finish()
+            else:
+                try:
+                    proc.wait(timeout=2)
+                except Exception:
+                    reap_process_tree(proc)
+
+            t_out.join(timeout=2)
+            t_err.join(timeout=2)
+            t_in.join(timeout=1)
+
+            rc = proc.poll()
+            stdout_text = "".join(stdout_parts)
+            stderr_text = "".join(stderr_parts)
+            combined = (stdout_text + (("\n" if stdout_text and stderr_text and not stdout_text.endswith("\n") else "") + stderr_text))[: self.max_output_chars]
+            if cap_state["truncated"]:
+                combined = combined[: max(0, self.max_output_chars - 32)] + "\n[Output capped at 20,000 chars]"
+
+            parsed = parse_run_result(
+                mode=mode,
+                folder=folder,
+                open_file=open_file,
+                returncode=rc,
+                stdout=stdout_text,
+                stderr=stderr_text,
+                timed_out=timed_out,
+                stopped=stopped,
+                timeout_sec=self.timeout_sec,
+            )
+            return {
+                "ok": True,
+                "mode": mode,
+                "file": open_file,
+                "returncode": rc,
+                "passed": bool(rc == 0 and not timed_out and not stopped),
+                "timed_out": timed_out,
+                "stopped": stopped,
+                "truncated": bool(cap_state["truncated"]),
+                "duration_ms": max(1, int((time.perf_counter() - t0) * 1000)),
+                "summary_line": parsed["summary_line"],
+                "error_line": parsed["error_line"],
+                "error_file": parsed["error_file"],
+                "pytest_summary": parsed["pytest_summary"],
+                "output": combined,
+            }
+        finally:
+            if tree is not None:
+                try:
+                    tree.finish()
+                except Exception:
+                    pass
+            elif proc is not None and proc.poll() is None:
+                reap_process_tree(proc)
+            with self._lock:
+                if self._active is entry:
+                    self._active = None
+
+
 def register_code_room_routes(
     app: FastAPI,
     *,
@@ -338,6 +699,8 @@ def register_code_room_routes(
     vault_root = Path(cfg.get("vault_root") or DEFAULT_VAULT_ROOT)
     default_note = Path(cfg.get("default_note") or (vault_root / "02 Projects" / "Tiny Agent.md"))
     default_folder = Path(cfg.get("default_folder") or DEFAULT_PRACTICE_FOLDER)
+    run_timeout_sec = float(cfg.get("run_timeout_sec", DEFAULT_RUN_TIMEOUT_SEC))
+    practice_runner = PracticeRunner(timeout_sec=run_timeout_sec, max_output_chars=MAX_OUTPUT_CHARS)
 
     @app.get("/api/code/status")
     def code_room_status(request: Request) -> dict[str, Any]:
@@ -433,9 +796,44 @@ def register_code_room_routes(
             "mtime_ns": target.stat().st_mtime_ns,
         }
 
+    @app.post("/api/code/run")
+    def run_code_file(request: Request, body: RunCodeInput) -> dict[str, Any]:
+        require_code_room_request(request, token)
+        folder_path = resolve_practice_folder(body.folder, default_folder)
+        target, rel_name = resolve_safe_practice_file(folder_path, body.name)
+        if target.suffix.lower() != ".py":
+            raise HTTPException(status_code=400, detail="Run only executes .py files.")
+        if not target.is_file():
+            raise HTTPException(status_code=404, detail=f"File not found: {rel_name}")
+        return practice_runner.execute(
+            cmd=[sys.executable, "-u", str(target)],
+            folder=folder_path,
+            mode="run",
+            open_file=rel_name,
+            stdin_text=body.stdin_text,
+        )
+
+    @app.post("/api/code/test")
+    def test_code_folder(request: Request, body: TestCodeInput) -> dict[str, Any]:
+        require_code_room_request(request, token)
+        folder_path = resolve_practice_folder(body.folder, default_folder)
+        if not folder_path.is_dir():
+            raise HTTPException(status_code=404, detail="Practice folder does not exist yet.")
+        return practice_runner.execute(
+            cmd=[sys.executable, "-m", "pytest", "-q"],
+            folder=folder_path,
+            mode="test",
+        )
+
+    @app.post("/api/code/stop")
+    def stop_code_run(request: Request) -> dict[str, Any]:
+        require_code_room_request(request, token)
+        return {"ok": True, "stopped": practice_runner.stop_active()}
+
     return {
         "token": token,
         "vault_root": vault_root,
         "default_note": default_note,
         "default_folder": default_folder,
+        "runner": practice_runner,
     }

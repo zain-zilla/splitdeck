@@ -86,14 +86,18 @@ def _make_code_client(tmp_path: Path, **extra_kwargs):
     practice = tmp_path / "practice"
     practice.mkdir()
 
+    cfg = {
+        "vault_root": str(vault),
+        "default_note": str(tiny_note),
+        "default_folder": str(practice),
+    }
+    if "code_room_config" in extra_kwargs:
+        cfg.update(extra_kwargs.pop("code_room_config") or {})
+
     app = create_app(
         db=Database(tmp_path / "code.db"),
         env_path=tmp_path / ".env",
-        code_room_config={
-            "vault_root": str(vault),
-            "default_note": str(tiny_note),
-            "default_folder": str(practice),
-        },
+        code_room_config=cfg,
         **extra_kwargs,
     )
     client = TestClient(app, base_url="http://127.0.0.1:8766")
@@ -223,4 +227,147 @@ def test_step2_today_step_safe_files_and_conflict(tmp_path: Path):
         headers={"Origin": "http://127.0.0.1:8766", "X-SplitDeck-Code-Token": "wrong-key"},
         json={"name": "delay.py", "content": "bad"},
     ).status_code == 403
+
+
+def test_step3_run_test_stdin_error_line_timeout_stop_cap_and_safety(tmp_path: Path, monkeypatch):
+    import threading
+    import time
+
+    # Inject a sensitive key into parent environment to verify practice subprocess never sees it
+    monkeypatch.setenv("OPENAI_API_KEY", "sk-secret-must-not-leak-12345")
+    monkeypatch.setenv("ELEVENLABS_API_KEY", "el-secret-must-not-leak-67890")
+    monkeypatch.setenv("CUSTOM_SECRET_TOKEN", "tok-secret-must-not-leak")
+
+    client, headers, vault, practice, _, _ = _make_code_client(tmp_path)
+
+    # 1. Run with stdin input() and verify NO API keys leak into child env
+    (practice / "greeter.py").write_text(
+        "import os\n"
+        "name = input()\n"
+        "leaked = [k for k in ('OPENAI_API_KEY', 'ELEVENLABS_API_KEY', 'CUSTOM_SECRET_TOKEN') if k in os.environ]\n"
+        "print(f'Hello {name} leaked={len(leaked)}')\n",
+        encoding="utf-8",
+    )
+    r_run = client.post("/api/code/run", headers=headers, json={"name": "greeter.py", "stdin_text": "Zilla"})
+    assert r_run.status_code == 200
+    d_run = r_run.json()
+    assert d_run["passed"] is True
+    assert d_run["summary_line"] == "Hello Zilla leaked=0"
+    assert "sk-secret" not in d_run["output"]
+
+    # 2. Error parsing: last line big + exact line number inside user file
+    (practice / "boom.py").write_text(
+        "def calc(x):\n"
+        "    return 10 / x\n"
+        "\n"
+        "print(calc(0))\n",
+        encoding="utf-8",
+    )
+    r_err = client.post("/api/code/run", headers=headers, json={"name": "boom.py"})
+    assert r_err.status_code == 200
+    d_err = r_err.json()
+    assert d_err["passed"] is False
+    assert "ZeroDivisionError" in d_err["summary_line"]
+    assert d_err["error_line"] == 2
+    assert d_err["error_file"] == "boom.py"
+    assert "Traceback" in d_err["output"]
+
+    # 3. Pytest run in practice folder
+    (practice / "delay.py").write_text("def delay_ms(bpm):\n    return 0\n", encoding="utf-8")
+    (practice / "test_delay.py").write_text(
+        "from delay import delay_ms\n"
+        "def test_quarter():\n"
+        "    assert delay_ms(120) == 500\n",
+        encoding="utf-8",
+    )
+    r_test = client.post("/api/code/test", headers=headers, json={})
+    assert r_test.status_code == 200
+    d_test = r_test.json()
+    assert d_test["passed"] is False
+    assert "1 failed" in d_test["pytest_summary"]
+    assert d_test["error_line"] == 3
+    assert d_test["error_file"] == "test_delay.py"
+
+    # 4. Output cap at 20,000 characters
+    (practice / "noisy.py").write_text("print('A' * 35000)\n", encoding="utf-8")
+    r_cap = client.post("/api/code/run", headers=headers, json={"name": "noisy.py"})
+    assert r_cap.status_code == 200
+    d_cap = r_cap.json()
+    assert d_cap["truncated"] is True
+    assert len(d_cap["output"]) <= 20_000
+
+    # 5. Timeout kills entire process tree (including spawned child!)
+    short_dir = tmp_path / "short_timeout"
+    short_dir.mkdir()
+    short_client, short_headers, _, short_practice, _, _ = _make_code_client(
+        short_dir,
+        code_room_config={"run_timeout_sec": 1.2},
+    )
+    child_marker = short_practice / "child_alive.txt"
+    import json
+    child_code = f"import time, pathlib; time.sleep(2.5); pathlib.Path({str(child_marker)!r}).write_text('ALIVE')"
+    (short_practice / "slow_tree.py").write_text(
+        "import subprocess, sys, time\n"
+        f"p = subprocess.Popen([sys.executable, '-c', {json.dumps(child_code)}])\n"
+        "time.sleep(10)\n",
+        encoding="utf-8",
+    )
+    r_to = short_client.post("/api/code/run", headers=short_headers, json={"name": "slow_tree.py"})
+    assert r_to.status_code == 200
+    d_to = r_to.json()
+    assert d_to["timed_out"] is True
+    assert "Stopped after" in d_to["summary_line"]
+
+    # 6. Stop button kills active run cleanly
+    (practice / "sleeper.py").write_text("import time\ntime.sleep(10)\n", encoding="utf-8")
+    holder = {}
+
+    def _run_bg():
+        holder["resp"] = client.post("/api/code/run", headers=headers, json={"name": "sleeper.py"})
+
+    th = threading.Thread(target=_run_bg, daemon=True)
+    th.start()
+    time.sleep(0.25)
+    r_stop = client.post("/api/code/stop", headers=headers, json={})
+    assert r_stop.status_code == 200
+    assert r_stop.json()["stopped"] is True
+    th.join(timeout=5)
+    assert holder["resp"].status_code == 200
+    assert holder["resp"].json()["stopped"] is True
+
+    # Confirm grandchild from timeout test never wrote marker (killed with tree)
+    assert not child_marker.exists()
+
+    # 7. Safety: strange website / wrong Host / missing Origin / wrong Token MUST get 403
+    for endpoint, payload in (
+        ("/api/code/run", {"name": "greeter.py"}),
+        ("/api/code/test", {}),
+        ("/api/code/stop", {}),
+    ):
+        # Strange website open in user's browser
+        assert client.post(
+            endpoint,
+            headers={"Origin": "https://evil-site.example", "X-SplitDeck-Code-Token": headers["X-SplitDeck-Code-Token"]},
+            json=payload,
+        ).status_code == 403
+        # Missing Origin
+        assert client.post(
+            endpoint,
+            headers={"X-SplitDeck-Code-Token": headers["X-SplitDeck-Code-Token"]},
+            json=payload,
+        ).status_code == 403
+        # Wrong token
+        assert client.post(
+            endpoint,
+            headers={"Origin": "http://127.0.0.1:8766", "X-SplitDeck-Code-Token": "bad-token"},
+            json=payload,
+        ).status_code == 403
+        # Non-127.0.0.1 Host
+        remote = TestClient(client.app, base_url="http://192.168.1.99:8766")
+        assert remote.post(
+            endpoint,
+            headers={"Origin": "http://192.168.1.99:8766", "X-SplitDeck-Code-Token": headers["X-SplitDeck-Code-Token"]},
+            json=payload,
+        ).status_code == 403
+
 
