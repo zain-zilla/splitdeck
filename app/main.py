@@ -56,7 +56,7 @@ from app.runners import (
     capture_folder_manifest,
     diff_folder_manifests_detailed,
 )
-from app.speaker import needs_warning, preserve_warning, run_speaker_summary
+from app.speaker import needs_gate_warning, needs_warning, preserve_warning, run_speaker_summary
 from app.usage import CliUsageProvider, UsageProvider, parse_claude_rate_limit_event
 from app.voice import (
     COACH_DEFAULT_STYLE,
@@ -1442,7 +1442,7 @@ def create_app(
                 detail="Coach can only explain answers from Claude, Gemini, GPT, or the host summary.",
             )
 
-        required = needs_warning(proj, msg["content"])
+        required = needs_warning(msg["content"])
         cached = store.get_coach_note(project_id, body.message_id, body.style, body.level)
         if cached:
             guarded = preserve_warning(cached["content"], required)
@@ -1563,9 +1563,7 @@ def create_app(
         return {
             "ok": True,
             "stopped": False,
-            "text": preserve_warning(res["text"], needs_warning(proj, *(
-                m["content"] for m in messages[-12:] if m["sender"] in VALID_AGENTS
-            ))),
+            "text": preserve_warning(res["text"], needs_gate_warning(proj)),
             "style": body.style,
             "speaker": res.get("speaker") or "",
             "fell_back_from_claude": bool(res.get("fell_back_from_claude")),

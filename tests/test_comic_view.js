@@ -254,6 +254,10 @@ async function checkMoreMenu() {
     b.removeEventListener("click", probe, true);
     if (!received) issues.push("Missed click " + b.id);
   }
+  const closeMoreRect = el("btnCloseComicMore").getBoundingClientRect();
+  if (closeMoreRect.height < 43.5 || closeMoreRect.width < 43.5) {
+    issues.push(`More Close button < 44px at ${width}x${height}: ${Math.round(closeMoreRect.width)}x${Math.round(closeMoreRect.height)}`);
+  }
   click(el("btnCloseComicMore"));
   if (panel.getClientRects().length || document.activeElement !== more) issues.push("Close did not restore focus");
   for (const escape of [true,false]) {
@@ -348,7 +352,10 @@ async function runComicChecks() {
   const dbgDuringBoth = comicView.getDebugState();
   const cBig1 = document.querySelector('.comic-panel[data-seat="claude"]')?.classList.contains("is-big");
   const gBig1 = document.querySelector('.comic-panel[data-seat="gpt"]')?.classList.contains("is-big");
+  const cMetaTalking = document.querySelector('.comic-panel[data-seat="claude"] .comic-tag-meta');
+  const cStatusTalking = document.querySelector('.comic-panel[data-seat="claude"] .comic-tag-status')?.textContent;
   check(dbgDuringBoth.bigAgent === "claude" && cBig1 && !gBig1, "Claude stays big while both Claude and GPT stream");
+  check(!cMetaTalking && cStatusTalking === "talking now", "While Claude talks, tag shows only name and 'talking now' without model name");
 
   // Release Claude -> GPT becomes big next!
   await fetch("/_test/gates/release/claude", { method: "POST" });
@@ -358,10 +365,12 @@ async function runComicChecks() {
   }
   const dbgAfterClaude = comicView.getDebugState();
   const gBig2 = document.querySelector('.comic-panel[data-seat="gpt"]')?.classList.contains("is-big");
+  const cMetaAfter = document.querySelector('.comic-panel[data-seat="claude"] .comic-tag-meta');
   check(
     dbgAfterClaude.bigAgent === "gpt" && gBig2,
     `GPT becomes big once Claude finishes (got ${JSON.stringify(dbgAfterClaude)}, gBig2=${gBig2})`
   );
+  check(Boolean(cMetaAfter && cMetaAfter.textContent.trim()), "Claude model name returns after it finishes talking");
 
   await samplePhase();
   check(finished && finished === document.querySelector('.comic-panel[data-seat="gemini"] .comic-say')?.firstChild,

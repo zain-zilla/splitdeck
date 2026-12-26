@@ -10,12 +10,18 @@ from app.usage import is_claude_limit_exhausted, is_rate_limit_error
 CLAUDE_LIMIT_FALLBACK_PREFIX = "Claude's limit is out — Gemini summarised instead.\n\n"
 
 
-_NOT_SAFE = re.compile(r"\bNOT\s+SAFE\b", re.IGNORECASE)
+_NOT_SAFE = re.compile(r"\bNOT\s+SAFE\b")
 
 
-def needs_warning(project: dict[str, Any], *answers: str) -> bool:
+def needs_warning(*answers: str) -> bool:
+    """True only when one of the given round/answer texts carries the uppercase NOT SAFE verdict."""
+    return any(_NOT_SAFE.search(text or "") for text in answers)
+
+
+def needs_gate_warning(project: dict[str, Any]) -> bool:
+    """True only when the project's newest merge gate verdict is uppercase NOT SAFE."""
     gate = project.get("last_gate") or {}
-    return any(_NOT_SAFE.search(text or "") for text in (gate.get("verdict"), *answers))
+    return bool(_NOT_SAFE.search(str(gate.get("verdict") or "")))
 
 
 def preserve_warning(text: str, required: bool) -> str:
@@ -99,7 +105,7 @@ def run_speaker_summary(
             hint_text=user_question,
             advance_cursor=False,
             content_prefix=prefix,
-            require_warning=needs_warning(project, *(r.get("text", "") for r in replies if r.get("ok"))),
+            require_warning=needs_warning(*(r.get("text", "") for r in replies if r.get("ok"))),
         )
 
     try:

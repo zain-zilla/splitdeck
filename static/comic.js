@@ -138,10 +138,10 @@
   function hostPreview(summary, verdict = "") {
     const {text, removedBlock} = stripCodeAndTables(summary);
     const legacy = text.match(/\bwhat you need to do\b\s*:?\s*(.+)$/i);
-    // A restored warning is a verdict, not one of the team's two opening sentences.
-    const warning = /\bNOT\s+SAFE\b/i;
+    // A restored warning is a verdict (uppercase NOT SAFE only), not ordinary prose like "not safe".
+    const warning = /\bNOT\s+SAFE\b/;
     const unsafe = warning.test(summary);
-    const talk = (legacy?.[1] || text).replace(/^NOT SAFE\.\s*/i, "");
+    const talk = (legacy?.[1] || text).replace(/^NOT SAFE\.\s*/, "");
     const ends = sentenceEnds(talk, Infinity);
     if (ends.at(-1) !== talk.length) ends.push(talk.length);
     const sentences = ends.map((end, i) => talk.slice(ends[i-1] || 0, end).trim());
@@ -751,20 +751,22 @@
         nm.textContent = panel.title;
         btn.appendChild(nm);
 
-        const metaText = ctx.getSeatTagMeta(seat, panel);
-        if (metaText) {
-          const meta = document.createElement("span");
-          meta.className = "comic-tag-meta";
-          meta.textContent = metaText;
-          btn.appendChild(meta);
-        }
+        if (!panel.streaming) {
+          const metaText = ctx.getSeatTagMeta(seat, panel);
+          if (metaText) {
+            const meta = document.createElement("span");
+            meta.className = "comic-tag-meta";
+            meta.textContent = metaText;
+            btn.appendChild(meta);
+          }
 
-        const pct = ctx.getUsagePercent(seat);
-        if (pct !== null) {
-          const u = document.createElement("span");
-          u.className = "comic-tag-usage";
-          u.textContent = `${pct}%`;
-          btn.appendChild(u);
+          const pct = ctx.getUsagePercent(seat);
+          if (pct !== null) {
+            const u = document.createElement("span");
+            u.className = "comic-tag-usage";
+            u.textContent = `${pct}%`;
+            btn.appendChild(u);
+          }
         }
 
         btn.onclick = (ev) => {

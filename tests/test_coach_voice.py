@@ -533,24 +533,77 @@ def test_coach_where_was_i_with_waiting_items_and_with_nothing_open(tmp_path: Pa
 
 
 def test_omitted_not_safe_survives_summary_and_coach_storage(tmp_path: Path) -> None:
+    """
+    Small fixes 4 #1:
+    - Summary & Explain preserve uppercase NOT SAFE ONLY when that round or answer has NOT SAFE.
+    - 'Where was I?' preserves uppercase NOT SAFE ONLY when the newest merge check (last_gate) has NOT SAFE.
+    - Lowercase 'not safe' in prose, old NOT SAFE checks before a new lunch chat, or old NOT SAFE reviews
+      superseded by SAFE TO MERGE must NEVER trigger a false NOT SAFE prefix.
+    """
     from app.runners import RunResult
 
-    for source in ("answer", "gate"):
-        db = Database(tmp_path / (source + ".db"))
-        pid = db.create_project("Mix", str(tmp_path), [], "Export")["id"]
-        db.add_message(pid, "zilla", "Can I export?", kind="chat")
-        text = "NOT SAFE. Test it first." if source == "answer" else "Test it first."
-        reply = db.add_message(pid, "claude", text, kind="chat")
-        if source == "gate":
-            db.update_project(pid, last_gate={"verdict":"NOT SAFE"})
-        runner = RecordingCoachRunner(lambda call, n: RunResult(
-            ok=True, text="We need another test.", model=call["model"], strength=call["effort"]))
-        client = TestClient(create_app(db=db, runner=runner))
-        url = f"/api/projects/{pid}"
-        data = {"message_id":reply["id"], "style":"dry_calm", "level":"normal"}
-        expected = "NOT SAFE. We need another test."
-        assert client.post(url + "/coach/explain", json=data).json()["text"] == expected
-        assert db.get_coach_note(pid, reply["id"], "dry_calm", "normal")["content"] == expected
-        assert client.post(url + "/coach/where-was-i", json={"style":"big_brother"}).json()["text"] == expected
-        assert client.post(url + "/summarise").json()["ok"]
-        assert db.get_messages(pid)[-1]["content"] == expected
+    # Real warnings:
+    # A. Answer itself has uppercase NOT SAFE -> Explain and Summary MUST keep NOT SAFE
+    db_real = Database(tmp_path / "real_answer.db")
+    pid = db_real.create_project("Mix", str(tmp_path), [], "Export")["id"]
+    db_real.add_message(pid, "zilla", "Can I export?", kind="chat")
+    reply = db_real.add_message(pid, "claude", "NOT SAFE. Test it first.", kind="chat")
+    runner = RecordingCoachRunner(lambda call, n: RunResult(
+        ok=True, text="We need another test.", model=call["model"], strength=call["effort"]))
+    client = TestClient(create_app(db=db_real, runner=runner))
+    url = f"/api/projects/{pid}"
+    data = {"message_id": reply["id"], "style": "dry_calm", "level": "normal"}
+    expected = "NOT SAFE. We need another test."
+    assert client.post(url + "/coach/explain", json=data).json()["text"] == expected
+    assert db_real.get_coach_note(pid, reply["id"], "dry_calm", "normal")["content"] == expected
+    assert client.post(url + "/summarise").json()["ok"]
+    assert db_real.get_messages(pid)[-1]["content"] == expected
+
+    # B. Newest merge check (last_gate) has uppercase NOT SAFE -> Where was I? MUST keep NOT SAFE
+    db_gate = Database(tmp_path / "real_gate.db")
+    pid_g = db_gate.create_project("Mix", str(tmp_path), [], "Export")["id"]
+    db_gate.update_project(pid_g, last_gate={"verdict": "NOT SAFE", "summary": "Tests failed"})
+    client_g = TestClient(create_app(db=db_gate, runner=RecordingCoachRunner(lambda call, n: RunResult(
+        ok=True, text="Fix the test next.", model=call["model"], strength=call["effort"]))))
+    assert client_g.post(f"/api/projects/{pid_g}/coach/where-was-i", json={"style": "big_brother"}).json()["text"] == "NOT SAFE. Fix the test next."
+
+    # False positive 1: Old gate says NOT SAFE, then user asks all three about lunch -> Summary & Explain MUST NOT say NOT SAFE
+    db_lunch = Database(tmp_path / "lunch.db")
+    pid_l = db_lunch.create_project("Lunch", str(tmp_path), [], "Work")["id"]
+    db_lunch.update_project(pid_l, last_gate={"verdict": "NOT SAFE", "summary": "Old check failed"})
+    db_lunch.add_message(pid_l, "zilla", "What should we get for lunch?", kind="chat")
+    lunch_msg = db_lunch.add_message(pid_l, "claude", "Pho sounds great.", kind="chat")
+    db_lunch.add_message(pid_l, "gemini", "Yes, pho.", kind="chat")
+    db_lunch.add_message(pid_l, "gpt", "Pho works.", kind="chat")
+    client_l = TestClient(create_app(db=db_lunch, runner=RecordingCoachRunner(lambda call, n: RunResult(
+        ok=True, text="We decided on pho.", model=call["model"], strength=call["effort"]))))
+    assert client_l.post(f"/api/projects/{pid_l}/summarise").json()["ok"]
+    assert db_lunch.get_messages(pid_l)[-1]["content"] == "We decided on pho."
+    assert client_l.post(f"/api/projects/{pid_l}/coach/explain", json={
+        "message_id": lunch_msg["id"], "style": "dry_calm", "level": "normal"
+    }).json()["text"] == "We decided on pho."
+
+    # False positive 2: Old review message said NOT SAFE, then fix passed and newest gate says SAFE TO MERGE -> Where was I? MUST NOT say NOT SAFE
+    db_fixed = Database(tmp_path / "fixed.db")
+    pid_f = db_fixed.create_project("Fixed", str(tmp_path), [], "Work")["id"]
+    db_fixed.add_message(pid_f, "claude", "Found bug.\nNOT SAFE", kind="review_build")
+    db_fixed.add_message(pid_f, "claude", "Bug fixed.\nSAFE TO MERGE", kind="review_build")
+    db_fixed.update_project(pid_f, last_gate={"verdict": "SAFE TO MERGE", "summary": "All green"})
+    client_f = TestClient(create_app(db=db_fixed, runner=RecordingCoachRunner(lambda call, n: RunResult(
+        ok=True, text="The fix passed. Nothing is open. Ready to merge.", model=call["model"], strength=call["effort"]))))
+    where_text = client_f.post(f"/api/projects/{pid_f}/coach/where-was-i", json={"style": "big_brother"}).json()["text"]
+    assert where_text == "The fix passed. Nothing is open. Ready to merge."
+    assert "NOT SAFE" not in where_text
+
+    # False positive 3: Lowercase 'not safe' in normal prose ("Raw chicken is not safe") -> Coach & Summary MUST NOT say NOT SAFE
+    db_prose = Database(tmp_path / "prose.db")
+    pid_p = db_prose.create_project("Kitchen", str(tmp_path), [], "Cooking")["id"]
+    db_prose.add_message(pid_p, "zilla", "Can I eat raw chicken?", kind="chat")
+    chicken_msg = db_prose.add_message(pid_p, "claude", "Raw chicken is not safe to eat.", kind="chat")
+    client_p = TestClient(create_app(db=db_prose, runner=RecordingCoachRunner(lambda call, n: RunResult(
+        ok=True, text="Cook the chicken.", model=call["model"], strength=call["effort"]))))
+    assert client_p.post(f"/api/projects/{pid_p}/coach/explain", json={
+        "message_id": chicken_msg["id"], "style": "dry_calm", "level": "normal"
+    }).json()["text"] == "Cook the chicken."
+    assert client_p.post(f"/api/projects/{pid_p}/summarise").json()["ok"]
+    assert db_prose.get_messages(pid_p)[-1]["content"] == "Cook the chicken."
