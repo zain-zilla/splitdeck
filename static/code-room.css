@@ -42,6 +42,7 @@
 
 .code-room-view {
   display: none;
+  --cr-code-size: 17px;
 }
 
 .code-room-view [hidden] {
@@ -82,7 +83,7 @@ body.code-room-mode .panel-wrap {
 
 body.code-room-mode main {
   width: 100%;
-  max-width: 1520px;
+  max-width: 1560px;
   margin: 0 auto;
   height: 100%;
   background: var(--comic-ink) !important;
@@ -98,8 +99,8 @@ body.code-room-mode #codeRoomView {
   height: 100%;
   overflow-y: auto;
   overflow-x: hidden;
-  padding: 12px 16px 20px;
-  gap: 12px;
+  padding: 8px 14px 12px;
+  gap: 8px;
   background: var(--comic-ink);
   color: var(--comic-paper-ink);
   font-family: var(--read-font, var(--comic-body-font));
@@ -108,26 +109,33 @@ body.code-room-mode #codeRoomView {
   text-align: left;
 }
 
+@media (min-width: 900px) {
+  body.code-room-mode #codeRoomView {
+    overflow: hidden;
+  }
+}
+
 .cr-topbar {
   display: flex;
   align-items: center;
   justify-content: space-between;
   flex-wrap: wrap;
-  gap: 10px;
+  gap: 8px;
+  flex: none;
 }
 
 .cr-topbar-left {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
-  gap: 10px;
+  gap: 8px;
   min-width: 0;
 }
 
 .cr-title {
   margin: 0;
   font-family: var(--comic-display-font);
-  font-size: 18px;
+  font-size: 17px;
   font-weight: 500;
   color: var(--comic-paper-ink);
 }
@@ -137,11 +145,71 @@ body.code-room-mode #codeRoomView {
   color: var(--comic-paper-ink);
   border: 1.5px solid var(--comic-table-border);
   border-radius: var(--comic-btn-radius);
-  padding: 12px 14px;
+  padding: 10px 12px;
   display: flex;
   flex-direction: column;
   gap: 8px;
   min-width: 0;
+}
+
+/* Slim single-line bars for Today's step & Files on laptop */
+.cr-slim-bar {
+  padding: 4px 10px;
+  gap: 6px;
+  flex: none;
+}
+
+.cr-slim-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  flex-wrap: nowrap;
+}
+
+@media (max-width: 719px) {
+  .cr-slim-row {
+    flex-wrap: wrap;
+  }
+}
+
+.cr-step-toggle {
+  flex: 1 1 0;
+  min-width: 0;
+  min-height: 44px;
+  padding: 6px 8px;
+  border-radius: var(--comic-btn-radius);
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--comic-paper-ink);
+  font-family: var(--read-font, var(--comic-body-font));
+  font-size: 15px;
+  line-height: 1.35;
+  text-align: left;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  cursor: pointer;
+}
+
+.cr-step-toggle:hover {
+  background: var(--comic-table-head-bg);
+}
+
+.cr-step-text {
+  margin: 0;
+  flex: 1 1 0;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--comic-paper-ink);
+}
+
+.cr-step-toggle[aria-expanded="true"] .cr-step-text {
+  white-space: normal;
+  overflow: visible;
+  overflow-wrap: anywhere;
 }
 
 .cr-card-head {
@@ -149,7 +217,8 @@ body.code-room-mode #codeRoomView {
   align-items: center;
   justify-content: space-between;
   flex-wrap: wrap;
-  gap: 8px;
+  gap: 6px;
+  flex: none;
 }
 
 .cr-label {
@@ -158,13 +227,7 @@ body.code-room-mode #codeRoomView {
   color: var(--comic-paper-muted);
   text-transform: uppercase;
   letter-spacing: 0.04em;
-}
-
-.cr-step-text {
-  font-size: calc(16px * var(--read-scale, 1));
-  color: var(--comic-paper-ink);
-  margin: 0;
-  overflow-wrap: anywhere;
+  flex: none;
 }
 
 .cr-muted {
@@ -176,13 +239,13 @@ body.code-room-mode #codeRoomView {
 .cr-btn {
   min-height: 44px;
   min-width: 44px;
-  padding: 0 14px;
+  padding: 0 12px;
   border-radius: var(--comic-btn-radius);
   border: 1.5px solid var(--comic-btn-sec-border);
   background: var(--comic-btn-sec-bg);
   color: var(--comic-btn-sec-ink);
   font-family: var(--read-font, var(--comic-body-font));
-  font-size: 15px;
+  font-size: 14px;
   font-weight: 700;
   display: inline-flex;
   align-items: center;
@@ -190,14 +253,10 @@ body.code-room-mode #codeRoomView {
   gap: 6px;
   white-space: nowrap;
   cursor: pointer;
+  flex: none;
 }
 
-.cr-btn.primary {
-  background: var(--comic-hot);
-  color: var(--comic-hot-ink);
-  border-color: var(--comic-hot);
-}
-
+.cr-btn.primary,
 .cr-btn.active {
   background: var(--comic-hot);
   color: var(--comic-hot-ink);
@@ -232,14 +291,18 @@ body.code-room-mode #codeRoomView {
 }
 
 .cr-row-grow {
-  flex: 1 1 180px;
+  flex: 1 1 160px;
 }
 
 .cr-files-list {
   display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
+  flex: 1 1 0;
+  align-items: center;
+  flex-wrap: nowrap;
+  gap: 6px;
   min-width: 0;
+  overflow-x: auto;
+  scrollbar-width: thin;
 }
 
 .cr-file-tab {
@@ -255,7 +318,8 @@ body.code-room-mode #codeRoomView {
   font-weight: 600;
   display: inline-flex;
   align-items: center;
-  max-width: 100%;
+  flex: none;
+  max-width: 240px;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -267,28 +331,54 @@ body.code-room-mode #codeRoomView {
   border-color: var(--comic-hot);
 }
 
-/* Main workspace grid: stacked on phone/narrow; code left, result+hint right on wide */
+/* Main workspace grid: stacked on phone/narrow; 2/3 code left, 1/3 result+hint right on wide */
 .cr-workspace {
   display: grid;
   grid-template-columns: 1fr;
-  gap: 12px;
-  flex: 1 1 auto;
+  gap: 10px;
+  flex: 1 1 0;
   min-height: 0;
   min-width: 0;
 }
 
 @media (min-width: 900px) {
   .cr-workspace {
-    grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr);
-    align-items: start;
+    grid-template-columns: minmax(0, 2fr) minmax(0, 1fr);
+    align-items: stretch;
   }
 }
 
 .cr-col {
   display: flex;
   flex-direction: column;
-  gap: 12px;
+  gap: 10px;
   min-width: 0;
+  min-height: 0;
+}
+
+.cr-col-code {
+  height: 100%;
+}
+
+@media (min-width: 900px) {
+  .cr-col-side {
+    overflow-y: auto;
+    max-height: 100%;
+  }
+}
+
+#codeEditorCard {
+  flex: 1 1 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.cr-editor-tools {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
 }
 
 .cr-editor-wrap {
@@ -299,19 +389,19 @@ body.code-room-mode #codeRoomView {
   border: 1.5px solid var(--comic-table-border);
   border-radius: var(--comic-btn-radius);
   overflow: hidden;
+  flex: 1 1 0;
   min-height: 300px;
-  max-height: 60dvh;
 }
 
 .cr-gutter {
   user-select: none;
-  padding: 12px 10px 12px 12px;
+  padding: 10px 8px 10px 10px;
   background: var(--comic-table-head-bg);
   color: var(--comic-paper-muted);
   border-right: 1px solid var(--comic-table-border);
   font-family: var(--comic-mono-font);
-  font-size: max(17px, calc(17px * var(--read-scale, 1)));
-  line-height: 1.55;
+  font-size: var(--cr-code-size, 17px);
+  line-height: 1.5;
   text-align: right;
   min-width: 44px;
   overflow: hidden;
@@ -328,16 +418,17 @@ body.code-room-mode #codeRoomView {
 
 .cr-editor {
   width: 100%;
+  height: 100%;
   min-height: 300px;
-  padding: 12px;
+  padding: 10px 12px;
   margin: 0;
   border: 0;
   resize: none;
   background: var(--comic-code-bg);
   color: var(--comic-code-ink);
   font-family: var(--comic-mono-font);
-  font-size: max(17px, calc(17px * var(--read-scale, 1)));
-  line-height: 1.55;
+  font-size: var(--cr-code-size, 17px);
+  line-height: 1.5;
   tab-size: 4;
   white-space: pre;
   overflow: auto;
@@ -347,8 +438,49 @@ body.code-room-mode #codeRoomView {
   outline: none;
 }
 
+.cr-big-result-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 10px;
+  border-radius: var(--comic-btn-radius);
+  background: var(--comic-table-head-bg);
+  border: 1px solid var(--comic-table-border);
+  color: var(--comic-paper-ink);
+  font-size: 14px;
+  font-weight: 700;
+  flex: none;
+}
+
+.cr-big-result-text {
+  flex: 1 1 0;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* Big code mode: only code box, Run/Test/Stop, and last result line stay */
+body.code-room-big #codeRoomView {
+  overflow: hidden;
+}
+
+body.code-room-big .cr-topbar,
+body.code-room-big #codeStepCard,
+body.code-room-big #codeFilesCard,
+body.code-room-big #codeDoneBox,
+body.code-room-big .cr-col-side,
+body.code-room-big #codeStdinRow {
+  display: none !important;
+}
+
+body.code-room-big .cr-workspace {
+  grid-template-columns: 1fr;
+}
+
 .cr-result-summary {
-  font-size: calc(18px * var(--read-scale, 1));
+  font-size: calc(17px * var(--read-scale, 1));
   font-weight: 700;
   color: var(--comic-paper-ink);
   margin: 0;
@@ -367,7 +499,7 @@ body.code-room-mode #codeRoomView {
   line-height: 1.45;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
-  max-height: 300px;
+  max-height: 260px;
   overflow-y: auto;
 }
 
@@ -386,12 +518,12 @@ body.code-room-mode #codeRoomView {
 }
 
 .cr-hint-body {
-  font-size: calc(16px * var(--read-scale, 1));
+  font-size: calc(15px * var(--read-scale, 1));
   line-height: var(--read-leading, 1.5);
   color: var(--comic-paper-ink);
   white-space: pre-wrap;
   overflow-wrap: anywhere;
-  min-height: 48px;
+  min-height: 44px;
 }
 
 .cr-alert {
@@ -406,8 +538,12 @@ body.code-room-mode #codeRoomView {
 }
 
 .cr-status-line {
-  font-size: 14px;
+  font-size: 13px;
   color: var(--comic-paper-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 240px;
 }
 
 body.calm #codeRoomView *,
@@ -419,10 +555,13 @@ body.calm #codeRoomView *::after {
 
 @media (max-width: 680px) {
   body.code-room-mode #codeRoomView {
-    padding: 10px 10px 18px;
-    gap: 10px;
+    padding: 8px 10px 16px;
+    gap: 8px;
   }
   .cr-card {
-    padding: 10px 12px;
+    padding: 8px 10px;
+  }
+  .cr-status-line {
+    max-width: 100%;
   }
 }

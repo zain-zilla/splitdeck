@@ -11,6 +11,10 @@
 
   const STORAGE_NOTE = "splitdeck.codeRoom.note";
   const STORAGE_FOLDER = "splitdeck.codeRoom.folder";
+  const STORAGE_FONT_SIZE = "splitdeck.codeRoom.fontSize";
+  const MIN_CODE_FONT = 15;
+  const MAX_CODE_FONT = 26;
+  const DEFAULT_CODE_FONT = 17;
 
   function readCodeToken() {
     if (typeof document === "undefined") return "";
@@ -71,6 +75,11 @@
       saving: false,
       running: false,
       hintLoading: false,
+      bigCode: false,
+      codeFontSize: Math.max(
+        MIN_CODE_FONT,
+        Math.min(MAX_CODE_FONT, parseInt(readStore(STORAGE_FONT_SIZE, String(DEFAULT_CODE_FONT)), 10) || DEFAULT_CODE_FONT)
+      ),
       lastResult: null,
       lastHintText: "",
       aiManuallyChosen: false,
@@ -176,23 +185,70 @@
       if (btnStop) btnStop.disabled = !state.running;
     }
 
+    function applyCodeFontSize(px, { persist = true } = {}) {
+      const clamped = Math.max(MIN_CODE_FONT, Math.min(MAX_CODE_FONT, Math.round(Number(px) || DEFAULT_CODE_FONT)));
+      state.codeFontSize = clamped;
+      if (state.nodes.rootEl) {
+        state.nodes.rootEl.style.setProperty("--cr-code-size", `${clamped}px`);
+      }
+      if (state.nodes.btnFontDown) state.nodes.btnFontDown.disabled = clamped <= MIN_CODE_FONT;
+      if (state.nodes.btnFontUp) state.nodes.btnFontUp.disabled = clamped >= MAX_CODE_FONT;
+      if (persist) writeStore(STORAGE_FONT_SIZE, String(clamped));
+    }
+
+    function setBigCode(nextFlag) {
+      const next = Boolean(nextFlag);
+      const editor = state.nodes.editor;
+      const hadFocus = editor && document.activeElement === editor;
+      const selStart = editor ? editor.selectionStart : null;
+      const selEnd = editor ? editor.selectionEnd : null;
+      const scrollTop = editor ? editor.scrollTop : 0;
+
+      state.bigCode = next;
+      document.body.classList.toggle("code-room-big", next);
+      if (state.nodes.btnBigCode) {
+        state.nodes.btnBigCode.setAttribute("aria-pressed", String(next));
+        state.nodes.btnBigCode.classList.toggle("active", next);
+        state.nodes.btnBigCode.textContent = next ? "Normal view" : "Big code";
+      }
+      if (state.nodes.bigResultBar) {
+        state.nodes.bigResultBar.hidden = !next;
+      }
+      if (editor && selStart !== null && selEnd !== null) {
+        try {
+          if (hadFocus) editor.focus();
+          editor.setSelectionRange(selStart, selEnd);
+          editor.scrollTop = scrollTop;
+        } catch {
+          /* ignore */
+        }
+      }
+    }
+
     function renderRunResult(data) {
       state.lastResult = data;
-      const { resultSummary, resultDetails, resultPre, btnJumpLine } = state.nodes;
+      const { resultSummary, resultDetails, resultPre, btnJumpLine, bigResultText, btnBigJumpLine } = state.nodes;
+      const summary = data.summary_line || "Done.";
       if (resultSummary) {
-        resultSummary.textContent = data.summary_line || "Done.";
+        resultSummary.textContent = summary;
       }
-      if (btnJumpLine) {
+      if (bigResultText) {
+        bigResultText.textContent = summary;
+      }
+      const lineLabel = data.error_line
+        ? (data.error_file && data.error_file !== state.openFile
+          ? `${data.error_file}: line ${data.error_line}`
+          : `Line ${data.error_line}`)
+        : "";
+      for (const jumpBtn of [btnJumpLine, btnBigJumpLine]) {
+        if (!jumpBtn) continue;
         if (data.error_line) {
-          const label = data.error_file && data.error_file !== state.openFile
-            ? `${data.error_file}: line ${data.error_line}`
-            : `Line ${data.error_line}`;
-          btnJumpLine.textContent = label;
-          btnJumpLine.hidden = false;
-          btnJumpLine.onclick = () => jumpToLine(data.error_line, data.error_file);
+          jumpBtn.textContent = lineLabel;
+          jumpBtn.hidden = false;
+          jumpBtn.onclick = () => jumpToLine(data.error_line, data.error_file);
         } else {
-          btnJumpLine.hidden = true;
-          btnJumpLine.onclick = null;
+          jumpBtn.hidden = true;
+          jumpBtn.onclick = null;
         }
       }
       if (resultPre) {
@@ -735,30 +791,37 @@
       const btnDone = makeNode("button", { id: "btnCodeDone", type: "button", className: "cr-btn primary" }, "Done for today");
       topbar.append(topLeft, btnDone);
 
-      // 1. Today's step card
-      const stepCard = makeNode("section", { id: "codeStepCard", className: "cr-card", "aria-label": "Today's step" });
-      const stepHead = makeNode("div", { className: "cr-card-head" });
-      const stepLabel = makeNode("span", { className: "cr-label" }, "Today's step");
+      // 1. Slim Today's step bar (1 line on laptop; tap text to expand full step)
+      const stepCard = makeNode("section", { id: "codeStepCard", className: "cr-card cr-slim-bar", "aria-label": "Today's step" });
+      const stepRow = makeNode("div", { className: "cr-slim-row" });
+      const stepToggle = makeNode("button", {
+        id: "btnCodeStepExpand",
+        type: "button",
+        className: "cr-step-toggle",
+        "aria-expanded": "false",
+      });
+      const stepLabel = makeNode("span", { className: "cr-label" }, "Step");
+      const stepText = makeNode("span", { id: "codeStepText", className: "cr-step-text" }, "Loading today's step…");
+      stepToggle.append(stepLabel, stepText);
       const btnChangeNote = makeNode("button", { id: "btnCodeChangeNote", type: "button", className: "cr-btn" }, "Pick note");
-      stepHead.append(stepLabel, btnChangeNote);
-      const stepText = makeNode("p", { id: "codeStepText", className: "cr-step-text" }, "Loading today's step…");
-      const stepNoteName = makeNode("div", { id: "codeStepNoteName", className: "cr-muted" }, "");
+      stepRow.append(stepToggle, btnChangeNote);
+      const stepNoteName = makeNode("div", { id: "codeStepNoteName", className: "cr-muted", hidden: true }, "");
       const notePickerRow = makeNode("div", { id: "codeNotePickerRow", className: "cr-row", hidden: true });
       const noteSelect = makeNode("select", { id: "codeNoteSelect", className: "cr-select cr-row-grow", "aria-label": "Choose project note" });
       const btnLoadNote = makeNode("button", { id: "btnCodeLoadNote", type: "button", className: "cr-btn primary" }, "Use note");
       notePickerRow.append(noteSelect, btnLoadNote);
-      stepCard.append(stepHead, stepText, stepNoteName, notePickerRow);
+      stepCard.append(stepRow, stepNoteName, notePickerRow);
 
-      // 2. Files card
-      const filesCard = makeNode("section", { id: "codeFilesCard", className: "cr-card", "aria-label": "Practice files" });
-      const filesHead = makeNode("div", { className: "cr-card-head" });
+      // 2. Slim Files bar (1 line on laptop)
+      const filesCard = makeNode("section", { id: "codeFilesCard", className: "cr-card cr-slim-bar", "aria-label": "Practice files" });
+      const filesRow = makeNode("div", { className: "cr-slim-row" });
       const filesLabel = makeNode("span", { className: "cr-label" }, "Files");
-      const filesHeadBtns = makeNode("div", { className: "cr-row" });
+      const fileList = makeNode("div", { id: "codeFileList", className: "cr-files-list", role: "tablist", "aria-label": "Files in folder" });
+      const fileStatus = makeNode("div", { id: "codeFileStatus", className: "cr-status-line", role: "status" }, "");
       const btnNewFile = makeNode("button", { id: "btnCodeNewFile", type: "button", className: "cr-btn" }, "New file");
       const btnSaveFile = makeNode("button", { id: "btnCodeSaveFile", type: "button", className: "cr-btn primary" }, "Save");
       const btnChangeFolder = makeNode("button", { id: "btnCodeChangeFolder", type: "button", className: "cr-btn" }, "Folder");
-      filesHeadBtns.append(btnNewFile, btnSaveFile, btnChangeFolder);
-      filesHead.append(filesLabel, filesHeadBtns);
+      filesRow.append(filesLabel, fileList, fileStatus, btnNewFile, btnSaveFile, btnChangeFolder);
 
       const folderRow = makeNode("div", { id: "codeFolderRow", className: "cr-row", hidden: true });
       const folderInput = makeNode("input", { id: "codeFolderInput", type: "text", className: "cr-input cr-row-grow", "aria-label": "Practice folder path" });
@@ -776,25 +839,28 @@
       const btnCreateFile = makeNode("button", { id: "btnCodeCreateFile", type: "button", className: "cr-btn primary" }, "Create");
       newFileRow.append(newFileInput, btnCreateFile);
 
-      const fileList = makeNode("div", { id: "codeFileList", className: "cr-files-list", role: "tablist", "aria-label": "Files in folder" });
-      const fileStatus = makeNode("div", { id: "codeFileStatus", className: "cr-status-line", role: "status" }, "");
       const conflictBox = makeNode("div", { id: "codeConflictBox", className: "cr-alert", role: "alert", hidden: true });
-      filesCard.append(filesHead, folderRow, newFileRow, fileList, fileStatus, conflictBox);
+      filesCard.append(filesRow, folderRow, newFileRow, conflictBox);
 
-      // 3. Done-for-today inline box (wired in Step 5)
+      // 3. Done-for-today inline box (hidden until opened)
       const doneBox = makeNode("section", { id: "codeDoneBox", className: "cr-card", "aria-label": "Save session summary", hidden: true });
 
-      // 4. Main workspace: Code left (wide) / stacked (phone), Result + Hint right (wide)
+      // 4. Main workspace: Code left 2/3 (wide) / stacked (phone), Result + Hint right 1/3 (wide)
       const workspace = makeNode("div", { id: "codeWorkspace", className: "cr-workspace" });
 
       // Left column: Code box + Buttons + Text for input()
-      const leftCol = makeNode("div", { className: "cr-col" });
+      const leftCol = makeNode("div", { className: "cr-col cr-col-code" });
       const codeCard = makeNode("section", { id: "codeEditorCard", className: "cr-card", "aria-label": "Code editor" });
       const codeHead = makeNode("div", { className: "cr-card-head" });
       const openFileLabel = makeNode("span", { id: "codeOpenFileLabel", className: "cr-label" }, "No file open");
-      codeHead.append(openFileLabel);
+      const editorTools = makeNode("div", { className: "cr-editor-tools" });
+      const btnFontDown = makeNode("button", { id: "btnCodeFontDown", type: "button", className: "cr-btn", "aria-label": "Smaller code text" }, "A-");
+      const btnFontUp = makeNode("button", { id: "btnCodeFontUp", type: "button", className: "cr-btn", "aria-label": "Larger code text" }, "A+");
+      const btnBigCode = makeNode("button", { id: "btnCodeBig", type: "button", className: "cr-btn", "aria-pressed": "false" }, "Big code");
+      editorTools.append(btnFontDown, btnFontUp, btnBigCode);
+      codeHead.append(openFileLabel, editorTools);
 
-      const editorWrap = makeNode("div", { className: "cr-editor-wrap" });
+      const editorWrap = makeNode("div", { id: "codeEditorWrap", className: "cr-editor-wrap" });
       const gutter = makeNode("div", { id: "codeLineNumbers", className: "cr-gutter", "aria-hidden": "true" }, "1");
       const editor = makeNode("textarea", {
         id: "codeEditor",
@@ -814,7 +880,12 @@
       const btnStop = makeNode("button", { id: "btnCodeStop", type: "button", className: "cr-btn", disabled: "disabled" }, "Stop");
       runBar.append(btnRun, btnTest, btnStop);
 
-      const stdinRow = makeNode("div", { className: "cr-row" });
+      const bigResultBar = makeNode("div", { id: "codeBigResultBar", className: "cr-big-result-bar", hidden: true });
+      const bigResultText = makeNode("span", { id: "codeBigResultText", className: "cr-big-result-text", role: "status" }, "Press Run or Test to see output here.");
+      const btnBigJumpLine = makeNode("button", { id: "btnCodeBigJumpLine", type: "button", className: "cr-btn", hidden: true }, "");
+      bigResultBar.append(bigResultText, btnBigJumpLine);
+
+      const stdinRow = makeNode("div", { id: "codeStdinRow", className: "cr-row" });
       const stdinLabel = makeNode("label", { for: "codeStdinInput", className: "cr-muted" }, "Text for input()");
       const stdinInput = makeNode("input", {
         id: "codeStdinInput",
@@ -825,11 +896,11 @@
       stdinRow.append(stdinLabel, stdinInput);
 
       const runGuardNote = makeNode("div", { id: "codeRunGuardNote", className: "cr-muted", hidden: true }, "");
-      codeCard.append(codeHead, editorWrap, runBar, stdinRow, runGuardNote);
+      codeCard.append(codeHead, editorWrap, runBar, bigResultBar, stdinRow, runGuardNote);
       leftCol.append(codeCard);
 
       // Right column: Result + Hint
-      const rightCol = makeNode("div", { className: "cr-col" });
+      const rightCol = makeNode("div", { className: "cr-col cr-col-side" });
 
       const resultCard = makeNode("section", { id: "codeResultCard", className: "cr-card", "aria-label": "Run result" });
       const resultHead = makeNode("div", { className: "cr-card-head" });
@@ -878,6 +949,7 @@
         rootEl,
         btnBack,
         btnDone,
+        stepToggle,
         stepText,
         stepNoteName,
         btnChangeNote,
@@ -898,11 +970,18 @@
         conflictBox,
         doneBox,
         openFileLabel,
+        btnFontDown,
+        btnFontUp,
+        btnBigCode,
+        editorWrap,
         gutter,
         editor,
         btnRun,
         btnTest,
         btnStop,
+        bigResultBar,
+        bigResultText,
+        btnBigJumpLine,
         stdinInput,
         runGuardNote,
         btnJumpLine,
@@ -920,6 +999,15 @@
 
       btnBack.addEventListener("click", () => leave());
       btnDone.addEventListener("click", () => openDoneBox());
+      stepToggle.addEventListener("click", () => {
+        const expanded = stepToggle.getAttribute("aria-expanded") === "true";
+        stepToggle.setAttribute("aria-expanded", String(!expanded));
+        stepNoteName.hidden = expanded;
+      });
+      btnFontDown.addEventListener("click", () => applyCodeFontSize(state.codeFontSize - 1));
+      btnFontUp.addEventListener("click", () => applyCodeFontSize(state.codeFontSize + 1));
+      btnBigCode.addEventListener("click", () => setBigCode(!state.bigCode));
+      applyCodeFontSize(state.codeFontSize, { persist: false });
       btnChangeNote.addEventListener("click", () => {
         notePickerRow.hidden = !notePickerRow.hidden;
       });
@@ -1053,6 +1141,7 @@
 
     function leave() {
       if (!state.active) return;
+      if (state.bigCode) setBigCode(false);
       state.active = false;
       document.body.classList.remove("code-room-mode");
       const rootEl = $("codeRoomView");
@@ -1079,6 +1168,12 @@
       if (moreCode) {
         moreCode.addEventListener("click", () => enter());
       }
+      document.addEventListener("keydown", (ev) => {
+        if (ev.key === "Escape" && state.active && state.bigCode) {
+          ev.preventDefault();
+          setBigCode(false);
+        }
+      });
     }
 
     return {

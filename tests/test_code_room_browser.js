@@ -294,6 +294,77 @@ async function checkRoomRules(width, height) {
     for (const [w, h] of [[1366, 860], [1920, 1000], [907, 1053], [829, 1036]]) {
       await checkRoomRules(w, h);
     }
+
+    // 3a. Point 3 checks at 907x1053: slim bars, 2/3 code width, >= 18 lines normal, >= 28 lines Big code, Esc preserves cursor, A-/A+ 15-26px
+    await setViewport(907, 1053);
+    const p3Normal = await evalFn(() => {
+      const ed = document.getElementById("codeEditor");
+      const cs = getComputedStyle(ed);
+      const lh = parseFloat(cs.lineHeight);
+      const padY = parseFloat(cs.paddingTop) + parseFloat(cs.paddingBottom);
+      const visLines = Math.floor((ed.clientHeight - padY) / lh);
+      const codeW = document.getElementById("codeEditorCard").getBoundingClientRect().width;
+      const sideW = document.getElementById("codeResultCard").getBoundingClientRect().width;
+      const stepH = document.getElementById("codeStepCard").getBoundingClientRect().height;
+      const filesH = document.getElementById("codeFilesCard").getBoundingClientRect().height;
+      return { visLines, ratio: codeW / (codeW + sideW), stepH, filesH, edH: ed.clientHeight };
+    });
+    assert.ok(p3Normal.stepH <= 68, `907x1053: Step bar should be slim single line, got ${p3Normal.stepH}px`);
+    assert.ok(p3Normal.filesH <= 68, `907x1053: Files bar should be slim single line, got ${p3Normal.filesH}px`);
+    assert.ok(p3Normal.ratio >= 0.60, `907x1053: Code should get ~2/3 width, got ratio ${p3Normal.ratio.toFixed(2)}`);
+    assert.ok(p3Normal.visLines >= 18, `907x1053: Expected >= 18 visible lines normal, got ${p3Normal.visLines} (h=${p3Normal.edH})`);
+
+    // Tap step bar to expand full step text and collapse again
+    await clickSel("#btnCodeStepExpand", "Expand full step");
+    assert.equal(await evalFn(() => document.getElementById("btnCodeStepExpand").getAttribute("aria-expanded")), "true");
+    await clickSel("#btnCodeStepExpand", "Collapse full step");
+    assert.equal(await evalFn(() => document.getElementById("btnCodeStepExpand").getAttribute("aria-expanded")), "false");
+
+    // Put caret at a known spot and toggle Big code -> >= 28 lines, cursor & text preserved, Esc exits
+    await evalFn(() => {
+      const ed = document.getElementById("codeEditor");
+      ed.focus();
+      ed.setSelectionRange(6, 6);
+    });
+    await clickSel("#btnCodeBig", "Enter Big code mode");
+    await waitFor(() => document.body.classList.contains("code-room-big"), "Big code mode active");
+    const p3Big = await evalFn(() => {
+      const ed = document.getElementById("codeEditor");
+      const cs = getComputedStyle(ed);
+      const lh = parseFloat(cs.lineHeight);
+      const padY = parseFloat(cs.paddingTop) + parseFloat(cs.paddingBottom);
+      return {
+        visLines: Math.floor((ed.clientHeight - padY) / lh),
+        selStart: ed.selectionStart,
+        stepHidden: document.getElementById("codeStepCard").getBoundingClientRect().height === 0,
+        hintHidden: document.getElementById("codeHintCard").getBoundingClientRect().height === 0,
+        bigBarVisible: !document.getElementById("codeBigResultBar").hidden,
+      };
+    });
+    assert.ok(p3Big.visLines >= 28, `907x1053 Big code: Expected >= 28 visible lines, got ${p3Big.visLines}`);
+    assert.equal(p3Big.selStart, 6, "Big code must preserve cursor position");
+    assert.equal(p3Big.stepHidden, true, "Big code hides step bar");
+    assert.equal(p3Big.hintHidden, true, "Big code hides hint card");
+    assert.equal(p3Big.bigBarVisible, true, "Big code shows last result bar");
+
+    // Press Esc to leave Big code, preserving cursor
+    await sendKey("Escape", "Escape", 27);
+    await waitFor(() => !document.body.classList.contains("code-room-big"), "Esc exited Big code mode");
+    assert.equal(await evalFn(() => document.getElementById("codeEditor").selectionStart), 6, "Esc preserves cursor");
+
+    // A+ and A- change code font size (15..26px) and persist in localStorage
+    await clickSel("#btnCodeFontUp", "Increase code font");
+    assert.equal(await evalFn(() => parseFloat(getComputedStyle(document.getElementById("codeEditor")).fontSize)), 18);
+    assert.equal(await evalFn(() => localStorage.getItem("splitdeck.codeRoom.fontSize")), "18");
+    await clickSel("#btnCodeFontDown", "Decrease code font");
+    await clickSel("#btnCodeFontDown", "Decrease code font to 16");
+    await clickSel("#btnCodeFontDown", "Decrease code font to 15");
+    assert.equal(await evalFn(() => parseFloat(getComputedStyle(document.getElementById("codeEditor")).fontSize)), 15);
+    assert.equal(await evalFn(() => document.getElementById("btnCodeFontDown").disabled), true);
+    // Restore default 17px for remaining checks
+    await clickSel("#btnCodeFontUp", "Restore 16px");
+    await clickSel("#btnCodeFontUp", "Restore 17px");
+
     await setViewport(1366, 860);
 
     // 4. Test Calm mode disables transitions/animations inside Code room
