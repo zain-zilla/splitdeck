@@ -785,7 +785,11 @@ async function cardLayout(count) {
   await document.fonts.ready;
   el("feed").scrollTop = el("feed").scrollHeight;
   const cards = [...document.querySelectorAll(".inline-dock .card")];
-  if (cards.length !== count * 2) errors.push("card count");
+  if (cards.length !== count) errors.push("card count");
+  const qToggle = el("questionsToggle");
+  if (!qToggle || el("questionsWrap").hidden || qToggle.getBoundingClientRect().height > 44.5) {
+    errors.push("quiet questions line");
+  }
   const boxes = cards.map(c => c.getBoundingClientRect());
   boxes.forEach((a,i) => {
     if (boxes.slice(i+1).some(b => a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom))

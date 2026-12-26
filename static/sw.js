@@ -1,7 +1,14 @@
-const CACHE_NAME = "splitdeck-shell-reading-v2";
+const CACHE_NAME = "splitdeck-shell-quiet-questions-v2";
+const SHELL_ASSETS = ["/static/look/logo_top.webp"];
 
 self.addEventListener("install", (event) => {
-  self.skipWaiting();
+  event.waitUntil(
+    caches
+      .open(CACHE_NAME)
+      .then((cache) => cache.addAll(SHELL_ASSETS))
+      .catch(() => {})
+      .then(() => self.skipWaiting())
+  );
 });
 
 self.addEventListener("activate", (event) => {

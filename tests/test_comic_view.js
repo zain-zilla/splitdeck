@@ -200,19 +200,25 @@ async function checkRealWindow() {
   currentState.missing_cards = [{id:100,raised_by:"Claude",question:"Which folder should we use for the new exports? ".repeat(15)}];
   comicView.render();
   await paint();
-  const row = document.querySelector("[data-missing-id]");
-  const question = row.querySelector(".comic-now-text");
-  const more = [...row.querySelectorAll("button")].find(b => b.innerText === "Read all");
-  const h = question.offsetHeight;
-  if (!more || !hit(more) || h > 2*parseFloat(getComputedStyle(question).lineHeight)+1) issues.push("Missing question clamp " + innerWidth);
-  const input = row.querySelector("input");
-  input.value = "exports";
-  for (let i=0;i<2;i++) {
-    if (!hit(input) || !hit(row.querySelector("[data-comic-save-missing]")) || input.value !== "exports") issues.push("Missing controls clipped " + innerWidth);
-    more?.click();
-    await paint();
-    if (!i && question.offsetHeight <= h) issues.push("Question did not expand");
+  const qToggle = el("questionsToggle");
+  if (!qToggle || !hit(qToggle) || qToggle.getBoundingClientRect().height > 44.5) issues.push("Quiet questions line size " + innerWidth);
+  if (el("comicNowBar").classList.contains("has-items")) issues.push("Questions must not open Do this now bar " + innerWidth);
+  qToggle.click();
+  await paint();
+  const row = document.querySelector("#questionsList [data-missing-id]");
+  const input = row && row.querySelector("input");
+  const saveBtn = row && row.querySelector("[data-save-missing]");
+  const dismissBtn = row && row.querySelector("[data-dismiss-missing]");
+  if (!row || !input || !saveBtn || !dismissBtn) {
+    issues.push("Missing controls absent in quiet drawer " + innerWidth);
+  } else {
+    input.value = "exports";
+    if (!hit(input) || !hit(saveBtn) || !hit(dismissBtn) || input.value !== "exports") {
+      issues.push("Missing controls clipped in quiet drawer " + innerWidth);
+    }
   }
+  qToggle.click();
+  await paint();
   currentState.messages = original;
   currentState.approvals = approvals;
   currentState.missing_cards = [];
@@ -452,22 +458,26 @@ async function runComicChecks() {
   el("btnComicLater").click();
   check(el("comicPageCount").textContent === `Page ${totalPages} of ${totalPages}`, "Later returns to newest round");
 
-  // 7. Approvals & Missing facts from "Do this now" bar (Rule 9)
+  // 7. Approvals in "Do this now" bar; Missing facts in quiet 1-line drawer
   await triggerPlan();
-  check(el("comicNowBar").classList.contains("has-items"), "Do this now bar visible when approval + missing wait");
+  check(el("comicNowBar").classList.contains("has-items"), "Do this now bar visible when approval waits");
   const firstNowItem = el("comicNowBar").firstElementChild;
-  check(Boolean(firstNowItem?.dataset.approvalId), "Approvals come BEFORE missing facts in Do this now bar");
-  // Resolve missing fact from the bar
-  const missInp = el("comicNowBar").querySelector(".comic-now-input");
-  const missSave = el("comicNowBar").querySelector("[data-comic-save-missing]");
-  check(Boolean(missInp && missSave), "Missing fact input and Save Fact button in Do this now bar");
+  check(Boolean(firstNowItem?.dataset.approvalId), "Approval shown on top in Do this now bar");
+  check(!el("comicNowBar").querySelector("[data-missing-id]"), "Missing facts stay out of Do this now bar");
+  check(!el("questionsWrap").hidden && el("questionsDrawer").hidden, "Quiet questions line visible and closed at start");
+  // Open quiet questions line and resolve missing fact
+  el("questionsToggle").click();
+  check(!el("questionsDrawer").hidden, "Clicking quiet line opens questions drawer");
+  const missInp = el("questionsList").querySelector(".questions-input");
+  const missSave = el("questionsList").querySelector("[data-save-missing]");
+  check(Boolean(missInp && missSave), "Missing fact input and Save Fact button in quiet questions drawer");
   missInp.value = "C:\\exports\\final";
   missSave.click();
   for (let i = 0; i < 40; i++) {
     await wait(50);
-    if (!el("comicNowBar").querySelector("[data-comic-save-missing]")) break;
+    if (el("questionsWrap").hidden) break;
   }
-  check(!el("comicNowBar").querySelector("[data-comic-save-missing]"), "Missing fact resolved from Do this now bar");
+  check(el("questionsWrap").hidden, "Missing fact resolved from quiet questions drawer");
   // Approve directly from the Do this now bar!
   const approveBtn = el("comicNowBar").querySelector("[data-comic-approve]");
   check(Boolean(approveBtn), "Approve button present in Do this now bar");
@@ -566,12 +576,14 @@ function checkFixes() {
   currentState.missing_cards = [{id:13,question:"Folder?",raised_by:"Claude"}];
   currentState.approvals = [{id:14,status:"pending",summary:"Check the output. ".repeat(90)}];
   show();
-  const input = document.querySelector(".comic-now-input");
+  el("questionsToggle").click();
+  const input = document.querySelector("#questionsList .questions-input");
   input.value = "exports";
   input.focus();
   input.setSelectionRange(2,4);
   comicView.render({forceRebuild:true});
   check(5, document.activeElement === input && input.value === "exports" && input.selectionStart === 2 && input.selectionEnd === 4, "draft and selection");
+  el("questionsToggle").click();
   const bar = el("comicNowBar");
   bar.scrollTop = 0;
   const text = bar.querySelector(".comic-now-text");

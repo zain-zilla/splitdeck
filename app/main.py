@@ -35,6 +35,7 @@ from app.protocol import (
     DEFAULT_SPEAKER,
     VALID_AGENTS,
     VALID_CHECKER_VALUES,
+    WORK_MISSING_PHASES,
     build_delta_prompt,
     build_recap_prompt,
     choose_model,
@@ -47,6 +48,7 @@ from app.protocol import (
     is_secret_path,
     is_within_allowed_folders,
     parse_chat_target,
+    strip_missing_prefix,
 )
 from app.runners import (
     AgentRunner,
@@ -610,7 +612,7 @@ def create_app(
             store.set_agent_state(pid, agent, last_seen_msg_id=new_seen, cli_session_id=res.session_id)
 
         new_missing = []
-        if phase != "speaker_summary":
+        if phase in WORK_MISSING_PHASES:
             for q in extract_missing_questions(formatted):
                 card = store.add_missing_card(pid, agent, q)
                 if card:
@@ -854,7 +856,7 @@ def create_app(
                     "model_override_active": _has_model_override(proj, agent),
                 }
 
-            formatted = _format_reply_text(cres.text, cres.is_fake)
+            formatted = strip_missing_prefix(_format_reply_text(cres.text, cres.is_fake))
             msg = store.add_message(
                 pid,
                 agent,
@@ -868,18 +870,13 @@ def create_app(
             )
             new_chat_seen = max(chat_seen, seen_up_to)
             store.set_agent_state(pid, agent, chat_last_seen_msg_id=new_chat_seen, chat_session_id=cres.session_id)
-            new_missing = []
-            for q in extract_missing_questions(formatted):
-                card = store.add_missing_card(pid, agent, q)
-                if card:
-                    new_missing.append(card)
             return {
                 "ok": True,
                 "stopped": False,
                 "agent": agent,
                 "message": msg,
                 "text": formatted,
-                "missing": new_missing,
+                "missing": [],
                 "is_fake": cres.is_fake,
                 "error": "",
             }
@@ -1006,7 +1003,7 @@ def create_app(
                 "model_override_active": _has_model_override(proj, agent),
             }
 
-        formatted = _format_reply_text(res.text, is_fake)
+        formatted = strip_missing_prefix(_format_reply_text(res.text, is_fake))
         msg = store.add_message(
             pid,
             agent,
@@ -1020,18 +1017,13 @@ def create_app(
         )
         new_chat_seen = max(chat_seen, seen_up_to)
         store.set_agent_state(pid, agent, chat_last_seen_msg_id=new_chat_seen, chat_session_id="" if use_tools else res.session_id)
-        new_missing = []
-        for q in extract_missing_questions(formatted):
-            card = store.add_missing_card(pid, agent, q)
-            if card:
-                new_missing.append(card)
         return {
             "ok": True,
             "stopped": False,
             "agent": agent,
             "message": msg,
             "text": formatted,
-            "missing": new_missing,
+            "missing": [],
             "is_fake": is_fake,
             "error": "",
         }
@@ -2167,6 +2159,21 @@ def create_app(
             return {"ok": res["ok"], "stopped": bool(res.get("stopped")), "target": target}
 
         return finish_round(project_id, work)
+
+    # --- Dismiss open MISSING cards without saving facts or messaging the AIs ---
+    @app.post("/api/projects/{project_id}/missing/dismiss-all")
+    def dismiss_all_missing(project_id: int) -> dict[str, Any]:
+        require_project(project_id)
+        dismissed = store.dismiss_all_missing_cards(project_id)
+        return {"ok": True, "dismissed": dismissed, "state": project_state(project_id)}
+
+    @app.post("/api/projects/{project_id}/missing/{card_id}/dismiss")
+    def dismiss_missing(project_id: int, card_id: int) -> dict[str, Any]:
+        require_project(project_id)
+        card = store.dismiss_missing_card(project_id, card_id)
+        if not card:
+            raise HTTPException(status_code=404, detail="MISSING card not found")
+        return {"ok": True, "card": card, "state": project_state(project_id)}
 
     # --- Resolve a MISSING card (posts the answer into the room for the next delta turn) ---
     @app.post("/api/projects/{project_id}/missing/{card_id}")

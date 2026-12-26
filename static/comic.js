@@ -335,6 +335,15 @@
    */
   const PHASE = { plan: "Plan", review_plan: "Check", review_build: "Check", check: "Check", build: "Build", fix: "Fix" };
 
+  function cleanChatText(kind, rawText, streaming) {
+    const text = String(rawText || "");
+    if ((kind === "chat" || streaming) && typeof window !== "undefined" &&
+        window.SplitDeckFormat && typeof window.SplitDeckFormat.stripMissingPrefix === "function") {
+      return window.SplitDeckFormat.stripMissingPrefix(text);
+    }
+    return text;
+  }
+
   function buildRoundPanels(round, projectBrief) {
     const seats = FIXED_AI_ORDER.filter(ag => round.replies.some(m => m.sender === ag));
     const summary = round.speakerSummary;
@@ -346,12 +355,13 @@
       const entries = round.replies.flatMap((msg, order) => {
         if (msg.sender !== seat) return [];
         const phase = PHASE[msg.kind];
+        const kind = msg.kind || "chat";
         return [{
           seat, order, solo,
           messageId: typeof msg.id === "number" ? msg.id : null,
           title: phase ? SEAT_NAMES[seat] + " · " + phase : SEAT_NAMES[seat],
-          kind: msg.kind || "chat",
-          fullText: String(msg.content || ""),
+          kind,
+          fullText: cleanChatText(kind, msg.content, Boolean(msg.streaming)),
           model: msg.model || "",
           strength: msg.strength || "",
           firstWordMs: msg.first_word_ms,
@@ -610,17 +620,15 @@
       const bar = $("comicNowBar");
       if (!bar) return;
       const appState = ctx.getState();
+      if (typeof ctx.syncQuestions === "function") ctx.syncQuestions();
       const approvals = ((appState && appState.approvals) || []).filter((a) => a.status === "pending");
-      const missing = ((appState && appState.missing_cards) || []).filter((c) => !c.resolved);
-      const total = approvals.length + missing.length;
 
-      const key = JSON.stringify([appState?.project?.id, approvals.map(a => [a.id, a.kind, a.summary]),
-        missing.map(m => [m.id, m.raised_by, m.question])]);
+      const key = JSON.stringify([appState?.project?.id, approvals.map(a => [a.id, a.kind, a.summary])]);
       if (key === state.barKey) return;
       state.barKey = key;
       state.barObserver?.disconnect();
       bar.replaceChildren();
-      if (total === 0) {
+      if (approvals.length === 0) {
         bar.classList.remove("has-items");
         bar.setAttribute("aria-hidden", "true");
         return;
@@ -628,7 +636,7 @@
       bar.classList.add("has-items");
       bar.setAttribute("aria-hidden", "false");
 
-      // Rule 9: First approvals, then missing facts, each with its existing real buttons
+      // Approvals stay big, on top, always visible. Open questions live in the quiet 1-line drawer.
       for (const ap of approvals) {
         const row = document.createElement("div");
         row.className = "comic-now-item";
@@ -662,46 +670,6 @@
         addReadAll(text, actions);
         actions.appendChild(btnOk);
         actions.appendChild(btnNo);
-        row.appendChild(actions);
-        bar.appendChild(row);
-      }
-
-      for (const card of missing) {
-        const row = document.createElement("div");
-        row.className = "comic-now-item";
-        row.dataset.missingId = String(card.id);
-
-        const text = document.createElement("div");
-        text.className = "comic-now-text";
-        const lead = document.createElement("strong");
-        lead.textContent = `Missing (${card.raised_by}): `;
-        text.appendChild(lead);
-        text.appendChild(document.createTextNode(card.question || ""));
-        row.appendChild(text);
-
-        const actions = document.createElement("div");
-        actions.className = "comic-now-actions";
-
-        const inp = document.createElement("input");
-        inp.type = "text";
-        inp.className = "comic-now-input";
-        inp.placeholder = "Type the real fact...";
-        inp.setAttribute("aria-label", `Answer for ${card.question || "missing fact"}`);
-
-        const btnSave = document.createElement("button");
-        btnSave.type = "button";
-        btnSave.className = "comic-btn";
-        btnSave.dataset.comicSaveMissing = String(card.id);
-        btnSave.textContent = "Save Fact";
-        btnSave.onclick = () => {
-          const val = inp.value.trim();
-          if (!val) return;
-          ctx.resolveMissing(card.id, val);
-        };
-
-        addReadAll(text, actions);
-        actions.appendChild(inp);
-        actions.appendChild(btnSave);
         row.appendChild(actions);
         bar.appendChild(row);
       }

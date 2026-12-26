@@ -637,6 +637,35 @@ class Database:
             row = conn.execute("SELECT * FROM missing_cards WHERE id = ?", (card_id,)).fetchone()
         return dict(row) if row else None
 
+    def dismiss_missing_card(self, project_id: int, card_id: int) -> dict[str, Any] | None:
+        """Closes a missing card without saving any fact or touching already-answered cards."""
+        with self.connect() as conn:
+            existing = conn.execute(
+                "SELECT * FROM missing_cards WHERE id = ? AND project_id = ?",
+                (card_id, project_id),
+            ).fetchone()
+            if not existing:
+                return None
+            if not existing["resolved"]:
+                conn.execute(
+                    "UPDATE missing_cards SET answer = '', resolved = 1 WHERE id = ? AND project_id = ? AND resolved = 0",
+                    (card_id, project_id),
+                )
+            row = conn.execute(
+                "SELECT * FROM missing_cards WHERE id = ? AND project_id = ?",
+                (card_id, project_id),
+            ).fetchone()
+        return dict(row) if row else None
+
+    def dismiss_all_missing_cards(self, project_id: int) -> int:
+        """Closes all open missing cards for a project without saving any facts."""
+        with self.connect() as conn:
+            cur = conn.execute(
+                "UPDATE missing_cards SET answer = '', resolved = 1 WHERE project_id = ? AND resolved = 0",
+                (project_id,),
+            )
+            return int(cur.rowcount or 0)
+
     # --- Approvals (plan gate + folder boundary) ---
     def create_approval(
         self, project_id: int, kind: str, summary: str, target_path: str = ""
