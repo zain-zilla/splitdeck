@@ -231,3 +231,14 @@ def test_login_reason_in_chat_and_web(tmp_path):
             error = next(m for m in data["state"]["messages"] if m["kind"] == "error")
             assert error["content"] == f"Please sign in to {name}."
             assert reason in error["details"]
+
+
+def test_partial_web_answer_last():
+    from app.web import present_web, web_summary, SEARCH_FAILED_TEXT
+    partial = dict(sender="claude", total_ms=1, content="SEARCH_FAILED: Dec 26, 2026. A possible launch. https://example.org https://example.net")
+    shown = present_web(partial)
+    assert shown["content"].startswith("Not fully confirmed.") and len(shown["sources"]) == 2
+    assert "SEARCH_FAILED" not in shown["content"]
+    for raw in ["SEARCH_FAILED https://example.org", "SEARCH_FAILED: no link"]:
+        assert present_web(dict(content=raw))["content"] == SEARCH_FAILED_TEXT
+    assert web_summary([partial, dict(sender="gpt", content="Confirmed launch. https://example.org")]).startswith("Confirmed launch.")

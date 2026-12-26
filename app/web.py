@@ -54,9 +54,14 @@ def present_web(msg: dict, question: str = "") -> dict:
     text = re.sub(r"(?im)^\s*(?:[-*#\d. ]*|(?:\*\*)?sources?:?(?:\*\*)?)\s*$", "", text).strip()
     text = re.sub(r"\b(\d{4}-\d\d-\d\d)\b", human_date, text)
     news = re.search(r"\b(?:news|latest|today|new with|updates?)\b", question, re.I)
-    if not text or "SEARCH_FAILED" in text or text == SEARCH_FAILED_TEXT:
+    partial = "SEARCH_FAILED" in text
+    if partial:
+        text = text.replace("SEARCH_FAILED", "").strip(" \n\t:*#-_.")
+    if not text or (partial and not sources) or text == SEARCH_FAILED_TEXT:
         text = SEARCH_FAILED_TEXT
         sources = []
+    elif partial:
+        text = "Not fully confirmed. " + text
     elif not sources or (news and not DATED.search(text)):
         text = ("Unverified. " if not sources else "News date not confirmed. ") + text
     return {**msg, "content": text, "sources": sources}
@@ -75,7 +80,7 @@ def web_summary(answers: list[dict], question: str = "") -> str:
     def rank(m):
         cited = bool(m["sources"])
         dated = DATED.search(m["content"]) or re.search(r"\b\d{1,2} (?:January|February|March|April|May|June|July|August|September|October|November|December)\b", m["content"], re.I)
-        return (not cited, cited and not dated, m.get("total_ms") or float("inf"))
+        return (m["content"] == SEARCH_FAILED_TEXT, m["content"].startswith("Not fully confirmed."), not cited, cited and not dated, m.get("total_ms") or float("inf"))
 
     def join(group):
         return ", ".join(group[:-1]) + " and " + group[-1] if len(group) > 1 else group[0]
