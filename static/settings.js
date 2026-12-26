@@ -11,6 +11,14 @@
 
   const STORAGE_SECTION = "splitdeck.settings.section";
   const STORAGE_HOST = "splitdeck.host";
+  const STORAGE_CODE_FOLDER = "splitdeck.codeRoom.folder";
+  const STORAGE_CODE_FONT = "splitdeck.codeRoom.fontSize";
+
+  const CODE_FONT_SIZES = [
+    { key: "small", label: "Small", px: 15 },
+    { key: "normal", label: "Normal", px: 17 },
+    { key: "big", label: "Big", px: 21 },
+  ];
 
   const ICONS = {
     look: '<path d="M12 3a9 9 0 1 0 0 18c2 0 1-3 3-3h3a3 3 0 0 0 3-3A9 9 0 0 0 12 3Z"/><circle cx="8" cy="10" r="1"/><circle cx="13" cy="7.5" r="1"/>',
@@ -32,7 +40,15 @@
     { key: "help", label: "Help", color: "#d9d2dc" },
   ];
 
+  const AI_CARDS = [
+    { key: "claude", name: "Claude", img: "/static/look/orb_claude_still.webp", color: "#ff9a4a" },
+    { key: "gemini", name: "Gemini", img: "/static/look/orb_gemini_still.webp", color: "#86b0ff" },
+    { key: "gpt", name: "GPT", img: "/static/look/orb_gpt_still.webp", color: "#5fe0a6" },
+  ];
+
   const VALID_SECTIONS = new Set(SECTIONS.map((s) => s.key));
+  const AUTH_ERROR_RE =
+    /please sign in|log\s*in again|login required|not authenticated|unauthorized|auth login|codex login|not connected|\b401\b/i;
 
   function readStore(key, fallback) {
     try {
@@ -53,7 +69,6 @@
 
   function hasOpenProject() {
     try {
-      // Classic global `let currentProjectId` from app.js when loaded in browser.
       // eslint-disable-next-line no-undef
       if (typeof currentProjectId !== "undefined") return Boolean(currentProjectId);
     } catch {
@@ -71,6 +86,85 @@
     return false;
   }
 
+  function getLiveAppState() {
+    try {
+      // eslint-disable-next-line no-undef
+      if (typeof currentState !== "undefined" && currentState) return currentState;
+    } catch {
+      /* ignore */
+    }
+    return null;
+  }
+
+  function getLiveUsageData() {
+    try {
+      // eslint-disable-next-line no-undef
+      if (typeof lastUsageData !== "undefined" && lastUsageData) return lastUsageData;
+    } catch {
+      /* ignore */
+    }
+    return null;
+  }
+
+  function computePercentLeft(provider) {
+    const wins = Array.isArray(provider?.windows) ? provider.windows : [];
+    let best = null;
+    for (const w of wins) {
+      if (!w || w.status !== "ok" || typeof w.percent_left !== "number" || !Number.isFinite(w.percent_left)) {
+        continue;
+      }
+      const pct = Math.max(0, Math.min(100, Math.round(w.percent_left)));
+      if (best === null || pct < best) best = pct;
+    }
+    return best;
+  }
+
+  /**
+   * Honest login status: returns "Log in again" ONLY when SplitDeck really knows it
+   * from the last answer for that AI or from /api/usage. Otherwise returns "".
+   */
+  function detectAiLoginWarning(agent, usageData, appState) {
+    const provider = usageData && usageData.providers && usageData.providers[agent];
+    if (provider && typeof provider === "object") {
+      if (provider.needs_login === true || provider.login_required === true || provider.logged_in === false) {
+        return "Log in again";
+      }
+      if (typeof provider.note === "string" && AUTH_ERROR_RE.test(provider.note)) {
+        return "Log in again";
+      }
+    }
+    const messages = Array.isArray(appState?.messages) ? appState.messages : [];
+    for (let i = messages.length - 1; i >= 0; i--) {
+      const m = messages[i];
+      if (!m || typeof m !== "object") continue;
+      if (m.kind === "speaker_summary" || m.kind === "speaker_error" || m.kind === "gate_verdict") continue;
+      const errMatch = String(m.content || "").match(/^(CLAUDE|GEMINI|GPT)\s+did not answer/i);
+      const owner =
+        m.sender === agent
+          ? agent
+          : m.error_agent === agent
+            ? agent
+            : errMatch && errMatch[1].toLowerCase() === agent
+              ? agent
+              : null;
+      if (owner !== agent) continue;
+      if (m.kind === "error" && AUTH_ERROR_RE.test(String(m.content || ""))) {
+        return "Log in again";
+      }
+      // Most recent message for this agent was NOT a login error.
+      return "";
+    }
+    return "";
+  }
+
+  function mapCodeFontToKey(rawPx) {
+    const n = parseInt(rawPx, 10);
+    if (!Number.isFinite(n)) return "normal";
+    if (n <= 15) return "small";
+    if (n >= 20) return "big";
+    return "normal";
+  }
+
   function dispatchRealEvent(el, type) {
     if (!el) return;
     el.dispatchEvent(new Event(type, { bubbles: true }));
@@ -83,9 +177,14 @@
       built: false,
       section: VALID_SECTIONS.has(saved) ? saved : "look",
       returnFocusEl: null,
+      pickerReturnFocusEl: null,
       nodes: {},
       cleanups: [],
       syncFns: [],
+      usageCache: null,
+      voiceStatusCache: null,
+      healthCache: null,
+      codeStatusCache: null,
     };
 
     const $ = (id) => document.getElementById(id);
@@ -185,8 +284,7 @@
     }
 
     // -----------------------------------------------------------------------
-    // One-Truth Binding Primitives (read real control, write & emit real event,
-    // follow external changes, hide row cleanly if real control is missing)
+    // One-Truth Binding Primitives
     // -----------------------------------------------------------------------
 
     function buildCheckboxSwitchRow({
@@ -261,13 +359,7 @@
       return row;
     }
 
-    function buildSelectRow({
-      realId,
-      title,
-      desc = "",
-      ariaLabel = title,
-      asButtons = false,
-    }) {
+    function buildSelectRow({ realId, title, desc = "", ariaLabel = title, asButtons = false }) {
       const real = $(realId);
       if (!real) return null;
 
@@ -352,13 +444,7 @@
       return row;
     }
 
-    function buildRangeRow({
-      realId,
-      title,
-      desc = "",
-      ariaLabel = title,
-      formatValue = null,
-    }) {
+    function buildRangeRow({ realId, title, desc = "", ariaLabel = title, formatValue = null }) {
       const real = $(realId);
       if (!real) return null;
 
@@ -502,7 +588,54 @@
     }
 
     // -----------------------------------------------------------------------
-    // Section Renderers (Step 2 base wiring; expanded fully in Steps 3 & 4)
+    // Free local Windows voice sample (NEVER calls ElevenLabs or /api/voice/speak)
+    // -----------------------------------------------------------------------
+
+    function playFreeWindowsVoiceSample(statusEl) {
+      if (!window.speechSynthesis || typeof window.SpeechSynthesisUtterance !== "function") {
+        if (statusEl) {
+          statusEl.textContent = "Free Windows voice is not available in this browser.";
+          statusEl.hidden = false;
+        }
+        return false;
+      }
+      const voices = window.speechSynthesis.getVoices() || [];
+      const locals = voices.filter((v) => v && v.localService === true);
+      const chosen = locals.find((v) => /^en\b/i.test(v.lang || "")) || locals[0] || null;
+      if (!chosen) {
+        if (statusEl) {
+          statusEl.textContent = "No free local Windows voice found in this browser.";
+          statusEl.hidden = false;
+        }
+        return false;
+      }
+      try {
+        window.speechSynthesis.cancel();
+        const utt = new window.SpeechSynthesisUtterance("Hello! This is the free Windows voice.");
+        utt.voice = chosen;
+        const volEl = $("voiceVolume");
+        const spdEl = $("voiceSpeed");
+        const vol = volEl ? parseFloat(volEl.value) : 0.85;
+        const spd = spdEl ? parseFloat(spdEl.value) : 1.1;
+        utt.volume = Number.isFinite(vol) ? Math.max(0, Math.min(1, vol)) : 0.85;
+        utt.rate = Number.isFinite(spd) ? Math.max(0.5, Math.min(2.0, spd)) : 1.1;
+        window.speechSynthesis.speak(utt);
+        if (statusEl) {
+          statusEl.textContent = `Playing with ${chosen.name || "Windows voice"}`;
+          statusEl.hidden = false;
+        }
+        return true;
+      } catch {
+        if (statusEl) {
+          statusEl.textContent = "Could not play the free Windows voice.";
+          statusEl.hidden = false;
+        }
+        return false;
+      }
+    }
+
+    // -----------------------------------------------------------------------
+    // Section Renderers (All 7 sections)
     // -----------------------------------------------------------------------
 
     function renderLookSection(main) {
@@ -710,12 +843,21 @@
         if (r) main.append(r);
       }
 
-      // Monthly voice limit (#voiceLimitInput, #btnSaveVoiceLimit)
+      // Try it (free Windows voice ONLY — never calls ElevenLabs)
+      const btnPlay = makeNode("button", { id: "settingsVoicePlay", type: "button" }, "Play");
+      const tryRow = makeRow("Try it", "Uses the free Windows voice", btnPlay, { controlKey: "voicePlayFree" });
+      const playStatus = makeNode("div", { id: "settingsVoicePlayStatus", className: "st-status", role: "status", hidden: true }, "");
+      tryRow.append(playStatus);
+      btnPlay.addEventListener("click", () => playFreeWindowsVoiceSample(playStatus));
+      main.append(tryRow);
+
+      // Monthly voice limit (#voiceLimitInput, #btnSaveVoiceLimit) with "used so far"
       const limitInput = $("voiceLimitInput");
       const saveBtn = $("btnSaveVoiceLimit");
       if (limitInput && saveBtn) {
         const form = makeNode("div", { className: "st-inline-form" });
         const inp = makeNode("input", {
+          id: "settingsVoiceLimitInput",
           type: "number",
           min: limitInput.min || "0",
           max: limitInput.max || "5000000",
@@ -723,7 +865,7 @@
           "aria-label": "Monthly voice limit",
           "data-mirror-for": "voiceLimitInput",
         });
-        const btn = makeNode("button", { type: "button", "data-mirror-for": "btnSaveVoiceLimit" }, "Save");
+        const btn = makeNode("button", { id: "settingsVoiceLimitSave", type: "button", "data-mirror-for": "btnSaveVoiceLimit" }, "Save");
         form.append(inp, btn);
 
         const row = makeRow("Monthly voice limit", "", form, { controlKey: "voiceLimitInput" });
@@ -735,8 +877,14 @@
           }
           const usageEl = $("voiceUsageText");
           const usedText = usageEl ? usageEl.textContent.trim() : "";
-          row._descSpan.textContent = usedText ? `Used so far: ${usedText}` : "";
-          row._descSpan.hidden = !usedText;
+          const fallbackUsed = state.voiceStatusCache
+            ? `${Number(state.voiceStatusCache.chars_used_month || 0).toLocaleString()} / ${Number(
+                state.voiceStatusCache.monthly_limit || 0
+              ).toLocaleString()} chars`
+            : "";
+          const label = usedText || fallbackUsed;
+          row._descSpan.textContent = label ? `Used so far: ${label}` : "";
+          row._descSpan.hidden = !label;
         };
 
         btn.addEventListener("click", () => {
@@ -757,10 +905,42 @@
         }
         registerSync(syncLimit);
         main.append(row);
+
+        // Refresh /api/voice/status quietly so "used so far" is current
+        fetch("/api/voice/status", { cache: "no-store" })
+          .then((r) => (r.ok ? r.json() : null))
+          .then((st) => {
+            if (!st) return;
+            state.voiceStatusCache = st;
+            if (state.open && state.section === "voice") {
+              const usageEl = $("voiceUsageText");
+              if (usageEl) {
+                usageEl.textContent = `${Number(st.chars_used_month || 0).toLocaleString()} / ${Number(
+                  st.monthly_limit || 0
+                ).toLocaleString()} chars`;
+              }
+              scheduleSync();
+            }
+          })
+          .catch(() => {});
       }
     }
 
     function renderReadingSection(main) {
+      // Live preview box using the real body CSS reading variables
+      const preview = makeNode("div", {
+        id: "settingsReadingPreview",
+        className: "st-paper",
+        "aria-label": "Reading preview",
+      });
+      const previewInner = makeNode("div", { className: "st-paper-inner" });
+      const lead = makeNode("b", null, "This is how answers will look.");
+      const br = document.createElement("br");
+      const sub = document.createTextNode("Short lines and enough space make reading easier.");
+      previewInner.append(lead, br, sub);
+      preview.append(previewInner);
+      main.append(preview);
+
       const groups = [
         ["read-preset", "Quick choice"],
         ["read-font", "Letters"],
@@ -774,6 +954,7 @@
         const row = buildReadingButtonGroupRow({ attr, title });
         if (row) main.append(row);
       }
+
       const readAlongRow = buildCheckboxSwitchRow({
         realId: "chkReadAlong",
         title: "Read along",
@@ -793,8 +974,167 @@
       }
     }
 
+    function showPickerScrim(show) {
+      let scrim = $("settingsPickerScrim");
+      if (show) {
+        if (!scrim) {
+          scrim = makeNode("div", { id: "settingsPickerScrim", className: "settings-picker-scrim" });
+          scrim.addEventListener("click", () => {
+            const closeBtn = $("btnCloseModelPicker");
+            if (closeBtn) closeBtn.click();
+          });
+          document.body.append(scrim);
+        }
+        scrim.hidden = false;
+      } else if (scrim) {
+        scrim.hidden = true;
+      }
+    }
+
+    function renderAisSection(main) {
+      const cardRefs = [];
+
+      for (const ai of AI_CARDS) {
+        const card = makeNode("div", { className: "st-ai", "data-settings-ai": ai.key });
+        card.style.setProperty("--a", ai.color);
+
+        const img = makeNode("img", { src: ai.img, alt: "" });
+        const info = makeNode("div", { className: "st-ai-info" });
+        const head = makeNode("div", { className: "st-ai-head" });
+        const nameEl = makeNode("b", null, ai.name);
+        const stateEl = makeNode("span", { className: "st-no", "data-ai-state": ai.key, hidden: true }, "");
+        head.append(nameEl, stateEl);
+
+        const bar = makeNode("div", { className: "st-bar", "aria-hidden": "true" });
+        const barFill = makeNode("i", null);
+        barFill.style.width = "0%";
+        bar.append(barFill);
+
+        const pctEl = makeNode("span", { className: "st-say", "data-ai-pct": ai.key }, "not known");
+        info.append(head, bar, pctEl);
+
+        const btnCol = makeNode("div", { className: "st-ai-btn-col" });
+        const realPicker = document.querySelector(`[data-model-picker="${ai.key}"]`);
+        let modelBtn = null;
+        let lockNote = null;
+        if (realPicker) {
+          modelBtn = makeNode(
+            "button",
+            {
+              type: "button",
+              "data-settings-model-btn": ai.key,
+              "aria-haspopup": "dialog",
+              "aria-label": `Choose ${ai.name} model`,
+            },
+            realPicker.textContent.trim() || "Auto"
+          );
+          lockNote = makeNode("span", { className: "st-lock-note", hidden: true }, "Open a project first");
+          modelBtn.addEventListener("click", () => {
+            if (modelBtn.disabled || !hasOpenProject()) return;
+            const target = document.querySelector(`[data-model-picker="${ai.key}"]`);
+            if (!target) return;
+            state.pickerReturnFocusEl = modelBtn;
+            target.click();
+            const picker = $("modelPickerPanel");
+            if (picker && picker.classList.contains("open")) {
+              showPickerScrim(true);
+              const firstSel = $("pickerModelSelect") || $("btnCloseModelPicker");
+              if (firstSel) {
+                try { firstSel.focus(); } catch { /* ignore */ }
+              }
+            }
+          });
+          btnCol.append(modelBtn, lockNote);
+        }
+
+        card.append(img, info, btnCol);
+        main.append(card);
+        cardRefs.push({ ai, card, stateEl, barFill, pctEl, modelBtn, lockNote });
+      }
+
+      const syncCards = () => {
+        const usageData = state.usageCache || getLiveUsageData();
+        const appState = getLiveAppState();
+        const projOpen = hasOpenProject();
+        for (const ref of cardRefs) {
+          const provider = usageData && usageData.providers && usageData.providers[ref.ai.key];
+          const pct = computePercentLeft(provider);
+          if (pct === null) {
+            ref.barFill.style.width = "0%";
+            ref.pctEl.textContent = "not known";
+          } else {
+            ref.barFill.style.width = `${pct}%`;
+            ref.pctEl.textContent = `${pct}% left`;
+          }
+
+          const loginWarn = detectAiLoginWarning(ref.ai.key, usageData, appState);
+          ref.stateEl.textContent = loginWarn;
+          ref.stateEl.hidden = !loginWarn;
+
+          if (ref.modelBtn) {
+            const realPicker = document.querySelector(`[data-model-picker="${ref.ai.key}"]`);
+            ref.modelBtn.textContent = realPicker ? realPicker.textContent.trim() || "Auto" : "Auto";
+            ref.modelBtn.disabled = !projOpen;
+            ref.modelBtn.setAttribute("aria-disabled", String(!projOpen));
+            ref.card.classList.toggle("is-locked", !projOpen);
+            if (ref.lockNote) ref.lockNote.hidden = projOpen;
+          }
+        }
+      };
+
+      // Observe real model picker panel open/close + model trigger labels
+      const picker = $("modelPickerPanel");
+      if (picker) {
+        observe(picker, { attributes: true, attributeFilter: ["class"] }, () => {
+          const isOpen = picker.classList.contains("open");
+          showPickerScrim(state.open && isOpen);
+          if (!isOpen && state.open) {
+            scheduleSync();
+            const ret = state.pickerReturnFocusEl;
+            state.pickerReturnFocusEl = null;
+            if (ret && document.body.contains(ret)) {
+              try { ret.focus(); } catch { /* ignore */ }
+            }
+          }
+        });
+      }
+      document.querySelectorAll("[data-model-picker]").forEach((btn) => {
+        observe(btn, { childList: true, characterData: true, subtree: true }, scheduleSync);
+      });
+
+      const btnCheck = makeNode("button", { id: "settingsCheckUsage", type: "button" }, "Check now");
+      const checkRow = makeRow("Look again", "Checks usage and login. Costs nothing.", btnCheck, { controlKey: "usageRefresh" });
+      main.append(checkRow);
+
+      const loadFreshUsage = async () => {
+        btnCheck.disabled = true;
+        try {
+          const res = await fetch("/api/usage", { cache: "no-store" });
+          if (res.ok) {
+            const data = await res.json();
+            state.usageCache = data;
+            try {
+              // eslint-disable-next-line no-undef
+              if (typeof renderUsagePanel === "function") renderUsagePanel(data);
+            } catch {
+              /* ignore */
+            }
+            if (state.open && state.section === "ais") syncCards();
+          }
+        } catch {
+          /* keep existing honest state */
+        } finally {
+          btnCheck.disabled = false;
+        }
+      };
+
+      btnCheck.addEventListener("click", () => loadFreshUsage());
+      registerSync(syncCards);
+      loadFreshUsage();
+    }
+
     function renderWebSection(main) {
-      // #toolsMaster and #trustSearch are being added by Codex: omitted cleanly when absent!
+      // #toolsMaster and #trustSearch are omitted cleanly when absent (no error).
       const masterRow = buildCheckboxSwitchRow({
         realId: "toolsMaster",
         title: "Use tools",
@@ -828,7 +1168,146 @@
       });
       if (askRow) main.append(askRow);
 
-      main.append(makeRow("Always on", "No AI ever gets your files and the web at the same time.", null));
+      main.append(makeRow("Always on", "No AI ever gets your files and the web at the same time.", null, { controlKey: "webFilesRule" }));
+    }
+
+    function renderCodeSection(main) {
+      // 1. Practice folder (input + Save button; full validation + unsaved guard wired in Step 4)
+      const form = makeNode("div", { className: "st-inline-form" });
+      const folderInput = makeNode("input", {
+        id: "settingsCodeFolderInput",
+        type: "text",
+        "aria-label": "Practice folder",
+        placeholder: "Folder path",
+      });
+      const btnSave = makeNode("button", { id: "settingsCodeFolderSave", type: "button" }, "Save");
+      form.append(folderInput, btnSave);
+
+      const folderRow = makeRow("Practice folder", "Only files in here can run", form, { controlKey: "codeRoomFolder" });
+      const folderStatus = makeNode("div", { id: "settingsCodeFolderStatus", className: "st-status", role: "status", hidden: true }, "");
+      folderRow.append(folderStatus);
+
+      const storedFolder = readStore(STORAGE_CODE_FOLDER, "");
+      folderInput.value = storedFolder || (state.codeStatusCache && state.codeStatusCache.default_folder) || "";
+
+      fetch("/api/code/status", { cache: "no-store" })
+        .then((r) => (r.ok ? r.json() : null))
+        .then((st) => {
+          if (!st || !st.ok) return;
+          state.codeStatusCache = st;
+          if (!readStore(STORAGE_CODE_FOLDER, "") && st.default_folder && document.activeElement !== folderInput) {
+            folderInput.value = st.default_folder;
+          }
+        })
+        .catch(() => {});
+
+      btnSave.addEventListener("click", () => {
+        const nextFolder = folderInput.value.trim();
+        writeStore(STORAGE_CODE_FOLDER, nextFolder);
+        folderStatus.className = "st-status is-ok";
+        folderStatus.textContent = "Saved.";
+        folderStatus.hidden = false;
+      });
+      main.append(folderRow);
+
+      // 2. Text size (splitdeck.codeRoom.fontSize)
+      const sizeGrp = makeNode("div", {
+        className: "st-group",
+        role: "group",
+        "aria-label": "Text size of the code",
+        "data-mirror-for": STORAGE_CODE_FONT,
+      });
+      const sizeBtns = CODE_FONT_SIZES.map((opt) => {
+        const b = makeNode(
+          "button",
+          { type: "button", "data-code-font-choice": opt.key, "data-code-font-px": String(opt.px), "aria-pressed": "false" },
+          opt.label
+        );
+        b.addEventListener("click", () => {
+          writeStore(STORAGE_CODE_FONT, String(opt.px));
+          scheduleSync();
+        });
+        sizeGrp.append(b);
+        return { opt, btn: b };
+      });
+      const syncCodeFont = () => {
+        const curKey = mapCodeFontToKey(readStore(STORAGE_CODE_FONT, "17"));
+        for (const item of sizeBtns) {
+          const active = item.opt.key === curKey;
+          item.btn.classList.toggle("on", active);
+          item.btn.setAttribute("aria-pressed", String(active));
+        }
+      };
+      registerSync(syncCodeFont);
+      main.append(makeRow("Text size of the code", "", sizeGrp, { controlKey: STORAGE_CODE_FONT }));
+
+      // 3. Open the code room (#btnCode)
+      const realCodeBtn = $("btnCode");
+      if (realCodeBtn) {
+        const btnOpen = makeNode("button", { id: "settingsOpenCodeRoom", type: "button", "data-mirror-for": "btnCode" }, "Open");
+        btnOpen.addEventListener("click", () => {
+          close({ restoreFocus: false });
+          const target = $("btnCode");
+          if (target) target.click();
+        });
+        main.append(makeRow("Open the code room", "", btnOpen, { controlKey: "btnCode" }));
+      }
+    }
+
+    function renderHelpSection(main) {
+      main.append(makeRow("Something is stuck", "Close SplitDeck and start it again", null, { controlKey: "helpStuck" }));
+
+      const loginRow = makeRow("Claude needs a login", "", null, { controlKey: "helpLogin" });
+      loginRow._descSpan.hidden = false;
+      loginRow._descSpan.replaceChildren(
+        document.createTextNode("Type this in PowerShell: "),
+        makeNode("b", { className: "st-inline-code" }, "claude auth login")
+      );
+      main.append(loginRow);
+
+      // Voice key: ONLY "Found" or "Not found". Never show the key or any input field.
+      const keyBadge = makeNode("span", { id: "settingsVoiceKeyState", className: "st-say" }, "Checking...");
+      main.append(makeRow("Voice key", "SplitDeck never shows the key", keyBadge, { controlKey: "helpVoiceKey" }));
+
+      const applyVoiceKey = (st) => {
+        if (!st || typeof st !== "object") {
+          keyBadge.className = "st-no";
+          keyBadge.textContent = "Not found";
+          return;
+        }
+        const found = Boolean(st.has_key);
+        keyBadge.className = found ? "st-ok" : "st-no";
+        keyBadge.textContent = found ? "Found" : "Not found";
+      };
+
+      if (state.voiceStatusCache) applyVoiceKey(state.voiceStatusCache);
+      fetch("/api/voice/status", { cache: "no-store" })
+        .then((r) => (r.ok ? r.json() : null))
+        .then((st) => {
+          if (st) state.voiceStatusCache = st;
+          if (state.open && state.section === "help") applyVoiceKey(st);
+        })
+        .catch(() => {
+          if (state.open && state.section === "help") applyVoiceKey(null);
+        });
+
+      // Version from /api/health
+      const verEl = makeNode("b", { id: "settingsAppVersion" }, (state.healthCache && state.healthCache.version) || "...");
+      main.append(makeRow("Version", "", verEl, { controlKey: "helpVersion" }));
+
+      fetch("/api/health", { cache: "no-store" })
+        .then((r) => (r.ok ? r.json() : null))
+        .then((h) => {
+          if (h) state.healthCache = h;
+          if (state.open && state.section === "help") {
+            verEl.textContent = (h && h.version) || "not known";
+          }
+        })
+        .catch(() => {
+          if (state.open && state.section === "help") {
+            verEl.textContent = "not known";
+          }
+        });
     }
 
     function renderNav() {
@@ -864,7 +1343,10 @@
       if (key === "look") renderLookSection(main);
       else if (key === "voice") renderVoiceSection(main);
       else if (key === "read") renderReadingSection(main);
+      else if (key === "ais") renderAisSection(main);
       else if (key === "web") renderWebSection(main);
+      else if (key === "code") renderCodeSection(main);
+      else if (key === "help") renderHelpSection(main);
     }
 
     function selectSection(key, { enterNarrow = false, persist = true } = {}) {
@@ -1063,6 +1545,7 @@
       if (!state.open) return;
       state.open = false;
       clearSectionBindings();
+      showPickerScrim(false);
       const picker = $("modelPickerPanel");
       if (picker && picker.classList.contains("open")) {
         const closePicker = $("btnCloseModelPicker");
@@ -1119,6 +1602,9 @@
     ICONS,
     STORAGE_SECTION,
     hasOpenProject,
+    computePercentLeft,
+    detectAiLoginWarning,
+    mapCodeFontToKey,
     createSettingsController,
     getController: () => defaultController,
     init,

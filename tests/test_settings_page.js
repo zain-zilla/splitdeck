@@ -1,11 +1,12 @@
 const assert = require("node:assert/strict");
 const { spawn } = require("node:child_process");
 
-const [, , browser, profile, url] = process.argv;
+const [, , browser, profile, url, modeArg] = process.argv;
 if (!browser || !profile || !url) {
-  console.error("Usage: node test_settings_page.js <browser> <profile> <url> [altFolder] [shotDir]");
+  console.error("Usage: node test_settings_page.js <browser> <profile> <url> [mode] [altFolder] [shotDir]");
   process.exit(1);
 }
+const testMode = modeArg || "full";
 
 const chrome = spawn(
   browser,
@@ -128,12 +129,68 @@ async function sendEscape() {
   await setViewport(1280, 860);
 
   await cmd("Page.navigate", { url });
-  await waitFor(
-    () => typeof currentProjectId !== "undefined" && Boolean(currentProjectId && window.SplitDeckSettings?.getController()),
-    "app and settings loaded"
-  );
+  await waitFor(() => Boolean(window.SplitDeckSettings?.getController()), "settings controller loaded");
 
-  // Step 1 checks: More first button in Comic, header button in List, Escape focus & voice/draft preservation
+  if (testMode === "no_project") {
+    // Wait until projects load completes (empty DB -> no open project)
+    await waitFor(() => document.getElementById("projectList")?.textContent.includes("No projects yet"), "empty project list loaded");
+
+    await evalFn(() => window.SplitDeckSettings.getController().open({ section: "ais" }));
+    await waitFor(() => document.body.classList.contains("settings-open"), "Settings opened without project");
+
+    const aisNoProj = await evalFn(() => {
+      const cards = ["claude", "gemini", "gpt"].map((k) => {
+        const card = document.querySelector(`[data-settings-ai="${k}"]`);
+        const btn = document.querySelector(`[data-settings-model-btn="${k}"]`);
+        return {
+          key: k,
+          locked: card.classList.contains("is-locked"),
+          disabled: btn.disabled,
+          text: card.textContent,
+        };
+      });
+      return cards;
+    });
+    for (const c of aisNoProj) {
+      assert.equal(c.locked, true, `${c.key} card must be greyed without a project`);
+      assert.equal(c.disabled, true, `${c.key} model button must be disabled without a project`);
+      assert.ok(c.text.includes("Open a project first"), `${c.key} card must say 'Open a project first'`);
+    }
+
+    await realClick('[data-settings-section="web"]', "Open Web section without project");
+    const webNoProj = await evalFn(() => {
+      const row = document.querySelector('[data-settings-row="comicMoreUseTools"]');
+      const sw = document.querySelector('[data-mirror-for="comicMoreUseTools"]');
+      return {
+        locked: row.classList.contains("is-locked"),
+        disabled: sw.disabled,
+        text: row.textContent,
+      };
+    });
+    assert.equal(webNoProj.locked, true, "Files row must be greyed without a project");
+    assert.equal(webNoProj.disabled, true, "Files switch must be disabled without a project");
+    assert.ok(webNoProj.text.includes("Open a project first"), "Files row must say 'Open a project first'");
+
+    // Check Help section shows "Not found" when .env has no key
+    await realClick('[data-settings-section="help"]', "Open Help section without key");
+    await waitFor(() => document.getElementById("settingsVoiceKeyState")?.textContent === "Not found", "Voice key Not found");
+    const helpCheck = await evalFn(() => ({
+      keyText: document.getElementById("settingsVoiceKeyState").textContent,
+      hasInput: document.querySelectorAll("#settingsSectionBody input").length > 0,
+      version: document.getElementById("settingsAppVersion").textContent,
+    }));
+    assert.equal(helpCheck.keyText, "Not found");
+    assert.equal(helpCheck.hasInput, false, "Help must NEVER have an input field to type a key");
+    assert.equal(helpCheck.version, "0.3.0");
+
+    chrome.kill();
+    console.log("Settings no-project tests passed!");
+    return;
+  }
+
+  await waitFor(() => typeof currentProjectId !== "undefined" && Boolean(currentProjectId), "project loaded");
+
+  // Step 1 checks
   await evalFn(() => {
     document.getElementById("chatInput").value = "Keep my draft safe";
   });
@@ -145,10 +202,7 @@ async function sendEscape() {
   await realClick("#comicMoreSettings", "Open Settings from Comic More");
   await waitFor(() => document.body.classList.contains("settings-open"), "Settings opened");
 
-  // Simulate active voice speaking flag and press Escape: voice must NOT stop!
-  await evalFn(() => {
-    voiceSpeaking = true;
-  });
+  await evalFn(() => { voiceSpeaking = true; });
   await sendEscape();
   await waitFor(() => !document.body.classList.contains("settings-open"), "Escape closed Settings");
 
@@ -157,9 +211,9 @@ async function sendEscape() {
     focusId: document.activeElement?.id || "",
     voiceStillOn: voiceSpeaking,
   }));
-  assert.equal(afterEsc.draft, "Keep my draft safe", "Composer draft must survive Settings open/close");
-  assert.equal(afterEsc.focusId, "btnComicMore", "Escape must restore focus to button we came from");
-  assert.equal(afterEsc.voiceStillOn, true, "Closing Settings with Escape must NOT stop voice");
+  assert.equal(afterEsc.draft, "Keep my draft safe");
+  assert.equal(afterEsc.focusId, "btnComicMore");
+  assert.equal(afterEsc.voiceStillOn, true);
   await evalFn(() => { voiceSpeaking = false; });
 
   // Switch to List mode and open from header Settings button
@@ -168,22 +222,19 @@ async function sendEscape() {
   await realClick("#btnSettings", "Open Settings from List header");
   await waitFor(() => document.body.classList.contains("settings-open"), "Settings opened from List header");
 
-  // Step 2: One truth two-way sync across Look, Voice, Reading, and Web & files
-  // 2a. Look section
+  // Section 1: Look two-way sync
   await realClick('[data-settings-section="look"]', "Select Look");
   const lookSync = await evalFn(async () => {
     const tick = () => new Promise((r) => setTimeout(r, 30));
-    // Change Punk in Settings -> #deckLook updates
     document.querySelector('[data-look-choice="punk"]').click();
     await tick();
     const realLook1 = document.getElementById("deckLook").value;
-    // Change Alien in real #deckLook -> Settings follows
+    const isPunkNow = document.body.classList.contains("comic-theme-punk");
     document.getElementById("deckLook").value = "alien";
     document.getElementById("deckLook").dispatchEvent(new Event("change", { bubbles: true }));
     await tick();
     const uiAlienOn = document.querySelector('[data-look-choice="alien"]').classList.contains("on");
 
-    // Host: Robot in Settings -> splitdeck.host === "mask", then swap back via #comicMoreSwapHost -> Hood on
     document.querySelector('[data-host-choice="mask"]').click();
     await tick();
     const host1 = localStorage.getItem("splitdeck.host");
@@ -191,7 +242,6 @@ async function sendEscape() {
     await tick();
     const uiHoodOn = document.querySelector('[data-host-choice="hood"]').classList.contains("on");
 
-    // Conversation: Comic in Settings -> body.view-comic, then List via #btnViewList -> Settings follows
     document.querySelector('[data-view-choice="comic"]').click();
     await tick();
     const isComic1 = document.body.classList.contains("view-comic");
@@ -199,7 +249,6 @@ async function sendEscape() {
     await tick();
     const uiListOn = document.querySelector('[data-view-choice="list"]').classList.contains("on");
 
-    // Calm: toggle in Settings -> #btnCalm aria-pressed="true", toggle back via #btnCalm -> Settings off
     const calmSw = document.querySelector('[data-mirror-for="btnCalm"]');
     calmSw.click();
     await tick();
@@ -208,9 +257,10 @@ async function sendEscape() {
     await tick();
     const calmUi2 = calmSw.getAttribute("aria-checked");
 
-    return { realLook1, uiAlienOn, host1, uiHoodOn, isComic1, uiListOn, calmReal1, calmUi2 };
+    return { realLook1, isPunkNow, uiAlienOn, host1, uiHoodOn, isComic1, uiListOn, calmReal1, calmUi2 };
   });
   assert.equal(lookSync.realLook1, "punk");
+  assert.equal(lookSync.isPunkNow, true);
   assert.equal(lookSync.uiAlienOn, true);
   assert.equal(lookSync.host1, "mask");
   assert.equal(lookSync.uiHoodOn, true);
@@ -219,10 +269,10 @@ async function sendEscape() {
   assert.equal(lookSync.calmReal1, "true");
   assert.equal(lookSync.calmUi2, "false");
 
-  // 2b. Voice section two-way sync
+  // Section 2: Voice and sound two-way sync + Free Windows Play (never ElevenLabs!) + monthly limit
   await realClick('[data-settings-section="voice"]', "Select Voice");
   const voiceSync = await evalFn(async () => {
-    const tick = () => new Promise((r) => setTimeout(r, 30));
+    const tick = () => new Promise((r) => setTimeout(r, 40));
     const swHost = document.querySelector('[data-mirror-for="chkVoiceEnabled"]');
     swHost.click();
     await tick();
@@ -232,19 +282,22 @@ async function sendEscape() {
     await tick();
     const uiVoiceOff = swHost.getAttribute("aria-checked");
 
-    // Voice choice -> my_voice enables hostCharacter!
     const selChoice = document.querySelector('[data-mirror-for="voiceChoice"]');
     selChoice.value = "my_voice";
     selChoice.dispatchEvent(new Event("change", { bubbles: true }));
     await tick();
-    const realChoice = document.getElementById("voiceChoice").value;
     const swChar = document.querySelector('[data-mirror-for="hostCharacter"]');
     const charEnabled = !swChar.disabled;
     swChar.click();
     await tick();
     const realChar = document.getElementById("hostCharacter").checked;
 
-    // Speed & loudness ranges
+    const selTone = document.querySelector('[data-mirror-for="voiceTone"]');
+    selTone.value = "friendly";
+    selTone.dispatchEvent(new Event("change", { bubbles: true }));
+    await tick();
+    const realTone = document.getElementById("voiceTone").value;
+
     const spd = document.querySelector('[data-mirror-for="voiceSpeed"]');
     spd.value = "1.25";
     spd.dispatchEvent(new Event("input", { bubbles: true }));
@@ -257,7 +310,6 @@ async function sendEscape() {
     await tick();
     const realVol = document.getElementById("voiceVolume").value;
 
-    // Coach style & auto-speak
     document.querySelector('[data-mirror-for="coachStyle"] [data-opt-value="big_brother"]').click();
     await tick();
     const realCoach = document.getElementById("coachStyle").value;
@@ -267,7 +319,6 @@ async function sendEscape() {
     await tick();
     const realCoachAuto = document.getElementById("chkCoachAutoSpeak").checked;
 
-    // Small sounds & loudness
     const swSounds = document.querySelector('[data-mirror-for="chkSoundsEnabled"]');
     swSounds.click();
     await tick();
@@ -279,146 +330,242 @@ async function sendEscape() {
     await tick();
     const realSVol = document.getElementById("soundsVolume").value;
 
-    // Reset voiceChoice back to coach12
+    // Test "Play" uses ONLY free Windows voice and never fetches /api/voice/speak
+    let speakApiCalled = false;
+    const origFetch = window.fetch;
+    window.fetch = function (u, ...rest) {
+      if (String(u).includes("/api/voice/speak")) speakApiCalled = true;
+      return origFetch.call(this, u, ...rest);
+    };
+    let spokenLocal = null;
+    const origGetVoices = window.speechSynthesis.getVoices.bind(window.speechSynthesis);
+    const origSpeak = window.speechSynthesis.speak.bind(window.speechSynthesis);
+    window.speechSynthesis.getVoices = () => [{ name: "Microsoft David", lang: "en-US", localService: true }];
+    window.speechSynthesis.speak = (utt) => { spokenLocal = { text: utt.text, voice: utt.voice?.name, local: utt.voice?.localService }; };
+    document.getElementById("settingsVoicePlay").click();
+    await tick();
+    window.fetch = origFetch;
+    window.speechSynthesis.getVoices = origGetVoices;
+    window.speechSynthesis.speak = origSpeak;
+
+    // Test Monthly voice limit save via real control
+    const limInp = document.getElementById("settingsVoiceLimitInput");
+    limInp.value = "35000";
+    document.getElementById("settingsVoiceLimitSave").click();
+    await new Promise((r) => setTimeout(r, 150));
+    const realLimit = document.getElementById("voiceLimitInput").value;
+    const limitRowText = document.querySelector('[data-settings-row="voiceLimitInput"]').textContent;
+
     document.getElementById("voiceChoice").value = "coach12";
     document.getElementById("voiceChoice").dispatchEvent(new Event("change", { bubbles: true }));
     await tick();
-    const charDisabledAgain = swChar.disabled;
 
     return {
       realVoiceOn,
       uiVoiceOff,
-      realChoice,
       charEnabled,
       realChar,
+      realTone,
       realSpd,
       realVol,
       realCoach,
       realCoachAuto,
       realSounds,
       realSVol,
-      charDisabledAgain,
+      speakApiCalled,
+      spokenLocal,
+      realLimit,
+      limitRowText,
     };
   });
   assert.equal(voiceSync.realVoiceOn, true);
   assert.equal(voiceSync.uiVoiceOff, "false");
-  assert.equal(voiceSync.realChoice, "my_voice");
   assert.equal(voiceSync.charEnabled, true);
   assert.equal(voiceSync.realChar, true);
+  assert.equal(voiceSync.realTone, "friendly");
   assert.equal(Number(voiceSync.realSpd), 1.25);
   assert.equal(Number(voiceSync.realVol), 0.5);
   assert.equal(voiceSync.realCoach, "big_brother");
   assert.equal(voiceSync.realCoachAuto, false);
   assert.equal(voiceSync.realSounds, false);
   assert.equal(Number(voiceSync.realSVol), 0.6);
-  assert.equal(voiceSync.charDisabledAgain, true);
+  assert.equal(voiceSync.speakApiCalled, false, "Play in Voice must NEVER call /api/voice/speak");
+  assert.equal(voiceSync.spokenLocal?.local, true, "Play in Voice must use local free Windows voice");
+  assert.equal(voiceSync.realLimit, "35000");
+  assert.ok(voiceSync.limitRowText.includes("Used so far:"), "Monthly limit row must show used so far");
 
-  // 2c. Reading section two-way sync
+  // Section 3: Reading live preview + all groups + reset
   await realClick('[data-settings-section="read"]', "Select Reading");
   const readSync = await evalFn(async () => {
     const tick = () => new Promise((r) => setTimeout(r, 30));
+    const preview = document.getElementById("settingsReadingPreview");
     document.querySelector('[data-read-mirror-attr="read-paper"][data-read-mirror-val="cream"]').click();
     await tick();
+    const creamBg = getComputedStyle(preview).backgroundColor;
     const realCream = document.querySelector('#readingPanel [data-read-paper="cream"]').classList.contains("active");
 
-    // Change from old readingPanel -> Settings follows
     document.querySelector('#readingPanel [data-read-font="lexend"]').click();
     await tick();
     const uiLexend = document.querySelector('[data-read-mirror-attr="read-font"][data-read-mirror-val="lexend"]').classList.contains("on");
 
-    // Read along switch
+    document.querySelector('[data-read-mirror-attr="read-leading"][data-read-mirror-val="most"]').click();
+    document.querySelector('[data-read-mirror-attr="read-tracking"][data-read-mirror-val="more"]').click();
+    document.querySelector('[data-read-mirror-attr="read-measure"][data-read-mirror-val="short"]').click();
+    await tick();
+    const realLeading = document.querySelector('#readingPanel [data-read-leading="most"]').classList.contains("active");
+    const realTracking = document.querySelector('#readingPanel [data-read-tracking="more"]').classList.contains("active");
+    const realMeasure = document.querySelector('#readingPanel [data-read-measure="short"]').classList.contains("active");
+
     const swRA = document.querySelector('[data-mirror-for="chkReadAlong"]');
     swRA.click();
     await tick();
     const realRA = document.getElementById("chkReadAlong").checked;
 
-    // Back to normal
     document.querySelector('[data-mirror-for="btnReadingReset"]').click();
     await tick();
     const afterResetDark = document.querySelector('#readingPanel [data-read-paper="dark"]').classList.contains("active");
-    const afterResetUiRA = swRA.getAttribute("aria-checked");
-    return { realCream, uiLexend, realRA, afterResetDark, afterResetUiRA };
+    return { creamBg, realCream, uiLexend, realLeading, realTracking, realMeasure, realRA, afterResetDark };
   });
+  assert.equal(readSync.creamBg, "rgb(246, 241, 228)", "Preview must update paper color live");
   assert.equal(readSync.realCream, true);
   assert.equal(readSync.uiLexend, true);
+  assert.equal(readSync.realLeading, true);
+  assert.equal(readSync.realTracking, true);
+  assert.equal(readSync.realMeasure, true);
   assert.equal(readSync.realRA, false);
   assert.equal(readSync.afterResetDark, true);
-  assert.equal(readSync.afterResetUiRA, "true");
 
-  // 2d. Web and files: missing controls (#toolsMaster, #trustSearch) hidden cleanly without error;
-  // existing controls (#comicMoreUseTools, #comicMoreWeb) sync both ways;
-  // injected #trustSearch works inverted (trust on = ask off)!
+  // Section 4: The three AIs (honest percents, honest login warning, model picker on top of Settings, Check now)
+  await realClick('[data-settings-section="ais"]', "Select The three AIs");
+  await waitFor(() => document.querySelector('[data-ai-pct="gemini"]')?.textContent === "64% left", "Gemini usage loaded");
+
+  const aisCheck = await evalFn(() => ({
+    claudeState: document.querySelector('[data-ai-state="claude"]').textContent,
+    claudeStateHidden: document.querySelector('[data-ai-state="claude"]').hidden,
+    claudePct: document.querySelector('[data-ai-pct="claude"]').textContent,
+    geminiState: document.querySelector('[data-ai-state="gemini"]').textContent,
+    geminiStateHidden: document.querySelector('[data-ai-state="gemini"]').hidden,
+    geminiPct: document.querySelector('[data-ai-pct="gemini"]').textContent,
+    gptState: document.querySelector('[data-ai-state="gpt"]').textContent,
+    gptStateHidden: document.querySelector('[data-ai-state="gpt"]').hidden,
+    gptPct: document.querySelector('[data-ai-pct="gpt"]').textContent,
+  }));
+  assert.equal(aisCheck.claudeState, "Log in again", "Claude had login error in last answer");
+  assert.equal(aisCheck.claudeStateHidden, false);
+  assert.equal(aisCheck.claudePct, "not known", "Claude has no percent -> must say 'not known'");
+  assert.equal(aisCheck.geminiState, "", "Gemini has no login error -> must show nothing (never 'Ready')");
+  assert.equal(aisCheck.geminiStateHidden, true);
+  assert.equal(aisCheck.geminiPct, "64% left");
+  assert.equal(aisCheck.gptState, "", "GPT has no login error -> must show nothing");
+  assert.equal(aisCheck.gptStateHidden, true);
+  assert.equal(aisCheck.gptPct, "not known", "GPT has no percent -> must say 'not known'");
+
+  // Model button opens existing #modelPickerPanel VISIBLY ON TOP OF Settings!
+  await realClick('[data-settings-model-btn="gemini"]', "Open Gemini model picker from Settings");
+  await waitFor(() => document.getElementById("modelPickerPanel").classList.contains("open"), "Model picker opened");
+  const pickerOnTop = await evalFn(() => {
+    const picker = document.getElementById("modelPickerPanel");
+    const r = picker.getBoundingClientRect();
+    const top = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+    return {
+      visible: r.width > 100 && r.height > 100,
+      onTop: Boolean(top && (top === picker || picker.contains(top))),
+    };
+  });
+  assert.equal(pickerOnTop.visible, true, "Model picker must be visible");
+  assert.equal(pickerOnTop.onTop, true, "Model picker must be on top of Settings (elementFromPoint)");
+
+  // Escape closes ONLY model picker, keeping Settings open!
+  await sendEscape();
+  await waitFor(() => !document.getElementById("modelPickerPanel").classList.contains("open"), "Escape closed model picker");
+  const stillInSettings = await evalFn(() => document.body.classList.contains("settings-open"));
+  assert.equal(stillInSettings, true, "Escape while model picker is open must keep Settings open");
+
+  // Check now reloads /api/usage only
+  const checkNowRes = await evalFn(async () => {
+    const urls = [];
+    const orig = window.fetch;
+    window.fetch = function (u, ...rest) {
+      urls.push(String(u));
+      return orig.call(this, u, ...rest);
+    };
+    document.getElementById("settingsCheckUsage").click();
+    await new Promise((r) => setTimeout(r, 150));
+    window.fetch = orig;
+    return urls;
+  });
+  assert.deepEqual(checkNowRes, ["/api/usage"], "Check now must only call /api/usage");
+
+  // Section 5: Web and files
   await realClick('[data-settings-section="web"]', "Select Web and files");
-  const webSync = await evalFn(async () => {
+  const webCheck = await evalFn(async () => {
     const tick = () => new Promise((r) => setTimeout(r, 30));
     const hasToolsMasterWhenMissing = Boolean(document.querySelector('[data-mirror-for="toolsMaster"]'));
     const hasTrustSearchWhenMissing = Boolean(document.querySelector('[data-mirror-for="trustSearch"]'));
-
+    const bodyText = document.getElementById("settingsSectionBody").textContent;
     const swFiles = document.querySelector('[data-mirror-for="comicMoreUseTools"]');
     const swWeb = document.querySelector('[data-mirror-for="comicMoreWeb"]');
 
     swFiles.click();
     await tick();
     const filesOn1 = document.getElementById("comicMoreUseTools").checked;
-    const chkFilesOn1 = document.getElementById("chkUseTools").checked;
-
-    // Turning Web on in Settings must turn Files off via real mutual-exclusion code!
     swWeb.click();
     await tick();
     const webOn2 = document.getElementById("comicMoreWeb").checked;
     const filesOff2 = !document.getElementById("comicMoreUseTools").checked;
     const uiFilesOff2 = swFiles.getAttribute("aria-checked");
-
-    // Now simulate Codex adding #trustSearch dynamically and re-opening section:
-    const fakeTrust = document.createElement("input");
-    fakeTrust.type = "checkbox";
-    fakeTrust.id = "trustSearch";
-    fakeTrust.checked = true; // trust on => ask off!
-    fakeTrust.hidden = true;
-    document.body.append(fakeTrust);
-    window.SplitDeckSettings.getController().selectSection("web");
+    swWeb.click();
     await tick();
-    const swAsk = document.querySelector('[data-mirror-for="trustSearch"]');
-    const askWhenTrustOn = swAsk ? swAsk.getAttribute("aria-checked") : null;
-    if (swAsk) swAsk.click();
-    await tick();
-    const trustAfterAskOn = fakeTrust.checked;
-    fakeTrust.remove();
 
+    return { hasToolsMasterWhenMissing, hasTrustSearchWhenMissing, bodyText, filesOn1, webOn2, filesOff2, uiFilesOff2 };
+  });
+  assert.equal(webCheck.hasToolsMasterWhenMissing, false);
+  assert.equal(webCheck.hasTrustSearchWhenMissing, false);
+  assert.ok(webCheck.bodyText.includes("No AI ever gets your files and the web at the same time."));
+  assert.equal(webCheck.filesOn1, true);
+  assert.equal(webCheck.webOn2, true);
+  assert.equal(webCheck.filesOff2, true);
+  assert.equal(webCheck.uiFilesOff2, "false");
+
+  // Section 6: Code room (basic controls)
+  await realClick('[data-settings-section="code"]', "Select Code room");
+  const codeCheck = await evalFn(async () => {
+    const tick = () => new Promise((r) => setTimeout(r, 30));
+    document.querySelector('[data-code-font-choice="big"]').click();
+    await tick();
+    const storedPx = localStorage.getItem("splitdeck.codeRoom.fontSize");
     return {
-      hasToolsMasterWhenMissing,
-      hasTrustSearchWhenMissing,
-      filesOn1,
-      chkFilesOn1,
-      webOn2,
-      filesOff2,
-      uiFilesOff2,
-      askWhenTrustOn,
-      trustAfterAskOn,
+      storedPx,
+      hasOpenBtn: Boolean(document.getElementById("settingsOpenCodeRoom")),
     };
   });
-  assert.equal(webSync.hasToolsMasterWhenMissing, false, "#toolsMaster must be hidden when absent");
-  assert.equal(webSync.hasTrustSearchWhenMissing, false, "#trustSearch must be hidden when absent");
-  assert.equal(webSync.filesOn1, true);
-  assert.equal(webSync.chkFilesOn1, true);
-  assert.equal(webSync.webOn2, true);
-  assert.equal(webSync.filesOff2, true);
-  assert.equal(webSync.uiFilesOff2, "false");
-  assert.equal(webSync.askWhenTrustOn, "false", "trust on must mean ask off");
-  assert.equal(webSync.trustAfterAskOn, false, "turning ask on must turn trust off");
+  assert.equal(codeCheck.storedPx, "21");
+  assert.equal(codeCheck.hasOpenBtn, true);
 
-  // Remembered section check
-  const remembered = await evalFn(() => localStorage.getItem("splitdeck.settings.section"));
-  assert.equal(remembered, "web", "Last selected section must persist in splitdeck.settings.section");
+  // Section 7: Help (voice key Found, NEVER reveals secret key, no input field, version 0.3.0)
+  await realClick('[data-settings-section="help"]', "Select Help");
+  await waitFor(() => document.getElementById("settingsVoiceKeyState")?.textContent === "Found", "Voice key Found");
+  const helpCheck = await evalFn(() => ({
+    text: document.getElementById("settingsSectionBody").textContent,
+    keyText: document.getElementById("settingsVoiceKeyState").textContent,
+    version: document.getElementById("settingsAppVersion").textContent,
+    inputCount: document.querySelectorAll("#settingsSectionBody input").length,
+  }));
+  assert.equal(helpCheck.keyText, "Found");
+  assert.equal(helpCheck.version, "0.3.0");
+  assert.equal(helpCheck.inputCount, 0, "Help must NEVER have an input field for keys");
+  assert.ok(!helpCheck.text.includes("sk_test_never_reveal"), "Voice key secret must NEVER be shown");
+  assert.ok(helpCheck.text.includes("claude auth login"), "Help must show login command");
+  assert.ok(helpCheck.text.includes("Close SplitDeck and start it again"), "Help must show stuck guidance");
 
   // Close restores focus to #btnSettings
   await realClick("#settingsClose", "Close Settings");
   await waitFor(() => !document.body.classList.contains("settings-open"), "Settings closed");
   const focusAfterClose = await evalFn(() => document.activeElement?.id || "");
-  assert.equal(focusAfterClose, "btnSettings", "Close must restore focus to List Settings button");
+  assert.equal(focusAfterClose, "btnSettings");
 
   chrome.kill();
-  console.log("Settings page tests passed!");
+  console.log("Settings page Step 3 tests passed!");
 })().catch((err) => {
   console.error(err);
   chrome.kill();

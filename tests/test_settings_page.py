@@ -97,7 +97,7 @@ def test_settings_assets_and_index_only_two_lines() -> None:
     assert html.index("/static/app.js") < html.index("/static/settings.js")
 
 
-def test_settings_one_truth_browser(tmp_path: Path) -> None:
+def test_settings_sections_and_one_truth_browser(tmp_path: Path) -> None:
     browser = _find_browser()
     if not browser or not shutil.which("node"):
         pytest.skip("Browser tests require Chrome/Edge and Node")
@@ -148,14 +148,47 @@ def test_settings_one_truth_browser(tmp_path: Path) -> None:
             "node",
             str(Path(__file__).with_suffix(".js")),
             browser,
-            str(tmp_path / "chrome"),
+            str(tmp_path / "chrome_full"),
             url,
+            "full",
             str(alt_dir),
         ]
         shot_dir = os.environ.get("SPLITDECK_SETTINGS_SHOT_DIR", "").strip()
         if shot_dir:
             cmd.append(shot_dir)
         subprocess.run(cmd, check=True, timeout=160)
+    finally:
+        server.should_exit = True
+        thread.join(5)
+
+
+def test_settings_without_open_project_and_missing_voice_key(tmp_path: Path) -> None:
+    browser = _find_browser()
+    if not browser or not shutil.which("node"):
+        pytest.skip("Browser tests require Chrome/Edge and Node")
+
+    db = Database(tmp_path / "empty.db")
+    usage = SettingsStubUsage()
+    app = create_app(
+        db=db,
+        runner=SettingsStubRunner(),
+        gpt_mode="codex",
+        usage_provider=usage,
+        env_path=tmp_path / ".env",
+        voice_opener=lambda *a, **kw: (_ for _ in ()).throw(RuntimeError("tests must never call ElevenLabs")),
+    )
+
+    server, thread, url = _start_test_server(app)
+    try:
+        cmd = [
+            "node",
+            str(Path(__file__).with_suffix(".js")),
+            browser,
+            str(tmp_path / "chrome_empty"),
+            url,
+            "no_project",
+        ]
+        subprocess.run(cmd, check=True, timeout=120)
     finally:
         server.should_exit = True
         thread.join(5)
