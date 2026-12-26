@@ -2428,18 +2428,28 @@ function selectWebAnswer(id, seat) {
 }
 
 function setWeb(enabled) {
-  if (enabled) clearWebAnswer();
+  if (enabled && selectedAnswerId != null) clearWebAnswer();
   el("btnWeb").setAttribute("aria-pressed", String(enabled));
   el("btnWeb").title = enabled ? "Web search on" : "Search the web";
   el("comicMoreWeb").checked = enabled;
-  if (enabled) el("chkUseTools").checked = el("comicMoreUseTools").checked = false;
+  el("toolsMaster").checked = enabled || el("chkUseTools").checked;
 }
 el("comicMoreWeb").onchange = event => setWeb(event.target.checked);
 const webOn = () => el("btnWeb").getAttribute("aria-pressed") === "true";
 el("btnWeb").onclick = () => setWeb(!webOn());
 el("chkUseTools").addEventListener("change", () => {
-  if (el("chkUseTools").checked) setWeb(false);
-  else clearWebAnswer();
+  if (!el("chkUseTools").checked) clearWebAnswer();
+  el("toolsMaster").checked = webOn() || el("chkUseTools").checked;
+});
+el("toolsMaster").onchange = ({target}) => {
+  if (!target.checked) { clearWebAnswer(); setWeb(false); }
+  else el("comicMoreUseTools").checked = el("chkUseTools").checked = true;
+};
+const trustKey = id => "trust-search-" + id;
+el("trustSearch").onchange = ({target}) => localStorage.setItem(trustKey(currentProjectId), String(target.checked));
+el("btnComicMore").addEventListener("click", () => {
+  el("trustSearch").checked = localStorage.getItem(trustKey(currentProjectId)) === "true";
+  el("toolsMaster").checked = webOn() || el("chkUseTools").checked;
 });
 
 async function sendLiveChat(txt, target, draft = txt, useTools = false, web = webOn()) {
@@ -2466,7 +2476,7 @@ async function sendLiveChat(txt, target, draft = txt, useTools = false, web = we
     const res = await fetch(`/api/projects/${currentProjectId}/chat/stream`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ text: txt, target, use_tools: Boolean(useTools && !web), web, web_answer_id }),
+      body: JSON.stringify({ text: txt, target, use_tools: useTools, web, web_answer_id, trust_search: localStorage.getItem(trustKey(id)) === "true" }),
     });
 
     if (res.status === 409) {
@@ -2496,6 +2506,34 @@ async function sendLiveChat(txt, target, draft = txt, useTools = false, web = we
       if (view !== selection) return;
       const follow = nearBottom(feed);
       let forceScroll = false;
+      if (ev.type === "stage") {
+        progress.textContent = ev.label;
+        return;
+      }
+      if (ev.type === "confirm_search") {
+        const dialog = el("searchCheck"), input = el("searchQuery");
+        input.value = ev.question;
+        input.readOnly = true;
+        el("rememberSearch").checked = false;
+        const stop = () => { dialog.close(); triggerStop(); };
+        dialog.oncancel = stop;
+        el("stopSearch").onclick = stop;
+        el("editSearch").onclick = () => { input.readOnly = false; input.select(); };
+        const decide = async search => {
+          if (search && !input.value.trim()) return;
+          try {
+            await api("/api/projects/" + id + "/search-decision", {
+              method: "POST", body: JSON.stringify({token: ev.token, question: search ? input.value : ""})
+            });
+            if (search && el("rememberSearch").checked) localStorage.setItem(trustKey(id), "true");
+            dialog.close();
+          } catch (err) { stop(); showRoundNotice(err.message); }
+        };
+        el("doSearch").onclick = () => decide(true);
+        el("skipSearch").onclick = () => decide(false);
+        dialog.showModal();
+        return;
+      }
       if (ev.type === "user_message" && ev.message) {
         msgList.appendChild(createMessageElement(ev.message));
         playCue("sent");
@@ -2630,6 +2668,7 @@ async function sendLiveChat(txt, target, draft = txt, useTools = false, web = we
   } catch (e) {
     notice = e.message || "Chat stream interrupted.";
   } finally {
+    el("searchCheck").close();
     if (streaming && !completed && view === selection) {
       try {
         const state = await api(`/api/projects/${id}`);

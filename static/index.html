@@ -1621,7 +1621,12 @@
   </style>
   <link rel="stylesheet" href="/static/violet.css" />
 </head>
-<body class="comic-theme-alien view-comic" data-paper="dark">
+<body class="comic-theme-alien view-comic" data-paper="dark"><dialog id="searchCheck">
+    <label>Search the web for <input id="searchQuery" readonly maxlength="300"></label>
+    <label><input type="checkbox" id="rememberSearch"> Do not ask again for this project</label>
+    <button id="doSearch">Search</button><button id="editSearch">Change</button>
+    <button id="skipSearch">Skip</button><button id="stopSearch">Stop</button>
+  </dialog>
   <script>
     // Apply the saved look before parsing any visible content.
     try {
@@ -2126,14 +2131,21 @@
             </select>
           </label>
           <label class="comic-more-row" style="cursor:pointer;">
-            <span>Use files</span>
+            <span>Use tools</span>
+            <input id="toolsMaster" role="switch" type="checkbox" />
+          </label>
+          <label class="comic-more-row">
+            <span>Files</span>
             <input id="comicMoreUseTools" type="checkbox" />
           </label>
           <label class="comic-more-row">
             <span>Web</span>
             <input id="comicMoreWeb" type="checkbox" />
           </label>
-          <p id="webFilesHint">One at a time, so a web page can never reach your files.</p>
+          <label class="comic-more-row">
+            <span>Do not ask again for this project</span>
+            <input id="trustSearch" type="checkbox" />
+          </label>
           <label class="comic-more-row">
             <span>Talk to</span>
             <select id="comicMoreTarget" aria-label="Comic chat target">
@@ -2379,5 +2391,6 @@
   <script src="/static/comic.js"></script>
   <script src="/static/code-room.js"></script>
   <script src="/static/app.js"></script>
+
 </body>
 </html>

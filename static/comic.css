@@ -2255,3 +2255,8 @@ body.focus-mode *::after {
   font: inherit;
   cursor: pointer;
 }
+
+#searchCheck { color:white; background:#141524; max-width:min(90vw,36rem); border:2px solid #bddaff; border-radius:16px; }
+#searchCheck label { display:block; margin-bottom:12px; }
+#searchQuery { width:100%; padding:10px; color:white; background:#24283b; }
+#searchCheck button { min-height:44px; padding:0 12px; color:white; background:#383d62; }

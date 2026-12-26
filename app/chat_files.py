@@ -194,3 +194,26 @@ def search_project(folder: Path, question: str) -> dict[str, str]:
                 if hits:
                     found[key] = "\n".join(hits[:10])
     return found
+
+
+def research_files(folder: Path, question: str) -> dict[str, str]:
+    """Prefer explicit requests. Otherwise rank bounded, guarded project text locally."""
+    if _names(question):
+        return collect_files(folder, question)
+    if has_file_reference(question):
+        return search_project(folder, question)
+    ignored = set("what where when which with from this that about your files project search compare newest latest using find".split())
+    terms = set(re.findall(r"[a-z0-9]{3,}", question.casefold())) - ignored
+    ranked = []
+    for name in list_recent_text_files(folder, limit=40):
+        try:
+            content = collect_files(folder, f'"{name}"')[name]
+        except (ValueError, OSError, KeyError):
+            continue
+        filename = set(re.findall(r"[a-z0-9]+", name.casefold()))
+        words = set(re.findall(r"[a-z0-9]+", content.casefold()))
+        score = len(terms & words) + 3 * len(terms & filename)
+        if score or Path(name).stem.lower() == "readme":
+            ranked.append((score, name, content))
+    ranked.sort(key=lambda item: -item[0])
+    return {name: content for _, name, content in ranked[:3]}

@@ -905,11 +905,9 @@ async function main() {
       click(el("btnComicMore"));
       await delay(250);
       click(el("comicMoreUseTools"));
-      const hint = el("webFilesHint");
-      if (!hint.checkVisibility() || hint.innerText !== "One at a time, so a web page can never reach your files." ||
-          hint.getBoundingClientRect().top < el("comicMoreWeb").getBoundingClientRect().bottom) issues.push("More explanation");
       click(el("comicMoreWeb"));
-      if (!webOn() || el("comicMoreUseTools").checked || el("chkUseTools").checked) issues.push("Web must deselect files");
+      if (!webOn() || !el("comicMoreUseTools").checked || !el("chkUseTools").checked) issues.push("Files and web together");
+      click(el("comicMoreUseTools"));
       click(el("btnCloseComicMore"));
       pickTarget("all");
       el("chatInput").value = "When did Apollo 11 land on the Moon?";
