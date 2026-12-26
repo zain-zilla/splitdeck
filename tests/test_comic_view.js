@@ -270,10 +270,11 @@ async function checkMoreMenu() {
   else {
     const stageEl = document.querySelector(".comic-stage");
     stageEl.scrollTop = stageEl.scrollHeight;
+    await Promise.all(host.getAnimations().map(a => a.finished.catch(() => {})));
     const r = swap.getBoundingClientRect();
     const bubble = host.querySelector(".comic-bubble").getBoundingClientRect();
     if (r.height !== 44 || r.width !== 44 || (r.bottom > bubble.top && r.left < bubble.right))
-      issues.push("Host swap size or overlap");
+      issues.push("Host swap size or overlap " + JSON.stringify({width:innerWidth, r, bubble}));
     for (const image of ["mask_host.webp","alien_host.webp"]) {
       click(swap);
       const avatar = host.querySelector(".comic-host-img");
