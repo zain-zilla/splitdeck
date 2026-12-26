@@ -70,7 +70,10 @@
       saveTimer: null,
       saving: false,
       running: false,
+      hintLoading: false,
       lastResult: null,
+      lastHintText: "",
+      aiManuallyChosen: false,
       nodes: {},
     };
 
@@ -266,6 +269,130 @@
       } finally {
         state.running = false;
         syncRunButtons();
+      }
+    }
+
+    function pickBestUsageAgent(usageData) {
+      const providers = usageData && usageData.providers;
+      if (!providers || typeof providers !== "object") return "claude";
+      let bestAgent = "";
+      let bestRemaining = -1;
+      for (const ag of ["claude", "gemini", "gpt"]) {
+        const p = providers[ag];
+        if (!p || !Array.isArray(p.windows) || !p.windows.length) continue;
+        const pcts = p.windows
+          .map((w) => (w && typeof w.percent === "number" ? w.percent : null))
+          .filter((v) => v !== null);
+        if (!pcts.length) continue;
+        const used = Math.max(0, Math.min(100, Math.max(...pcts)));
+        const remaining = 100 - used;
+        if (remaining > bestRemaining) {
+          bestRemaining = remaining;
+          bestAgent = ag;
+        }
+      }
+      return bestAgent || "claude";
+    }
+
+    function applyDefaultBestAi() {
+      if (state.aiManuallyChosen || !state.nodes.hintAiSelect) return;
+      const usageData = ctx && typeof ctx.getUsage === "function" ? ctx.getUsage() : null;
+      const best = pickBestUsageAgent(usageData);
+      state.nodes.hintAiSelect.value = best;
+    }
+
+    function getSelectedLineInfo() {
+      const editor = state.nodes.editor;
+      if (!editor) return { lineNumber: 1, text: "" };
+      const val = String(editor.value || "");
+      const start = editor.selectionStart ?? 0;
+      const end = editor.selectionEnd ?? start;
+      const before = val.slice(0, start);
+      const lineNumber = before.split("\n").length;
+      if (end > start) {
+        return { lineNumber, text: val.slice(start, end) };
+      }
+      const lineStart = before.lastIndexOf("\n") + 1;
+      const nextNl = val.indexOf("\n", start);
+      const lineEnd = nextNl === -1 ? val.length : nextNl;
+      return { lineNumber, text: val.slice(lineStart, lineEnd) };
+    }
+
+    function syncHintButtons() {
+      const { btnCheck, btnExplainLine, btnBiggerHint, btnPlayHint } = state.nodes;
+      if (btnCheck) btnCheck.disabled = state.hintLoading;
+      if (btnExplainLine) btnExplainLine.disabled = state.hintLoading;
+      if (btnBiggerHint) btnBiggerHint.disabled = state.hintLoading;
+      if (btnPlayHint) btnPlayHint.disabled = !state.lastHintText;
+    }
+
+    async function requestHint(mode) {
+      if (state.hintLoading) return;
+      const editor = state.nodes.editor;
+      const code = editor ? editor.value : "";
+      const sel = getSelectedLineInfo();
+      const agent = (state.nodes.hintAiSelect && state.nodes.hintAiSelect.value) || "claude";
+      const lastResultText = state.lastResult
+        ? [state.lastResult.summary_line, state.lastResult.output].filter(Boolean).join("\n")
+        : "";
+
+      state.hintLoading = true;
+      syncHintButtons();
+      if (state.nodes.hintBody) {
+        state.nodes.hintBody.textContent = `Asking ${agent.toUpperCase()}…`;
+      }
+      try {
+        const res = await fetch("/api/code/hint", {
+          method: "POST",
+          headers: codeHeaders(),
+          body: JSON.stringify({
+            mode,
+            agent,
+            step_text: (state.stepInfo && state.stepInfo.step_text) || "",
+            file_name: state.openFile || "",
+            code,
+            selected_line: sel.text,
+            selected_line_number: sel.lineNumber,
+            last_result: lastResultText,
+            question: state.nodes.questionInput ? state.nodes.questionInput.value : "",
+          }),
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok || !data.ok) {
+          state.lastHintText = "";
+          if (state.nodes.hintBody) {
+            state.nodes.hintBody.textContent = data.detail || "Could not get a hint right now.";
+          }
+          return;
+        }
+        // Hints NEVER write into the user's code box, and NEVER auto-speak.
+        state.lastHintText = String(data.text || "").trim();
+        if (state.nodes.hintBody) {
+          state.nodes.hintBody.textContent = state.lastHintText;
+        }
+      } catch {
+        state.lastHintText = "";
+        if (state.nodes.hintBody) {
+          state.nodes.hintBody.textContent = "Could not reach SplitDeck for a hint.";
+        }
+      } finally {
+        state.hintLoading = false;
+        syncHintButtons();
+      }
+    }
+
+    function playHintWithHostVoice() {
+      if (!state.lastHintText) return;
+      if (ctx && typeof ctx.isVoiceSpeaking === "function" && ctx.isVoiceSpeaking()) {
+        if (typeof ctx.stopSpeaking === "function") ctx.stopSpeaking();
+        return;
+      }
+      if (ctx && typeof ctx.speakText === "function") {
+        ctx.speakText(state.lastHintText, {
+          manual: true,
+          speaker: "host",
+          targetEl: state.nodes.hintBody || null,
+        });
       }
     }
 
@@ -756,6 +883,13 @@
       btnRun.addEventListener("click", () => runOpenFile());
       btnTest.addEventListener("click", () => runTests());
       btnStop.addEventListener("click", () => stopRun());
+      hintAiSelect.addEventListener("change", () => {
+        state.aiManuallyChosen = true;
+      });
+      btnCheck.addEventListener("click", () => requestHint("check"));
+      btnExplainLine.addEventListener("click", () => requestHint("explain_line"));
+      btnBiggerHint.addEventListener("click", () => requestHint("bigger_hint"));
+      btnPlayHint.addEventListener("click", () => playHintWithHostVoice());
       editor.addEventListener("keydown", (ev) => {
         if ((ev.ctrlKey || ev.metaKey) && ev.key === "Enter") {
           ev.preventDefault();
@@ -826,7 +960,11 @@
       const btn = $("btnCode");
       if (btn) btn.setAttribute("aria-pressed", "true");
       await refreshStatus();
+      applyDefaultBestAi();
       await Promise.all([loadStep(), loadFiles({ openFirst: true })]);
+      if (ctx && typeof ctx.refreshUsage === "function") {
+        Promise.resolve(ctx.refreshUsage()).then(() => applyDefaultBestAi()).catch(() => {});
+      }
       if (state.nodes.btnBack) {
         try { state.nodes.btnBack.focus(); } catch { /* ignore */ }
       }
