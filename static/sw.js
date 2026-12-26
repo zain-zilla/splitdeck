@@ -1,4 +1,4 @@
-const CACHE_NAME = "splitdeck-shell-quiet-questions-v2";
+const CACHE_NAME = "splitdeck-shell-web-v1";
 const SHELL_ASSETS = ["/static/look/logo_top.webp"];
 
 self.addEventListener("install", (event) => {

@@ -2094,8 +2094,12 @@
             <button id="comicMoreSwapHost" type="button" class="d plate">Change host</button>
           </div>
           <label class="comic-more-row" style="cursor:pointer;">
-            <span>Use tools (files/web)</span>
+            <span>Use files</span>
             <input id="comicMoreUseTools" type="checkbox" />
+          </label>
+          <label class="comic-more-row">
+            <span>Web</span>
+            <input id="comicMoreWeb" type="checkbox" />
           </label>
           <label class="comic-more-row">
             <span>Talk to</span>
@@ -2158,9 +2162,9 @@
               <button id="btnStopSpeaking" type="button" class="d danger slim-btn" style="display:none;">Stop speaking</button>
             </div>
             <div class="action-group">
-              <label class="tools-label" title="Use slower read-only tools (files/web) for this message">
+              <label class="tools-label" title="Use read-only project files for this message">
                 <input id="chkUseTools" type="checkbox" />
-                Use tools
+                Use files
               </label>
               <select id="chatTarget" class="target-select" title="Who should respond?" aria-label="Chat target">
                 <option value="gpt" selected>@gpt</option>
@@ -2173,6 +2177,7 @@
             </div>
           </div>
 
+          <div id="webProgress" role="status" hidden></div>
           <div class="composer-pill">
             <button id="comicTargetBtn" type="button" aria-label="Switch AI target">
               <img src="/static/look/orb_gpt_still.webp" alt="" />

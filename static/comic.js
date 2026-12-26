@@ -118,8 +118,18 @@
     return {...short, lead, rest, preview: (lead + " " + rest).trim(), truncated: true, hidden};
   }
 
+  function skipSearchIntro(raw) {
+    const text = String(raw || "").trim();
+    const label = text.match(/^(?:Unverified|News date not confirmed)\.\s+/)?.[0] || "";
+    const intro = text.slice(label.length).match(/^(?:web search (?:worked|is available)|i (?:have (?:live )?web (?:search|access)|can (?:now )?search)|i(?:['’]ll| will) (?:check|look|search))[^!?\n]*?(?:\.{1,3}|[!?…])(?:\s+|$)/i);
+    return intro && !hasWarning(intro[0]) ? label + text.slice(label.length + intro[0].length).trim() || text : text;
+  }
+
   function makeShortPreview(rawText, maxChars = 160) {
-    return includeWarnings(shortText(rawText, maxChars), rawText);
+    const answer = skipSearchIntro(rawText);
+    const result = includeWarnings(shortText(answer, maxChars), answer);
+    if (answer !== rawText) result.truncated = true;
+    return result;
   }
 
   function shortText(rawText, maxChars) {
@@ -161,7 +171,7 @@
   }
 
   function hostPreview(summary, verdict = "") {
-    const {text, removedBlock} = stripCodeAndTables(summary);
+    const {text, removedBlock} = stripCodeAndTables(skipSearchIntro(summary));
     const legacy = text.match(/\bwhat you need to do\b\s*:?\s*(.+)$/i);
     // A restored warning is a verdict (uppercase NOT SAFE only), not ordinary prose like "not safe".
     const warning = /\bNOT\s+SAFE\b/;
@@ -329,7 +339,7 @@
             id: `think-${ag}`,
             sender: ag,
             kind: "thinking",
-            content: `${SEAT_NAMES[ag]} is thinking…`,
+            content: liveTurn.web ? "Searching the web..." : `${SEAT_NAMES[ag]} is thinking…`,
             model: "",
             strength: "",
             thinking: true,
@@ -389,7 +399,7 @@
           messageId: typeof msg.id === "number" ? msg.id : null,
           title: phase ? SEAT_NAMES[seat] + " · " + phase : SEAT_NAMES[seat],
           kind,
-          details: msg.details,
+          sources: msg.sources, details: msg.details,
           fullText: cleanChatText(kind, msg.content, Boolean(msg.streaming)),
           model: msg.model || "",
           strength: msg.strength || "",
@@ -899,12 +909,16 @@
         (ctx.shouldUseStill() ? avatar.dataset.still : avatar.dataset.anim);
       if (avatar.getAttribute("src") !== src) avatar.src = src;
 
-      if (!old || old.fullText !== panel.fullText || old.thinking !== panel.thinking) {
+      if (!old || old.fullText !== panel.fullText || old.thinking !== panel.thinking ||
+          old.messageId !== panel.messageId || old.kind !== panel.kind) {
         const preview = panel.thinking
           ? { preview: panel.fullText, lead: panel.fullText, rest: "", truncated: false }
           : panel.summary ? hostPreview(panel.summary, panel.verdict) : makeShortPreview(panel.fullText);
         if (panel.summary && stripCodeAndTables(panel.fullText).text !== preview.preview) preview.truncated = true;
         if (refs.preview?.preview !== preview.preview) setSayContent(say, preview);
+        refs.bubble.querySelector(".web-sources")?.remove();
+        SplitDeckFormat.appendSources(refs.bubble, panel.sources, panel.totalMs);
+        if (panel.sources) refs.bubble.append(actions);
         refs.preview = preview;
       }
 
@@ -1466,6 +1480,7 @@
           const top = same ? bodyEl.scrollTop : 0;
           ctx.renderSafeBody(bodyEl, panel.fullText, panel.streaming);
           SplitDeckFormat.appendDetails(bodyEl, panel.details);
+          SplitDeckFormat.appendSources(bodyEl, panel.sources, panel.totalMs);
           bodyEl.scrollTop = top;
         }
       }
@@ -1726,6 +1741,7 @@
         state.pinnedToLatest = true;
         renderComicPage();
       } else if (ev.type === "thinking" && Array.isArray(ev.agents)) {
+        lt.web = Boolean(ev.web);
         lt.agents = ev.agents.slice();
         for (const ag of ev.agents) lt.thinking.add(ag);
         renderComicPage();
@@ -1871,7 +1887,10 @@
       if (moreTools) {
         moreTools.onchange = () => {
           const chk = $("chkUseTools");
-          if (chk) chk.checked = moreTools.checked;
+          if (chk) {
+            chk.checked = moreTools.checked;
+            chk.dispatchEvent(new Event("change"));
+          }
         };
       }
 

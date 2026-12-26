@@ -2146,3 +2146,26 @@ body.focus-mode *::after {
     font-size: calc(19px * var(--read-scale, 1));
   }
 }
+
+
+#webProgress {
+  padding: 2px 12px;
+  font-size: 14px;
+  color: #a9f0dc;
+}
+.web-sources {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  font: 700 15px/1.4 var(--comic-body-font);
+  overflow-wrap: anywhere;
+  color: var(--comic-paper-muted);
+}
+.web-sources a {
+  display: inline-flex;
+  align-items: center;
+  min-height: 32px;
+  color: var(--comic-paper-ink);
+  text-decoration: underline;
+}

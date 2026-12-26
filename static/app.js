@@ -463,6 +463,7 @@ async function pickTarget(target) {
 }
 
 function setBusy(flag, label = "") {
+  if (label === "Loading...") el("webProgress").hidden = true;
   busy = flag;
   el("btnPlan").disabled = flag || !currentProjectId;
   el("btnFix").disabled = flag || !currentProjectId;
@@ -1686,6 +1687,7 @@ function createMessageElement(m) {
   body.className = "msg-body";
   renderSafeBody(body, shownText, false);
   SplitDeckFormat.appendDetails(body, m.details);
+  SplitDeckFormat.appendSources(body, m.sources, m.total_ms);
 
   article.appendChild(head);
   article.appendChild(body);
@@ -2347,8 +2349,10 @@ async function runRound(path, label) {
 function setWeb(enabled) {
   el("btnWeb").setAttribute("aria-pressed", String(enabled));
   el("btnWeb").title = enabled ? "Web search on" : "Search the web";
-  if (enabled) el("chkUseTools").checked = false;
+  el("comicMoreWeb").checked = enabled;
+  if (enabled) el("chkUseTools").checked = el("comicMoreUseTools").checked = false;
 }
+el("comicMoreWeb").onchange = event => setWeb(event.target.checked);
 const webOn = () => el("btnWeb").getAttribute("aria-pressed") === "true";
 el("btnWeb").onclick = () => setWeb(!webOn());
 el("chkUseTools").addEventListener("change", () => {
@@ -2364,7 +2368,11 @@ async function sendLiveChat(txt, target, draft = txt, useTools = false, web = we
   const feed = el("feed");
   const msgList = el("messagesList");
   stoppedAgentsNotice = [];
-  setBusy(true, target === "all" ? "Asking Claude, Gemini & GPT..." : `${target} thinking...`);
+  const progress = el("webProgress");
+  const started = performance.now();
+  progress.hidden = !web || target === "note";
+  progress.textContent = "Searching the web...";
+  setBusy(true, web ? "Searching the web..." : target === "all" ? "Asking Claude, Gemini & GPT..." : `${target} thinking...`);
   showRoundNotice("");
   if (comicView) comicView.startLiveTurn(target);
   if (focusController) focusController.startLiveTurn();
@@ -2412,7 +2420,7 @@ async function sendLiveChat(txt, target, draft = txt, useTools = false, web = we
         for (const ag of ev.agents) {
           answeringAgents.add(ag);
           const pretty = ag === "gpt" ? "GPT" : ag.charAt(0).toUpperCase() + ag.slice(1);
-          msgList.appendChild(createThinkingElement(`think-${ag}`, ag, `${pretty} is thinking...`));
+          msgList.appendChild(createThinkingElement(`think-${ag}`, ag, web ? "Searching the web..." : `${pretty} is thinking...`));
         }
         syncOrbStates();
       } else if (ev.type === "agent_delta" && ev.agent && ev.delta) {
@@ -2547,6 +2555,9 @@ async function sendLiveChat(txt, target, draft = txt, useTools = false, web = we
     }
     if (view === selection) {
       setBusy(false);
+      if (!progress.hidden) {
+        progress.textContent = "Web · " + ((performance.now() - started) / 1000).toFixed(1) + "s";
+      }
       if (comicView) comicView.finishLiveTurn();
       if (focusController) focusController.finishLiveTurn();
       renderState();

@@ -821,6 +821,61 @@ async function main() {
     await evaluate(() => comicView.closeReader({ restoreFocus: false }));
   }
 
+  // Use the real form and streaming endpoint with the offline web adapters.
+  for (const [width, height] of [[829,1036], [390,844]]) {
+    await command("Emulation.setDeviceMetricsOverride", {width,height,deviceScaleFactor:1,mobile:false});
+    errors.push(...await evaluate(async () => {
+      const issues = [];
+      const delay = ms => new Promise(resolve => setTimeout(resolve, ms));
+      const click = node => {
+        node.scrollIntoView({block: "nearest"});
+        const r = node.getBoundingClientRect();
+        const hit = document.elementFromPoint(r.x+r.width/2, r.y+r.height/2);
+        if (!node.contains(hit)) throw Error(node.id + " is covered by " + hit?.id);
+        node.click();
+      };
+      voiceEnabled = false;
+      click(el("btnComicMore"));
+      await delay(250);
+      click(el("comicMoreUseTools"));
+      click(el("comicMoreWeb"));
+      if (!webOn() || el("comicMoreUseTools").checked || el("chkUseTools").checked) issues.push("Web must deselect files");
+      click(el("btnCloseComicMore"));
+      pickTarget("all");
+      el("chatInput").value = "When did Apollo 11 land on the Moon?";
+      click(el("btnSend"));
+      const until = performance.now() + 10000;
+      const grid = el("comicGrid");
+      while (busy && !grid.innerText.includes("Apollo 11 landed") && performance.now() < until) await delay(30);
+      if (!busy || !grid.innerText.includes("Apollo 11 landed") ||
+          !el("webProgress").innerText.includes("Searching the web...") || !el("btnStop").checkVisibility()) {
+        issues.push("first answer, progress and Stop visible while Gemini still searching");
+      }
+      while (busy && performance.now() < until) await delay(30);
+      await delay(350);
+      if (busy || !webOn() || !/\d+\.\ds/.test(el("webProgress").innerText)) issues.push("elapsed time or Web state");
+      const panel = name => grid.querySelector('.comic-panel[data-seat="' + name + '"]');
+      const links = [...grid.querySelectorAll(".web-sources a")];
+      if (links.length !== 3 || links.some(a => !a.checkVisibility() || !a.href.startsWith("https:"))) issues.push("clickable sources");
+      if (!panel("gemini")?.innerText.includes("No sources given")) issues.push("missing source label");
+      if (/worked this time|check NASA|available now/.test(grid.innerText)) issues.push("preamble in preview");
+      const full = panel("claude").querySelector("[data-read-all]");
+      click(full);
+      if (!el("comicReaderBody").innerText.includes("worked this time")) issues.push("full answer must keep intro");
+      comicView.closeReader();
+      const saved = speakText;
+      let spoken = "";
+      try {
+        speakText = text => { spoken = text; };
+        click(panel("gpt").querySelector("[data-comic-play]"));
+      } finally { speakText = saved; }
+      if (!spoken.includes("Apollo") || /https?:|nasa\.gov/i.test(spoken)) issues.push("voice read URLs");
+      return issues;
+    }));
+    await captureShot("web-" + width + "x" + height + ".png");
+    await evaluate(() => setWeb(false));
+  }
+
   // Check Comic / List persistence across full page reload
   await evaluate(() => setViewMode("list"));
   await command("Page.reload", { ignoreCache: true });
