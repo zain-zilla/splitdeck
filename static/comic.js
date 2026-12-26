@@ -522,11 +522,31 @@
       [left ? w-dx : w-2, h-(left ? 0 : bottom)],
       [right ? -dx : 2, h+(right ? 0 : bottom)],
     ].map(p => p.join(",")).join(" ");
+    const punk = document.body.classList.contains("comic-theme-punk");
+    const signature = [w,h,points,punk,phone,article.classList.contains("is-big")].join("/");
+    if (article.dataset.paint === signature) return;
+    article.dataset.paint = signature;
     const svg = svgNode("svg", {class:"comic-art", "aria-hidden":true});
     const id = "comic-cut-" + seat;
-    const clip = svgNode("clipPath", {id});
-    clip.append(svgNode("polygon", {points}));
-    const group = svgNode("g", {"clip-path":"url(#" + id + ")"});
+    const group = svgNode("g", {[punk ? "clip-path" : "mask"]:"url(#" + id + ")"});
+    if (punk) {
+      const clip = svgNode("clipPath", {id});
+      clip.append(svgNode("polygon", {points}));
+      svg.append(clip);
+    } else {
+      const bounds = {x:-64,y:-64,width:w+128,height:h+128};
+      const filter = svgNode("filter", {id:id+"-edge",filterUnits:"userSpaceOnUse",...bounds});
+      filter.append(
+        svgNode("feTurbulence", {baseFrequency:".012",numOctaves:2,result:"noise"}),
+        svgNode("feDisplacementMap", {in:"SourceGraphic",in2:"noise",scale:46,
+          xChannelSelector:"R",yChannelSelector:"G"}),
+        svgNode("feGaussianBlur", {stdDeviation:13})
+      );
+      const mask = svgNode("mask", {id,maskUnits:"userSpaceOnUse",...bounds});
+      mask.append(svgNode("polygon", {points,fill:"white",stroke:"white","stroke-width":32,
+        filter:"url(#"+id+"-edge)"}));
+      svg.append(filter,mask);
+    }
     const page = article.parentElement.clientWidth;
     const width = Math.max(page * (phone ? 2.86 : 2.2), h * 3.2);
     const [ox,oy] = phone ? [60, {claude:300,gemini:420,gpt:500,host:520}[seat]]
@@ -535,7 +555,8 @@
     const shell = getComputedStyle(article).getPropertyValue("--comic-shell").trim();
     group.append(svgNode("image", {href:shell, x:-ox*scale, y:-Math.min(oy*scale,width*1720/2560-h-tilt),
       width, height:width*1720/2560, preserveAspectRatio:"none"}));
-    group.append(svgNode("polygon", {points, class:"comic-tint"}));
+    group.append(punk ? svgNode("polygon", {points, class:"comic-tint"}) :
+      svgNode("rect", {x:-64,y:-64,width:w+128,height:h+128,class:"comic-tint"}));
     if (document.body.classList.contains("comic-theme-punk"))
       group.append(svgNode("polygon", {points, fill:"url(#punkDots)", opacity:".3"}));
     if (article.classList.contains("is-big")) {
@@ -547,7 +568,8 @@
           "stroke-width":3-k*.5, opacity:.6-k*.1}));
       }
     }
-    svg.append(clip,group,svgNode("polygon",{points, class:"comic-outline"}));
+    svg.append(group);
+    if (punk) svg.append(svgNode("polygon",{points, class:"comic-outline"}));
     article.querySelector(".comic-art")?.remove();
     article.prepend(svg);
   }

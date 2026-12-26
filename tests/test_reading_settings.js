@@ -237,8 +237,8 @@ async function checkBiggestAtSize(width, height) {
     if (bubble && !bubble.querySelector(".comic-paper path[d*='Q']")) {
       issues.push(`missing bubble tail in ${p.dataset.seat} at ${width}x${height}`);
     }
-    if (!p.querySelector(".comic-outline")) {
-      issues.push(`missing panel outline in ${p.dataset.seat} at ${width}x${height}`);
+    if (!p.querySelector(document.body.classList.contains("comic-theme-punk") ? ".comic-outline" : ".comic-art mask polygon")) {
+      issues.push(`missing panel shape in ${p.dataset.seat} at ${width}x${height}`);
     }
     // Check no text bubble sits under orb or host picture
     const pic = p.querySelector(".comic-orb-img, .comic-host-img");

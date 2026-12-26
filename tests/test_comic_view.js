@@ -139,7 +139,9 @@ async function checkSize(width, height) {
     }
   }
   const c = document.querySelector('.comic-panel[data-seat="claude"]');
-  const outline = c.querySelector(".comic-outline")?.points;
+  const outline = c.querySelector("mask polygon")?.points;
+  if (c.querySelector(".comic-outline") || !c.querySelector("feGaussianBlur"))
+    issues.push("Alien needs a soft edge without outlines");
   if (!outline || outline[2].y === outline[3].y ||
       (width > 720 ? outline[1].x === outline[2].x : outline[1].x !== outline[2].x)) {
     issues.push("Fix 8 - missing slanted panel outline at " + width + "x" + height);
@@ -1070,6 +1072,7 @@ async function main() {
     const paper = grid.querySelector(".comic-paper");
     if (!getComputedStyle(paper).filter.includes("rough") || !paper.children[1].getAttribute("d").startsWith("M8 ") ||
         !grid.querySelector(".comic-host-img").src.endsWith("/punk_host.webp") ||
+        !grid.querySelector(".comic-outline") || grid.querySelector(".comic-art mask") ||
         !grid.querySelector(".comic-art image").getAttribute("href").includes("shell_punk2") ||
         !getComputedStyle(grid.querySelector(".comic-tag-picker")).fontFamily.includes("Permanent Marker") ||
         !getComputedStyle(grid.querySelector(".comic-say")).fontFamily.includes("Atkinson")) throw Error("Punk artwork");
