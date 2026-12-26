@@ -242,3 +242,11 @@ def test_partial_web_answer_last():
     for raw in ["SEARCH_FAILED https://example.org", "SEARCH_FAILED: no link"]:
         assert present_web(dict(content=raw))["content"] == SEARCH_FAILED_TEXT
     assert web_summary([partial, dict(sender="gpt", content="Confirmed launch. https://example.org")]).startswith("Confirmed launch.")
+
+
+def test_gemini_fast_web_only():
+    from app.models_catalog import resolve_model_and_effort as resolve
+    assert resolve("gemini", "web", "", {}) == ("gemini-4-neon-low", "")
+    assert resolve("gemini", "chat", "", {}) == ("gemini-default", "")
+    prefs = {"gemini": {"model": "gemini-4-carbon-high", "strength": "auto"}}
+    assert resolve("gemini", "web", "", prefs) == ("gemini-4-carbon-high", "")

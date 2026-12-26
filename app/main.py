@@ -754,7 +754,7 @@ def create_app(
         )
         model, effort = resolve_model_and_effort(
             agent,
-            "chat",
+            "web" if web and agent == "gemini" else "chat",
             hint_text or proj["brief"],
             proj.get("model_prefs"),
             catalog_cache.get_catalog(),
