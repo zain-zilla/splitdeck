@@ -106,7 +106,6 @@ body.view-list .view-switch-btn[data-view-mode="list"] {
 /* Comic-only chrome hidden in List mode */
 #comicRoot,
 #btnComicMore,
-#comicMorePanel,
 #comicTargetBtn {
   display: none;
 }
@@ -144,6 +143,7 @@ body.view-comic .panel-wrap {
 }
 
 body.view-comic main {
+  overflow: clip;
   width: 100%;
   max-width: 1380px;
   margin: 0 auto;
@@ -523,6 +523,17 @@ body.view-comic #btnSend svg {
 }
 .comic-panel.entering {
   animation: comicPanelIn 220ms ease-out;
+}
+.comic-panel .comic-host-swap {
+  position: absolute;
+  z-index: 3;
+  top: 18px;
+  right: 12px;
+  width: 44px;
+  height: 44px;
+  padding: 0;
+  font: bold 24px var(--comic-body-font);
+  border-radius: 50%;
 }
 .comic-panel:first-child { padding-top: 10px; }
 .comic-panel:focus-visible { outline: 3px solid var(--comic-paper); outline-offset: -3px; }
@@ -1174,6 +1185,8 @@ body.view-comic #btnSend svg {
 }
 
 body.view-comic .comic-more-overlay.open {
+  max-height: calc(100dvh - 76px);
+  overflow-y: auto;
   display: flex;
 }
 

@@ -154,6 +154,75 @@ async function checkSize(width, height) {
   return issues;
 }
 
+async function checkMoreMenu() {
+  const issues = [];
+  const panel = el("comicMorePanel");
+  const more = el("btnComicMore");
+  function hit(button) {
+    if (!button || button.disabled || !button.checkVisibility({opacityProperty:true})) return false;
+    const r = button.getBoundingClientRect();
+    return r.width > 0 && r.height > 0 && button.contains(document.elementFromPoint(r.x+r.width/2, r.y+r.height/2));
+  }
+  function click(button) {
+    if (!hit(button)) { issues.push("Unreachable " + button?.id + " at " + innerWidth); return; }
+    button.click();
+  }
+  // A reviewed project enables Fix Loop. Probe click delivery without launching jobs.
+  const stage = currentState.project.stage;
+  currentState.project.stage = "reviewed";
+  renderState();
+  if (!hit(more)) {
+    const r = more.getBoundingClientRect();
+    issues.push("More position " + JSON.stringify(r) + " under " + document.elementFromPoint(r.x+r.width/2,r.y+r.height/2)?.outerHTML.slice(0,120));
+  }
+  click(more);
+  if (!panel.getClientRects().length) issues.push("More invisible at " + innerWidth);
+  for (const b of panel.querySelectorAll("button")) {
+    if (b.id === "btnCloseComicMore") continue;
+    let received = false;
+    const probe = e => { received = true; e.stopImmediatePropagation(); };
+    b.addEventListener("click", probe, true);
+    click(b);
+    b.removeEventListener("click", probe, true);
+    if (!received) issues.push("Missed click " + b.id);
+  }
+  click(el("btnCloseComicMore"));
+  if (panel.getClientRects().length || document.activeElement !== more) issues.push("Close did not restore focus");
+  for (const escape of [true,false]) {
+    comicView.setMoreOpen(false);
+    click(more);
+    if (escape) document.dispatchEvent(new KeyboardEvent("keydown",{key:"Escape",bubbles:true}));
+    else el("comicPageCount").click();
+    if (panel.getClientRects().length || document.activeElement !== more) issues.push("More dismissal/focus " + escape);
+  }
+  comicView.setMoreOpen(false);
+  const host = document.querySelector('#comicGrid [data-seat="host"]');
+  const swap = host.querySelector('button[aria-label="Change host"]');
+  if (!swap) issues.push("Missing host swap");
+  else {
+    const stageEl = document.querySelector(".comic-stage");
+    stageEl.scrollTop = stageEl.scrollHeight;
+    const r = swap.getBoundingClientRect();
+    const bubble = host.querySelector(".comic-bubble").getBoundingClientRect();
+    if (r.height !== 44 || r.width !== 44 || (r.bottom > bubble.top && r.left < bubble.right))
+      issues.push("Host swap size or overlap");
+    for (const image of ["mask_host.webp","alien_host.webp"]) {
+      click(swap);
+      const avatar = host.querySelector(".comic-host-img");
+      await avatar.decode();
+      if (!avatar.src.endsWith(image) || !avatar.checkVisibility() || el("comicReader").getClientRects().length)
+        issues.push("Swap failed " + image);
+    }
+  }
+  currentState.project.stage = stage;
+  setViewMode("list");
+  await new Promise(requestAnimationFrame);
+  if (!hit(el("btnWhereWasI"))) issues.push("List recap unreachable at " + innerWidth);
+  setViewMode("comic");
+  renderState();
+  return issues;
+}
+
 async function runComicChecks() {
   const failures = [];
   const check = (ok, label) => {
@@ -513,6 +582,7 @@ async function main() {
   const sizes = [
     [390, 660],
     [390, 844],
+    [829, 1036],
     [907, 1053],
     [1280, 860],
     [1920, 1000],
@@ -525,6 +595,7 @@ async function main() {
       mobile: w <= 420,
     });
     await new Promise((r) => setTimeout(r, 160));
+    errors.push(...await evaluate(checkMoreMenu));
     const sizeIssues = await evaluate(new Function(`return (${checkSize.toString()})(${w}, ${h})`));
     errors.push(...sizeIssues);
     // Keep the long/code/URL checks above. For visual comparison use the
@@ -597,7 +668,7 @@ async function main() {
   if (!comicPersisted) errors.push("Comic view mode did not persist after reload");
 
   if (errors.length) throw Error(errors.join("; "));
-  console.log("Comic View Chrome tests passed across all 5 sizes (390x660, 390x844, 907x1053, 1280x860, 1920x1000)");
+  console.log("Comic View Chrome tests passed across all 6 sizes (390x660, 390x844, 829x1036, 907x1053, 1280x860, 1920x1000)");
 }
 
 process.exitCode = 1;

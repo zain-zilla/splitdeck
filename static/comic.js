@@ -808,6 +808,19 @@
       body.appendChild(bubble);
       article.appendChild(body);
 
+      if (seat === "host") {
+        const swap = document.createElement("button");
+        swap.type = "button";
+        swap.className = "comic-btn dark-pill comic-host-swap";
+        swap.title = "Change host";
+        swap.setAttribute("aria-label", swap.title);
+        swap.textContent = "\u21c4";
+        swap.onclick = event => {
+          event.stopPropagation();
+          ctx.swapHost();
+        };
+        article.appendChild(swap);
+      }
       const refs = { article, avatar, head, bubble, say, actions };
       const activate = () => {
         if (!refs.panel.thinking) openReader(refs.index, article);
@@ -1626,6 +1639,7 @@
     }
 
     function setMoreOpen(flag) {
+      if (state.moreOpen === Boolean(flag)) return;
       state.moreOpen = Boolean(flag);
       const panel = $("comicMorePanel");
       const btn = $("btnComicMore");
@@ -1634,7 +1648,12 @@
         panel.setAttribute("aria-hidden", String(!state.moreOpen));
       }
       if (btn) btn.setAttribute("aria-expanded", String(state.moreOpen));
-      if (state.moreOpen) syncMoreMenuState();
+      if (state.moreOpen) {
+        syncMoreMenuState();
+        $("btnCloseComicMore").focus();
+      } else {
+        btn?.focus({preventScroll:true});
+      }
     }
 
     function syncMoreMenuState() {
@@ -1782,6 +1801,13 @@
 
       const btnMore = $("btnComicMore");
       if (btnMore) btnMore.onclick = () => setMoreOpen(!state.moreOpen);
+      document.addEventListener("click", event => {
+        if (state.moreOpen && !btnMore.contains(event.target) && !$("comicMorePanel").contains(event.target)) {
+          setMoreOpen(false);
+        }
+      }, true);
+      const recap = $("btnWhereWasI");
+      recap.onclick = () => openCoachWhereWasI(recap);
       const btnCloseMore = $("btnCloseComicMore");
       if (btnCloseMore) btnCloseMore.onclick = () => setMoreOpen(false);
 
@@ -1804,7 +1830,7 @@
         ["comicMorePlan", () => { setMoreOpen(false); ctx.triggerPlan(); }],
         ["comicMoreFix", () => { setMoreOpen(false); ctx.triggerFix(); }],
         ["comicMoreSummarise", () => { setMoreOpen(false); ctx.triggerSummarise(); }],
-        ["comicMoreWhereWasI", () => { openCoachWhereWasI($("comicMoreWhereWasI")); }],
+        ["comicMoreWhereWasI", () => { openCoachWhereWasI(btnMore); }],
         ["comicMoreSwapHost", () => { ctx.swapHost(); }],
       ];
       for (const [id, fn] of moreActions) {
