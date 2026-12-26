@@ -738,7 +738,17 @@ const COACH_TEST_LINES = {
   },
 };
 
+function setAnswerGlow(target, seq) {
+  if (seq !== voicePlaySeq) return;
+  document.querySelector(".msg.reading-now")?.classList.remove("reading-now");
+  delete document.body.dataset.speakingSeat;
+  const seat = target?.closest("[data-seat]")?.dataset.seat;
+  if (["claude", "gemini", "gpt"].includes(seat)) document.body.dataset.speakingSeat = seat;
+  target?.closest(".msg:not(.speaker_summary)")?.classList.add("reading-now");
+}
+
 function syncVoiceUI() {
+  if (!voiceSpeaking) setAnswerGlow(null, voicePlaySeq);
   const chk = el("chkVoiceEnabled");
   if (chk) chk.checked = Boolean(voiceEnabled);
   const vol = el("voiceVolume");
@@ -955,6 +965,7 @@ async function speakWithLocalBrowserVoice(cleanedText, seq, { rate = 1.0, target
       readAlongController.start({ container: targetEl, spoken: cleanedText });
       readAlongController.attachUtterance(utt, utt.rate);
     }
+    utt.onstart = () => setAnswerGlow(targetEl, seq);
     utt.onend = () => {
       if (seq === voicePlaySeq) {
         if (readAlongController) readAlongController.stop();
@@ -1171,6 +1182,10 @@ async function speakText(rawText, { manual = false, speaker = "host", style = nu
           applyVoicePlaybackRate(audio, { setDirectVolume: !useHostFx });
         }
       }, { once: true });
+      audio.addEventListener("playing", () => setAnswerGlow(resolveLiveTarget(), seq));
+      for (const event of ["pause", "waiting", "ended"]) {
+        audio.addEventListener(event, () => setAnswerGlow(null, seq));
+      }
       audio.onended = () => {
         if (seq !== voicePlaySeq) return;
         if (readAlongController) readAlongController.stop();

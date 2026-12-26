@@ -179,3 +179,54 @@ body.comic-theme-punk #comicTargetBtn { font-size: 15px; border-radius: 6px; }
 .comic-theme-punk #webProgress { color: var(--punk-lilac); }
 .comic-theme-punk .comic-caption-label { font-size: 13px; }
 .comic-theme-punk #webFilesHint { margin: 0; color: var(--muted); }
+
+/* Keep the shadow outside the span that clips the title for ellipsis. */
+.title-light { display: contents; }
+body.comic-theme-punk {
+  --punk-pink-light: 0 0 8px var(--comic-hot), 0 0 22px rgba(255,79,160,.68);
+  --punk-violet-light: 0 0 6px #b15cff, 0 0 20px rgba(154,61,255,.55);
+  --punk-title-light: rgba(255,79,160,.8);
+  --punk-host-light: #c26bff;
+  --punk-logo-light: rgba(255,79,160,.53);
+  --punk-host-halo: #9a3dff;
+}
+.comic-theme-punk .title-light {
+  display: block;
+  min-width: 0;
+  filter: drop-shadow(0 0 3px var(--comic-hot)) drop-shadow(0 0 9px var(--punk-title-light));
+}
+.comic-theme-punk #topLogo {
+  content: url("/static/look/logo_punk.webp");
+  filter: drop-shadow(0 0 3px var(--punk-logo-light)) drop-shadow(0 0 8px var(--punk-logo-light));
+}
+.comic-theme-punk :is(.comic-host-img,.comic-reader-host-img,.host-img) {
+  filter: drop-shadow(0 0 5px var(--comic-hot)) drop-shadow(0 0 16px var(--punk-host-halo));
+}
+.comic-theme-punk .comic-panel[data-seat="host"] .comic-paper {
+  stroke: var(--punk-lilac);
+  filter: url(#rough) drop-shadow(0 0 5px var(--punk-host-light)) drop-shadow(0 0 16px var(--punk-host-halo));
+}
+body.comic-theme-punk #chatForm .composer-pill { box-shadow: var(--punk-violet-light); }
+body.comic-theme-punk #chatForm #btnSend,
+body.comic-theme-punk .deck-header #btnViewComic.active,
+body.comic-theme-punk .deck-header #btnViewList.active { box-shadow: var(--punk-pink-light); }
+.comic-theme-punk .orb-halo { display: none; }
+.comic-theme-punk :is(.sender-dot.pulse,.comic-panel.entering,.msg) { animation: none; }
+
+.comic-theme-punk[data-speaking-seat="claude"] { --voice-light: var(--comic-c); }
+.comic-theme-punk[data-speaking-seat="gemini"] { --voice-light: var(--comic-g); }
+.comic-theme-punk[data-speaking-seat="gpt"] { --voice-light: var(--comic-p); }
+.comic-theme-punk[data-speaking-seat="claude"] [data-seat="claude"] .comic-paper,
+.comic-theme-punk[data-speaking-seat="gemini"] [data-seat="gemini"] .comic-paper,
+.comic-theme-punk[data-speaking-seat="gpt"] [data-seat="gpt"] .comic-paper {
+  filter: url(#rough) drop-shadow(0 0 5px var(--voice-light)) drop-shadow(0 0 14px var(--voice-light));
+}
+.comic-theme-punk .msg.claude { --voice-light: var(--comic-c); }
+.comic-theme-punk .msg.gemini { --voice-light: var(--comic-g); }
+.comic-theme-punk .msg.gpt { --voice-light: var(--comic-p); }
+.comic-theme-punk .reading-now .msg-body,
+.comic-theme-punk[data-speaking-seat="claude"] :is(.focus-card,.comic-reader-frame)[data-seat="claude"],
+.comic-theme-punk[data-speaking-seat="gemini"] :is(.focus-card,.comic-reader-frame)[data-seat="gemini"],
+.comic-theme-punk[data-speaking-seat="gpt"] :is(.focus-card,.comic-reader-frame)[data-seat="gpt"] {
+  box-shadow: 0 0 14px var(--voice-light);
+}

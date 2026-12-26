@@ -1034,6 +1034,42 @@ async function main() {
     document.querySelector('[data-read-size="md"]').click();
     el("btnCloseReading").click();
   });
+  await evaluate(async () => {
+    if (getComputedStyle(el("btnViewComic")).boxShadow === "none" ||
+        getComputedStyle(el("btnSend")).boxShadow === "none" ||
+        getComputedStyle(el("btnViewList")).boxShadow !== "none") throw Error("Button glow");
+    const saved = {fetch,Audio,MediaSource};
+    const choice = voiceChoice;
+    voiceChoice = "coach12";
+    window.MediaSource = undefined;
+    window.fetch = async () => new Response(new Blob(["offline"],{type:"audio/mpeg"}));
+    window.Audio = class extends EventTarget {
+      async play() { this.dispatchEvent(new Event("playing")); }
+      pause() { this.dispatchEvent(new Event("pause")); }
+    };
+    try {
+      for (const [seat,color] of [["claude","255, 145, 66"],["gemini","143, 182, 255"],["gpt","95, 220, 162"]]) {
+        const panel = document.querySelector('.comic-panel[data-seat="'+seat+'"]');
+        const filter = () => getComputedStyle(panel.querySelector(".comic-paper")).filter;
+        const idle = filter();
+        panel.querySelector("[data-comic-play]").click();
+        await new Promise(r=>setTimeout(r,100));
+        if (!filter().includes(color) || idle===filter()) throw Error("Missing speaking glow " + seat + filter());
+        if (seat==="gemini") activeVoiceAudio.onended();
+        else stopSpeaking();
+        if (filter()!==idle) throw Error("Stuck glow " + seat);
+      }
+      const title = el("projTitle");
+      title.textContent = "Very long project ".repeat(20);
+      if (title.scrollWidth <= title.clientWidth || getComputedStyle(title).textOverflow!=="ellipsis" ||
+          getComputedStyle(title.parentElement).filter==="none" || getComputedStyle(el("topLogo")).filter==="none")
+        throw Error("Title overflow or logo glow");
+    } finally {
+      stopSpeaking();
+      Object.assign(window,saved);
+      voiceChoice = choice;
+    }
+  });
   if (errors.length) throw Error(errors.join("; "));
   console.log("Comic View Chrome tests passed across all 6 sizes (390x660, 390x844, 829x1036, 907x1053, 1280x860, 1920x1000)");
 }

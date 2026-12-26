@@ -1,5 +1,5 @@
-const CACHE_NAME = "splitdeck-shell-web-v1";
-const SHELL_ASSETS = ["/static/look/logo_top.webp"];
+const CACHE_NAME = "splitdeck-shell-punk-v1";
+const SHELL_ASSETS = ["/static/look/logo_top.webp", "/static/look/logo_punk.webp"];
 
 self.addEventListener("install", (event) => {
   event.waitUntil(
