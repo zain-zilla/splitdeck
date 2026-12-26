@@ -25,6 +25,13 @@
       font-style: normal;
       font-display: swap;
     }
+    @font-face {
+      font-family: "Lexend";
+      src: url("/static/look/lexend.woff2") format("woff2");
+      font-weight: 300 700;
+      font-style: normal;
+      font-display: swap;
+    }
 
     :root {
       --bg: #050708;
@@ -304,7 +311,8 @@
       z-index: 3;
       display: inline-flex;
       align-items: center;
-      gap: 8px;
+      flex-wrap: wrap;
+      gap: 6px;
       padding: 0;
       border: 0;
       background: none;
@@ -763,7 +771,7 @@
       background: rgba(34, 15, 18, 0.9);
       border: 1px solid rgba(248, 113, 113, 0.5);
     }
-    .msg.thinking { opacity: 0.88; font-style: italic; color: var(--muted); }
+    .msg.thinking { opacity: 0.88; font-style: normal; color: var(--muted); }
     .msg.stopped {
       padding: 10px 14px;
       border-radius: 14px;
@@ -806,19 +814,27 @@
       color: var(--muted);
     }
     .msg-body {
-      max-width: 75ch;
-      font-size: 17px;
-      line-height: 1.52;
-      letter-spacing: 0.008em;
-      color: var(--text);
+      max-width: var(--read-measure, 60ch);
+      font-family: var(--read-font, var(--font-body));
+      font-size: calc(17px * var(--read-scale, 1));
+      line-height: var(--read-leading, 1.45);
+      letter-spacing: var(--read-tracking, 0.01em);
+      font-style: normal !important;
+      text-align: left;
+      background: var(--comic-paper, #141918);
+      color: var(--comic-paper-ink, #eef3f1);
+      padding: 10px 14px;
+      border-radius: 14px;
     }
+    .msg-body em,
+    .msg-body i { font-style: normal !important; font-weight: 700; }
     .msg-body .md-p { margin: 0 0 8px; }
     .msg-body .md-p:last-child { margin-bottom: 0; }
     .md-heading { margin: 10px 0 6px; font-size: 1.1em; }
     h1.md-heading { font-size: 1.3em; }
     .md-table { display: block; overflow-x: auto; border-collapse: collapse; margin-bottom: 8px; }
-    .md-table :is(th, td) { padding: 5px 9px; border: 1px solid #475853; text-align: left; }
-    .md-table th { background: #192722; }
+    .md-table :is(th, td) { padding: 5px 9px; border: 1px solid var(--comic-table-border, rgba(238, 243, 241, 0.28)); text-align: left; }
+    .md-table th { background: var(--comic-table-head-bg, #202a28); font-weight: 700; }
     .msg-body .md-list { margin: 4px 0 8px; padding-left: 2em; }
     .msg-body .md-list:last-child { margin-bottom: 0; }
     .msg-body .md-list li { margin: 3px 0; }
@@ -827,9 +843,9 @@
       font-size: 0.9em;
       padding: 1px 6px;
       border-radius: 6px;
-      background: rgba(214, 232, 226, 0.12);
-      border: 1px solid rgba(214, 232, 226, 0.16);
-      color: #d5fff0;
+      background: var(--comic-inline-code-bg, #222c2a);
+      border: 1px solid var(--comic-table-border, rgba(238, 243, 241, 0.28));
+      color: var(--comic-inline-code-ink, #eef3f1);
     }
     .msg-body .md-pre {
       margin: 8px 0;
@@ -1022,8 +1038,10 @@
       border: 0;
       background: transparent;
       color: var(--text);
-      font-family: inherit;
-      font-size: 17px;
+      font-family: var(--read-font, var(--font-body));
+      font-size: calc(17px * var(--read-scale, 1));
+      line-height: var(--read-leading, 1.45);
+      letter-spacing: var(--read-tracking, 0.01em);
       outline: none;
     }
     .composer-pill:focus-within {
@@ -1062,19 +1080,21 @@
       left: 12px;
       max-width: 440px;
       margin-left: auto;
-      z-index: 20;
+      z-index: 26;
       padding: 20px 18px 18px;
       border-radius: 42px 20px 42px 24px;
       max-height: calc(100% - 24px);
       overflow-y: auto;
       transition: clip-path 0.5s cubic-bezier(0.3, 0.9, 0.3, 1), visibility 0.5s;
       visibility: hidden;
+      pointer-events: none;
       clip-path: ellipse(0% 0% at 88% 0%);
     }
     .energy-overlay.open {
       visibility: visible;
-      clip-path: ellipse(220% 220% at 88% 0%);
-      transition: clip-path 0.5s cubic-bezier(0.3, 0.9, 0.3, 1), visibility 0s;
+      pointer-events: auto;
+      clip-path: none;
+      transition: visibility 0s;
     }
     .energy-head {
       display: flex;
@@ -1195,7 +1215,8 @@
       letter-spacing: 0.04em;
     }
     .drawer-close {
-      min-height: 40px;
+      min-height: 44px;
+      min-width: 44px;
       padding: 0 12px;
       border-radius: 14px;
       font-size: 13px;
@@ -1516,19 +1537,31 @@
         background: transparent;
       }
       #projTitle { font-size: 26px; }
-      .hdr-btn { min-height: 42px; padding: 0 18px; }
-      .proj-trigger { min-height: 42px; }
-      .slim-btn, .tools-label, .target-select { min-height: 40px; }
+      .hdr-btn { min-height: 44px; padding: 0 18px; }
+      .proj-trigger { min-height: 44px; }
+      .slim-btn, .tools-label, .target-select { min-height: 44px; }
 
       .phone-orbs { display: none; }
       .feed { padding: 8px 22px 0; }
-      .msg-body { font-size: 18px; }
+      .msg-body { font-size: calc(18px * var(--read-scale, 1)); }
       .composer-wrap { padding: 6px 14px 4px; background: transparent; }
-      .energy-overlay { top: 64px; right: 20px; left: auto; width: 416px; }
+      .energy-overlay { top: 64px; right: 20px; left: auto; width: 416px; max-height: calc(100% - 76px); }
     }
   </style>
 </head>
-<body class="comic-theme-alien view-comic">
+<body class="comic-theme-alien view-comic" data-paper="dark">
+  <script>
+    (function () {
+      try {
+        var raw = localStorage.getItem("splitdeck.reading.v2");
+        if (!raw) return;
+        var s = JSON.parse(raw);
+        if (s && (s.paper === "cream" || s.paper === "gray" || s.paper === "dark")) {
+          document.body.dataset.paper = s.paper;
+        }
+      } catch (e) {}
+    })();
+  </script>
   <div id="drawerBackdrop" class="drawer-backdrop"></div>
 
   <div id="layout" data-layout="phone">
@@ -1622,7 +1655,9 @@
               <button id="btnViewComic" type="button" class="view-switch-btn active" data-view-mode="comic" aria-pressed="true">Comic</button>
               <button id="btnViewList" type="button" class="view-switch-btn" data-view-mode="list" aria-pressed="false">List</button>
             </div>
+            <button id="btnFocus" class="d plate hdr-btn" type="button" aria-pressed="false">Focus</button>
             <button id="btnCalm" class="d plate hdr-btn" type="button" aria-pressed="false">Calm mode</button>
+            <button id="btnReading" class="d plate hdr-btn" type="button" aria-expanded="false">Reading</button>
             <button id="btnSound" class="d plate hdr-btn" type="button" aria-expanded="false">Sound</button>
             <button id="btnEnergy" class="d pearl hdr-btn" type="button" aria-expanded="false">Energy</button>
             <button id="btnMap" class="d plate hdr-btn" type="button" aria-expanded="false">
@@ -1724,7 +1759,10 @@
         <section id="soundPanel" class="grown energy-overlay" aria-hidden="true" aria-label="Voice and sound settings">
           <div class="energy-head">
             <h2 class="d metaltext" style="margin:0; font-size:19px;">Sound &amp; voice</h2>
-            <button id="btnCloseSound" type="button" class="d plate drawer-close">Close</button>
+            <div style="display:flex; gap:8px; align-items:center;">
+              <button id="btnSoundOpenReading" type="button" class="d pearl drawer-close">Reading</button>
+              <button id="btnCloseSound" type="button" class="d plate drawer-close">Close</button>
+            </div>
           </div>
 
           <div class="sound-section" id="voiceSection">
@@ -1828,6 +1866,86 @@
           </div>
         </section>
 
+        <!-- Reading Settings Overlay -->
+        <section id="readingPanel" class="grown energy-overlay" aria-hidden="true" role="dialog" aria-label="Reading settings">
+          <div class="energy-head">
+            <h2 class="d metaltext" style="margin:0; font-size:19px;">Reading</h2>
+            <div style="display:flex; gap:8px; align-items:center;">
+              <button id="btnReadingReset" type="button" class="d plate drawer-close">Reset</button>
+              <button id="btnCloseReading" type="button" class="d plate drawer-close">Close</button>
+            </div>
+          </div>
+
+          <div class="read-presets" role="group" aria-label="Quick reading presets">
+            <button type="button" class="read-opt-btn active" data-read-preset="normal" aria-pressed="true">Normal</button>
+            <button type="button" class="read-opt-btn" data-read-preset="easy_read" aria-pressed="false">Easy read</button>
+            <button type="button" class="read-opt-btn" data-read-preset="big" aria-pressed="false">Big</button>
+            <button type="button" class="read-opt-btn" data-read-preset="my_own" aria-pressed="false">My own</button>
+          </div>
+
+          <div id="readingExampleBox" class="read-example" aria-label="Live reading preview">
+            Clear, calm words make it easy to pick the next step without losing your place.
+          </div>
+
+          <div class="read-group">
+            <div class="read-label">Font</div>
+            <div class="read-choices" role="group" aria-label="Font">
+              <button type="button" class="read-opt-btn active" data-read-font="atkinson" aria-pressed="true">Atkinson</button>
+              <button type="button" class="read-opt-btn" data-read-font="lexend" aria-pressed="false">Lexend</button>
+            </div>
+          </div>
+
+          <div class="read-group">
+            <div class="read-label">Text size</div>
+            <div class="read-choices" role="group" aria-label="Text size">
+              <button type="button" class="read-opt-btn" data-read-size="sm" aria-pressed="false">A-</button>
+              <button type="button" class="read-opt-btn active" data-read-size="md" aria-pressed="true">A</button>
+              <button type="button" class="read-opt-btn" data-read-size="lg" aria-pressed="false">A+</button>
+              <button type="button" class="read-opt-btn" data-read-size="xl" aria-pressed="false">A++</button>
+            </div>
+          </div>
+
+          <div class="read-group">
+            <div class="read-label">Line space</div>
+            <div class="read-choices" role="group" aria-label="Line space">
+              <button type="button" class="read-opt-btn active" data-read-leading="normal" aria-pressed="true">Normal</button>
+              <button type="button" class="read-opt-btn" data-read-leading="more" aria-pressed="false">More</button>
+              <button type="button" class="read-opt-btn" data-read-leading="most" aria-pressed="false">Most</button>
+            </div>
+          </div>
+
+          <div class="read-group">
+            <div class="read-label">Letter space</div>
+            <div class="read-choices" role="group" aria-label="Letter space">
+              <button type="button" class="read-opt-btn active" data-read-tracking="normal" aria-pressed="true">Normal</button>
+              <button type="button" class="read-opt-btn" data-read-tracking="more" aria-pressed="false">More</button>
+            </div>
+          </div>
+
+          <div class="read-group">
+            <div class="read-label">Line width</div>
+            <div class="read-choices" role="group" aria-label="Line width">
+              <button type="button" class="read-opt-btn" data-read-measure="short" aria-pressed="false">Short</button>
+              <button type="button" class="read-opt-btn active" data-read-measure="normal" aria-pressed="true">Normal</button>
+              <button type="button" class="read-opt-btn" data-read-measure="wide" aria-pressed="false">Wide</button>
+            </div>
+          </div>
+
+          <div class="read-group">
+            <div class="read-label">Paper</div>
+            <div class="read-choices" role="group" aria-label="Paper">
+              <button type="button" class="read-opt-btn" data-read-paper="cream" aria-pressed="false">Cream</button>
+              <button type="button" class="read-opt-btn" data-read-paper="gray" aria-pressed="false">Soft gray</button>
+              <button type="button" class="read-opt-btn active" data-read-paper="dark" aria-pressed="true">Dark</button>
+            </div>
+          </div>
+
+          <label class="sound-row" style="cursor:pointer; margin-top:8px;">
+            <span>Read along (highlight sentence)</span>
+            <input id="chkReadAlong" type="checkbox" checked />
+          </label>
+        </section>
+
         <!-- Comic View Root (Stage 1 — shares currentState with List view) -->
         <section id="comicRoot" aria-label="Comic conversation view">
           <div id="comicNowBar" class="comic-now-bar" aria-label="Do this now" aria-hidden="true"></div>
@@ -1880,6 +1998,8 @@
             <button id="btnCloseComicMore" type="button" class="d plate drawer-close">Close</button>
           </div>
           <div class="comic-more-grid">
+            <button id="comicMoreFocus" type="button" class="d pearl">Focus</button>
+            <button id="comicMoreReading" type="button" class="d pearl">Reading</button>
             <button id="comicMoreEnergy" type="button" class="d pearl">Energy</button>
             <button id="comicMoreSound" type="button" class="d plate">Sound</button>
             <button id="comicMoreControl" type="button" class="d plate">Control room</button>
@@ -1922,6 +2042,28 @@
         </div>
 
         <div id="roundNotice" class="round-notice" style="display:none;" role="status"></div>
+
+        <!-- Focus Reading View (Step 3 — quiet single-answer view + message box) -->
+        <section id="focusView" class="focus-view" aria-hidden="true" aria-label="Focus reading view">
+          <div class="focus-inner">
+            <button id="focusApprovalBtn" type="button" class="focus-approval-line" hidden></button>
+            <article id="focusCard" class="focus-card" data-seat="host">
+              <div class="focus-card-head">
+                <span id="focusSpeaker" class="focus-speaker">Focus</span>
+                <span id="focusWarningBadge" class="focus-warning-badge" hidden></span>
+                <span id="focusCounter" class="focus-counter" hidden></span>
+              </div>
+              <div id="focusAlertBanner" class="focus-alert-banner" role="alert" hidden></div>
+              <div id="focusBody" class="focus-body"></div>
+            </article>
+            <div id="focusActions" class="focus-actions">
+              <button id="btnFocusPlay" type="button" class="comic-btn secondary">▶ Play</button>
+              <button id="btnFocusExplain" type="button" class="comic-btn secondary">Explain it to me</button>
+              <button id="btnFocusNext" type="button" class="comic-btn secondary">Next</button>
+              <button id="btnLeaveFocus" type="button" class="comic-btn dark-pill">Leave focus</button>
+            </div>
+          </div>
+        </section>
 
         <!-- Slim Workflow Strip + Metallic Pill Composer (flush with main.bottom) -->
         <form id="chatForm" class="composer-wrap">
@@ -2095,6 +2237,9 @@
   </dialog>
 
   <script src="/static/format.js"></script>
+  <script src="/static/reading.js"></script>
+  <script src="/static/read-along.js"></script>
+  <script src="/static/focus.js"></script>
   <script src="/static/sounds.js"></script>
   <script src="/static/voice-fx.js"></script>
   <script src="/static/host-voice.js"></script>

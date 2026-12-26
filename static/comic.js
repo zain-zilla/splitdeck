@@ -138,10 +138,10 @@
   function hostPreview(summary, verdict = "") {
     const {text, removedBlock} = stripCodeAndTables(summary);
     const legacy = text.match(/\bwhat you need to do\b\s*:?\s*(.+)$/i);
-    // A restored warning is a verdict, not one of the team's two opening sentences.
-    const warning = /\bNOT\s+SAFE\b/i;
+    // A restored warning is a verdict (uppercase NOT SAFE only), not ordinary prose like "not safe".
+    const warning = /\bNOT\s+SAFE\b/;
     const unsafe = warning.test(summary);
-    const talk = (legacy?.[1] || text).replace(/^NOT SAFE\.\s*/i, "");
+    const talk = (legacy?.[1] || text).replace(/^NOT SAFE\.\s*/, "");
     const ends = sentenceEnds(talk, Infinity);
     if (ends.at(-1) !== talk.length) ends.push(talk.length);
     const sentences = ends.map((end, i) => talk.slice(ends[i-1] || 0, end).trim());
@@ -751,20 +751,22 @@
         nm.textContent = panel.title;
         btn.appendChild(nm);
 
-        const metaText = ctx.getSeatTagMeta(seat, panel);
-        if (metaText) {
-          const meta = document.createElement("span");
-          meta.className = "comic-tag-meta";
-          meta.textContent = metaText;
-          btn.appendChild(meta);
-        }
+        if (!panel.streaming) {
+          const metaText = ctx.getSeatTagMeta(seat, panel);
+          if (metaText) {
+            const meta = document.createElement("span");
+            meta.className = "comic-tag-meta";
+            meta.textContent = metaText;
+            btn.appendChild(meta);
+          }
 
-        const pct = ctx.getUsagePercent(seat);
-        if (pct !== null) {
-          const u = document.createElement("span");
-          u.className = "comic-tag-usage";
-          u.textContent = `${pct}%`;
-          btn.appendChild(u);
+          const pct = ctx.getUsagePercent(seat);
+          if (pct !== null) {
+            const u = document.createElement("span");
+            u.className = "comic-tag-usage";
+            u.textContent = `${pct}%`;
+            btn.appendChild(u);
+          }
         }
 
         btn.onclick = (ev) => {
@@ -1000,7 +1002,7 @@
         btnPlay.setAttribute("aria-label", `Play ${panel.title} answer aloud`);
         btnPlay.onclick = (ev) => {
           ev.stopPropagation();
-          ctx.speakText(refs.panel.summary ? refs.preview.preview : refs.panel.fullText, { manual: true });
+          ctx.speakText(refs.panel.summary ? refs.preview.preview : refs.panel.fullText, { manual: true, targetEl: refs.say });
         };
         btnPlay.textContent = "▶";
         btnPlay.classList.add("comic-panel-play");
@@ -1249,7 +1251,7 @@
       button.className = "comic-btn " + (speaking ? "danger-solid" : "secondary");
       button.textContent = speaking ? "Stop speaking" : "\u25b6 Play";
       button.onclick = speaking ? () => ctx.stopSpeaking() : () =>
-        ctx.speakText(state.coach.text, { manual: true, speaker: "coach", style: state.coach.style });
+        ctx.speakText(state.coach.text, { manual: true, speaker: "coach", style: state.coach.style, targetEl: $("comicCoachText") });
     }
 
     async function startCoachExplain(panel, { level = "normal" } = {}) {
@@ -1300,7 +1302,7 @@
       state.coach.error = "";
       renderCoachOverlay();
       if (typeof ctx.shouldCoachAutoSpeak === "function" && ctx.shouldCoachAutoSpeak()) {
-        ctx.speakText(state.coach.text, { manual: false, speaker: "coach", style });
+        ctx.speakText(state.coach.text, { manual: false, speaker: "coach", style, targetEl: $("comicCoachText") });
       }
     }
 
@@ -1369,7 +1371,7 @@
       state.coach.error = "";
       renderCoachOverlay();
       if (typeof ctx.shouldCoachAutoSpeak === "function" && ctx.shouldCoachAutoSpeak()) {
-        ctx.speakText(state.coach.text, { manual: false, speaker: "coach", style });
+        ctx.speakText(state.coach.text, { manual: false, speaker: "coach", style, targetEl: $("comicCoachText") });
       }
     }
 
@@ -1500,7 +1502,7 @@
         btnPlay.className = "comic-btn";
         btnPlay.id = "btnReaderPlay";
         btnPlay.textContent = "▶ Play";
-        btnPlay.onclick = () => ctx.speakText(state.readerPanel.fullText, { manual: true });
+        btnPlay.onclick = () => ctx.speakText(state.readerPanel.fullText, { manual: true, targetEl: $("comicReaderBody") });
         navEl.appendChild(btnPlay);
       }
 
@@ -1834,6 +1836,7 @@
       }
 
       const moreActions = [
+        ["comicMoreReading", () => { setMoreOpen(false); if (ctx.toggleReading) ctx.toggleReading(); }],
         ["comicMoreEnergy", () => { setMoreOpen(false); ctx.toggleEnergy(); }],
         ["comicMoreSound", () => { setMoreOpen(false); ctx.toggleSound(); }],
         ["comicMoreControl", () => { setMoreOpen(false); ctx.toggleControl(); }],

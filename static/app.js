@@ -7,6 +7,11 @@ let stoppedAgentsNotice = [];
 let answeringAgents = new Set();
 let energyOpen = false;
 let soundOpen = false;
+let readingOpen = false;
+let readingReturnFocus = null;
+let readingController = null;
+let readAlongController = null;
+let focusController = null;
 let mediaUpgraded = false;
 let lastUsageData = null;
 let modelCatalog = { claude: [], gemini: [], gpt: [], loading: false, loaded: false };
@@ -30,6 +35,7 @@ let voicePlaySeq = 0;
 let activeVoiceAbort = null;
 let activeVoiceAudio = null;
 let activeVoiceUrl = null;
+let activeVoiceMsgId = null;
 let lastVoiceStatus = null;
 let lastVoiceErrorShown = "";
 
@@ -91,6 +97,10 @@ function syncLayoutMode() {
     if (soundBtn.parentElement !== soundSlot) {
       if (wide || viewMode === "comic") soundSlot.insertBefore(soundBtn, el("btnEnergy"));
       else soundSlot.appendChild(soundBtn);
+    }
+    const readBtn = el("btnReading");
+    if (readBtn && (readBtn.parentElement !== soundSlot || readBtn.nextElementSibling !== soundBtn)) {
+      soundSlot.insertBefore(readBtn, soundBtn);
     }
   }
   const viewSwitch = el("btnViewComic") && el("btnViewComic").parentElement;
@@ -159,6 +169,7 @@ function syncMediaMotion() {
     setImgSrcIfChanged(img, next);
   });
   if (comicView) comicView.render({ forceRebuild: true });
+  if (focusController) focusController.render();
 }
 
 function setViewMode(mode, { persist = true } = {}) {
@@ -201,6 +212,7 @@ function setEnergyOpen(flag) {
   energyOpen = Boolean(flag);
   if (energyOpen) {
     setSoundOpen(false);
+    setReadingOpen(false);
     closeModelPicker();
     if (comicView) comicView.setMoreOpen(false);
   }
@@ -224,6 +236,7 @@ function setSoundOpen(flag) {
   soundOpen = Boolean(flag);
   if (soundOpen) {
     setEnergyOpen(false);
+    setReadingOpen(false);
     closeModelPicker();
     if (comicView) comicView.setMoreOpen(false);
     loadVoiceStatus();
@@ -241,6 +254,40 @@ function setSoundOpen(flag) {
 
 function toggleSoundPanel() {
   setSoundOpen(!soundOpen);
+}
+
+function setReadingOpen(flag, { restoreFocus = false } = {}) {
+  const next = Boolean(flag);
+  if (next && !readingOpen) {
+    readingReturnFocus = document.activeElement;
+  }
+  readingOpen = next;
+  if (readingOpen) {
+    setEnergyOpen(false);
+    setSoundOpen(false);
+    closeModelPicker();
+    if (comicView) comicView.setMoreOpen(false);
+  }
+  const panel = el("readingPanel");
+  const btn = el("btnReading");
+  if (panel) {
+    panel.classList.toggle("open", readingOpen);
+    panel.setAttribute("aria-hidden", String(!readingOpen));
+  }
+  if (btn) {
+    btn.setAttribute("aria-expanded", String(readingOpen));
+  }
+  if (readingOpen) {
+    const closeBtn = el("btnCloseReading");
+    if (closeBtn) closeBtn.focus();
+  } else if (restoreFocus && readingReturnFocus && document.body.contains(readingReturnFocus)) {
+    try { readingReturnFocus.focus(); } catch { /* ignore */ }
+    readingReturnFocus = null;
+  }
+}
+
+function toggleReadingPanel() {
+  setReadingOpen(!readingOpen, { restoreFocus: readingOpen });
 }
 
 function closeDrawers() {
@@ -647,6 +694,7 @@ function renderUsagePanel(data) {
 
   panel.innerHTML = html || "not available";
   if (comicView) comicView.render({ forceRebuild: true });
+  if (focusController) focusController.render();
 }
 
 function playCue(name) {
@@ -719,6 +767,7 @@ function syncVoiceUI() {
     window.SplitDeckSounds.setDucked(voiceSpeaking);
   }
   if (comicView) comicView.syncVoiceSpeaking(voiceSpeaking);
+  if (focusController) focusController.syncVoiceState();
 }
 
 function setVoiceNote(msg, { once = false } = {}) {
@@ -789,6 +838,8 @@ function stopSpeaking(drained = false) {
   if (window.speechSynthesis && typeof window.speechSynthesis.cancel === "function") {
     try { window.speechSynthesis.cancel(); } catch { /* ignore */ }
   }
+  if (readAlongController) readAlongController.stop();
+  activeVoiceMsgId = null;
   voiceSpeaking = false;
   syncVoiceUI();
 }
@@ -842,7 +893,7 @@ function withoutVoiceTags(text) {
   return String(text || "").replace(/\[\s*[A-Za-z][^\[\]\r\n]*\]/g, " ").replace(/\s+/g, " ").trim();
 }
 
-async function speakWithLocalBrowserVoice(cleanedText, seq, { rate = 1.0 } = {}) {
+async function speakWithLocalBrowserVoice(cleanedText, seq, { rate = 1.0, targetEl = null } = {}) {
   cleanedText = withoutVoiceTags(cleanedText);
   if (!cleanedText) return stopSpeaking();
   if (seq !== voicePlaySeq) return;
@@ -887,14 +938,20 @@ async function speakWithLocalBrowserVoice(cleanedText, seq, { rate = 1.0 } = {})
     utt.voice = localVoice;
     utt.volume = voiceVolume;
     utt.rate = Math.max(0.5, Math.min(2.0, Number(rate) || 1.0));
+    if (readAlongController && targetEl) {
+      readAlongController.start({ container: targetEl, spoken: cleanedText });
+      readAlongController.attachUtterance(utt, utt.rate);
+    }
     utt.onend = () => {
       if (seq === voicePlaySeq) {
+        if (readAlongController) readAlongController.stop();
         voiceSpeaking = false;
         syncVoiceUI();
       }
     };
     utt.onerror = () => {
       if (seq === voicePlaySeq) {
+        if (readAlongController) readAlongController.stop();
         voiceSpeaking = false;
         syncVoiceUI();
       }
@@ -903,6 +960,7 @@ async function speakWithLocalBrowserVoice(cleanedText, seq, { rate = 1.0 } = {})
     syncVoiceUI();
     window.speechSynthesis.speak(utt);
   } catch {
+    if (readAlongController) readAlongController.stop();
     voiceSpeaking = false;
     syncVoiceUI();
   }
@@ -929,7 +987,9 @@ async function streamMp3(res, media, audio, signal) {
   const reader = res.body.getReader();
   signal.addEventListener("abort", () => reader.cancel().catch(() => {}), {once:true});
   // Playback can wait for multiple frames. Do not block the next append on play().
-  audio.play().catch(() => { if (!signal.aborted) audio.onerror(); });
+  audio.play().catch((err) => {
+    if (!signal.aborted && (!err || err.name !== "AbortError")) audio.onerror();
+  });
   while (!signal.aborted) {
     const {done, value} = await reader.read();
     if (signal.aborted) return;
@@ -942,16 +1002,76 @@ async function streamMp3(res, media, audio, signal) {
   }
 }
 
-async function speakText(rawText, { manual = false, speaker = "host", style = null } = {}) {
+function decodeBase64Bytes(b64) {
+  const bin = atob(b64);
+  const bytes = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+  return bytes;
+}
+
+async function streamNdjsonMp3(res, media, audio, signal, onAlignment) {
+  await mediaEvent(media, "sourceopen", signal);
+  const buffer = media.addSourceBuffer("audio/mpeg");
+  const reader = res.body.getReader();
+  const dec = new TextDecoder("utf-8");
+  signal.addEventListener("abort", () => reader.cancel().catch(() => {}), { once: true });
+  let started = false;
+  let rem = "";
+  const handleLine = async (line) => {
+    const trimmed = line.trim();
+    if (!trimmed) return;
+    let obj;
+    try { obj = JSON.parse(trimmed); } catch { return; }
+    if (obj.alignment && typeof onAlignment === "function") onAlignment(obj.alignment);
+    if (obj.audio_b64) {
+      const bytes = decodeBase64Bytes(obj.audio_b64);
+      if (bytes.length) {
+        if (!started) {
+          started = true;
+          audio.play().catch((err) => {
+            if (!signal.aborted && (!err || err.name !== "AbortError")) audio.onerror();
+          });
+        }
+        buffer.appendBuffer(bytes);
+        await mediaEvent(buffer, "updateend", signal);
+      }
+    }
+  };
+  while (!signal.aborted) {
+    const { done, value } = await reader.read();
+    if (signal.aborted) return;
+    if (done) {
+      rem += dec.decode();
+      if (rem.trim()) await handleLine(rem);
+      if (!signal.aborted && media.readyState === "open") media.endOfStream();
+      return;
+    }
+    rem += dec.decode(value, { stream: true });
+    let nl;
+    while ((nl = rem.indexOf("\n")) >= 0) {
+      const line = rem.slice(0, nl);
+      rem = rem.slice(nl + 1);
+      await handleLine(line);
+      if (signal.aborted) return;
+    }
+  }
+}
+
+async function speakText(rawText, { manual = false, speaker = "host", style = null, targetEl = null, msgId = null } = {}) {
   const txt = String(rawText || "").trim();
   if (!txt) return;
   const isCoach = speaker === "coach";
   // Coach always uses Coach 12. Host uses Coach 12 by default, or My voice if selected.
   const effectiveVoice = isCoach ? "coach12" : voiceChoice;
   const useHostFx = !isCoach && effectiveVoice === "my_voice";
+  const resolvedMsgId = msgId != null
+    ? String(msgId)
+    : (targetEl && targetEl.closest ? (targetEl.closest("[data-msg-id]")?.dataset.msgId || null) : null);
+  const wantTimestamps = Boolean((targetEl || resolvedMsgId) && (!readingController || readingController.isReadAlongEnabled()));
   // Never allow two voices at once!
   stopSpeaking();
   const seq = voicePlaySeq;
+  activeVoiceMsgId = resolvedMsgId;
   activeVoiceSpeaker = isCoach ? "coach" : "host";
   activeVoiceUsesHostFx = useHostFx;
   const ctrl = new AbortController();
@@ -959,9 +1079,17 @@ async function speakText(rawText, { manual = false, speaker = "host", style = nu
   voiceSpeaking = true;
   syncVoiceUI();
 
+  const resolveLiveTarget = () => {
+    if (targetEl && document.contains(targetEl)) return targetEl;
+    if (resolvedMsgId) {
+      return document.querySelector(`#messagesList [data-msg-id="${CSS.escape(resolvedMsgId)}"] .msg-body`);
+    }
+    return targetEl;
+  };
+
   const payload = isCoach
-    ? { text: txt, speaker: "coach", style: style === "big_brother" ? "big_brother" : "dry_calm", voice: "coach12" }
-    : { text: txt, speaker: "host", tone: el("voiceTone") ? el("voiceTone").value : "professional", voice: effectiveVoice };
+    ? { text: txt, speaker: "coach", style: style === "big_brother" ? "big_brother" : "dry_calm", voice: "coach12", with_timestamps: wantTimestamps }
+    : { text: txt, speaker: "host", tone: el("voiceTone") ? el("voiceTone").value : "professional", voice: effectiveVoice, with_timestamps: wantTimestamps };
 
   try {
     const res = await fetch("/api/voice/speak", {
@@ -973,19 +1101,46 @@ async function speakText(rawText, { manual = false, speaker = "host", style = nu
     if (seq !== voicePlaySeq) return;
     const ctype = (res.headers.get("Content-Type") || "").toLowerCase();
 
-    if (ctype.includes("audio/")) {
+    if (ctype.includes("audio/") || ctype.includes("application/x-ndjson")) {
+      const isNdjson = ctype.includes("application/x-ndjson");
       const spokenB64 = res.headers.get("X-Voice-Spoken-B64") || "";
       const spoken = spokenB64 ? decodeBase64Utf8(spokenB64) : "";
+      const spokenClean = withoutVoiceTags(spoken || txt);
       const used = res.headers.get("X-Voice-Chars-Used");
       const limit = res.headers.get("X-Voice-Monthly-Limit");
       if (used != null && limit != null) updateVoiceUsageDisplay(used, limit);
-      if (spoken && el("voiceWhatRead")) el("voiceWhatRead").textContent = withoutVoiceTags(spoken);
+      if (spoken && el("voiceWhatRead")) el("voiceWhatRead").textContent = spokenClean;
       setVoiceModeBadge("ElevenLabs", true);
       setVoiceNote("");
 
-      const media = res.body && window.MediaSource?.isTypeSupported("audio/mpeg") ? new MediaSource() : null;
-      const source = media || await res.blob();
-      if (seq !== voicePlaySeq) return;
+      const liveTarget = resolveLiveTarget();
+      if (readAlongController && liveTarget && spokenClean) {
+        readAlongController.start({ container: liveTarget, spoken: spokenClean });
+      }
+
+      const canMse = Boolean(res.body && window.MediaSource?.isTypeSupported("audio/mpeg"));
+      let media = canMse ? new MediaSource() : null;
+      let source = media;
+      if (!media) {
+        if (isNdjson) {
+          const rawNdjson = await res.text();
+          if (seq !== voicePlaySeq) return;
+          const parts = [];
+          for (const line of rawNdjson.split("\n")) {
+            if (!line.trim()) continue;
+            try {
+              const obj = JSON.parse(line);
+              if (obj.alignment && readAlongController) readAlongController.pushAlignment(obj.alignment);
+              if (obj.audio_b64) parts.push(decodeBase64Bytes(obj.audio_b64));
+            } catch { /* ignore */ }
+          }
+          source = new Blob(parts, { type: "audio/mpeg" });
+        } else {
+          source = await res.blob();
+          if (seq !== voicePlaySeq) return;
+        }
+      }
+
       const objUrl = URL.createObjectURL(source);
       activeVoiceUrl = objUrl;
       const audio = new Audio();
@@ -1005,6 +1160,7 @@ async function speakText(rawText, { manual = false, speaker = "host", style = nu
       }, { once: true });
       audio.onended = () => {
         if (seq !== voicePlaySeq) return;
+        if (readAlongController) readAlongController.stop();
         if (!useHostFx || !hostVoice.tailMs) return stopSpeaking();
         voiceTailTimer = setTimeout(() => {
           if (seq === voicePlaySeq) stopSpeaking(true);
@@ -1018,8 +1174,20 @@ async function speakText(rawText, { manual = false, speaker = "host", style = nu
       };
       audio.src = objUrl;
       applyVoicePlaybackRate(audio, { setDirectVolume: !useHostFx });
-      if (media) await streamMp3(res, media, audio, ctrl.signal);
-      else await audio.play();
+      if (readAlongController && (resolveLiveTarget() || readAlongController.isActive())) {
+        readAlongController.attachAudio(audio);
+      }
+      if (media) {
+        if (isNdjson) {
+          await streamNdjsonMp3(res, media, audio, ctrl.signal, (align) => {
+            if (seq === voicePlaySeq && readAlongController) readAlongController.pushAlignment(align);
+          });
+        } else {
+          await streamMp3(res, media, audio, ctrl.signal);
+        }
+      } else {
+        await audio.play();
+      }
       return;
     }
 
@@ -1036,7 +1204,7 @@ async function speakText(rawText, { manual = false, speaker = "host", style = nu
       return;
     }
     if (data.reason) setVoiceNote(data.reason, { once: !manual });
-    await speakWithLocalBrowserVoice(data.spoken_text, seq, { rate: voiceSpeed });
+    await speakWithLocalBrowserVoice(data.spoken_text, seq, { rate: voiceSpeed, targetEl: resolveLiveTarget() });
   } catch (err) {
     if (err && err.name === "AbortError") return;
     if (seq === voicePlaySeq) {
@@ -1473,7 +1641,7 @@ function createMessageElement(m) {
     playBtn.dataset.playMsg = String(m.id ?? "");
     playBtn.setAttribute("aria-label", `Read ${metaInfo.name} answer aloud`);
     playBtn.textContent = "▶ Play";
-    playBtn.onclick = () => speakText(m.content, { manual: true });
+    playBtn.onclick = () => speakText(m.content, { manual: true, targetEl: body });
     rightMeta.appendChild(playBtn);
 
     if (typeof m.id === "number" && !["error", "stopped", "thinking"].includes(m.kind || "")) {
@@ -1819,6 +1987,10 @@ function renderState(opts = {}) {
         frag.appendChild(createStoppedElement(ag));
       }
       msgList.replaceChildren(frag);
+      if (activeVoiceMsgId && readAlongController && readAlongController.isActive()) {
+        const reboundBody = msgList.querySelector(`[data-msg-id="${CSS.escape(activeVoiceMsgId)}"] .msg-body`);
+        if (reboundBody) readAlongController.rebindContainer(reboundBody);
+      }
     }
   }
 
@@ -1850,6 +2022,7 @@ function renderState(opts = {}) {
     : "Runs on subscriptions (no API bill).";
 
   if (comicView) comicView.render({ forceRebuild: true });
+  if (focusController) focusController.render();
 }
 
 async function saveRoles() {
@@ -1951,6 +2124,7 @@ async function sendLiveChat(txt, target, draft = txt, useTools = false) {
   setBusy(true, target === "all" ? "Asking Claude, Gemini & GPT..." : `${target} thinking...`);
   showRoundNotice("");
   if (comicView) comicView.startLiveTurn(target);
+  if (focusController) focusController.startLiveTurn();
 
   try {
     const res = await fetch(`/api/projects/${currentProjectId}/chat/stream`, {
@@ -2063,8 +2237,18 @@ async function sendLiveChat(txt, target, draft = txt, useTools = false) {
           msgList.appendChild(msgEl);
         }
         if (voiceEnabled && target === "all" && ev.ok && ev.message && ev.message.content) {
-          const spoken = viewMode === "comic" ? SplitDeckComic.hostPreview(ev.message.content).preview : ev.message.content;
-          speakText(spoken, { manual: false });
+          const inFocus = Boolean(focusController && focusController.isActive());
+          const spoken = (!inFocus && viewMode === "comic") ? SplitDeckComic.hostPreview(ev.message.content).preview : ev.message.content;
+          if (comicView) comicView.onLiveEvent(ev);
+          if (focusController) focusController.onLiveEvent(ev);
+          const targetEl = inFocus
+            ? el("focusBody")
+            : (viewMode === "comic"
+                ? document.querySelector('#comicGrid .comic-panel[data-seat="host"] .comic-say')
+                : (msgEl ? msgEl.querySelector(".msg-body") : null));
+          speakText(spoken, { manual: false, targetEl, msgId: ev.message.id });
+          if (forceScroll || follow) feed.scrollTop = feed.scrollHeight;
+          return;
         }
       } else if (ev.type === "done" && ev.state) {
         completed = true;
@@ -2076,6 +2260,7 @@ async function sendLiveChat(txt, target, draft = txt, useTools = false) {
       }
       if (forceScroll || follow) feed.scrollTop = feed.scrollHeight;
       if (comicView) comicView.onLiveEvent(ev);
+      if (focusController) focusController.onLiveEvent(ev);
     };
 
     while (true) {
@@ -2116,6 +2301,7 @@ async function sendLiveChat(txt, target, draft = txt, useTools = false) {
     if (view === selection) {
       setBusy(false);
       if (comicView) comicView.finishLiveTurn();
+      if (focusController) focusController.finishLiveTurn();
       renderState();
       if (notice) {
         if (!el("chatInput").value) el("chatInput").value = draft;
@@ -2149,6 +2335,9 @@ el("btnEnergy").onclick = toggleEnergy;
 el("btnCloseEnergy").onclick = () => setEnergyOpen(false);
 if (el("btnSound")) el("btnSound").onclick = toggleSoundPanel;
 if (el("btnCloseSound")) el("btnCloseSound").onclick = () => setSoundOpen(false);
+if (el("btnReading")) el("btnReading").onclick = toggleReadingPanel;
+if (el("btnCloseReading")) el("btnCloseReading").onclick = () => setReadingOpen(false, { restoreFocus: true });
+if (el("btnSoundOpenReading")) el("btnSoundOpenReading").onclick = () => setReadingOpen(true);
 if (el("btnStopSpeaking")) el("btnStopSpeaking").onclick = stopSpeaking;
 if (el("btnPanelStopSpeaking")) el("btnPanelStopSpeaking").onclick = stopSpeaking;
 if (el("chkVoiceEnabled")) {
@@ -2339,11 +2528,22 @@ el("chatForm").onsubmit = async (ev) => {
 document.addEventListener("keydown", (ev) => {
   if (comicView && comicView.handleKeydown(ev)) return;
   if (ev.key === "Escape") {
+    const anyOverlay =
+      energyOpen ||
+      soundOpen ||
+      readingOpen ||
+      el("projectsDrawer")?.classList.contains("open") ||
+      el("mapDrawer")?.classList.contains("open") ||
+      el("modelPickerPanel")?.classList.contains("open");
     stopSpeaking();
     closeDrawers();
     setEnergyOpen(false);
     setSoundOpen(false);
+    setReadingOpen(false, { restoreFocus: true });
     closeModelPicker();
+    if (!anyOverlay && focusController && focusController.isActive()) {
+      focusController.leave({ restoreFocus: true });
+    }
     return;
   }
   const tag = (ev.target && ev.target.tagName) || "";
@@ -2433,6 +2633,7 @@ if (window.SplitDeckComic && typeof window.SplitDeckComic.createComicController 
     },
     toggleEnergy: () => toggleEnergy(),
     toggleSound: () => toggleSoundPanel(),
+    toggleReading: () => toggleReadingPanel(),
     toggleControl: () => toggleMapPanel(),
     toggleCalm: () => toggleCalm(),
     triggerPlan: () => triggerPlan(),
@@ -2447,7 +2648,70 @@ if (window.SplitDeckComic && typeof window.SplitDeckComic.createComicController 
   comicView.bindControls();
 }
 
-// Boot: still images paint immediately so chat is usable before heavy animated webps download
+// Boot: apply saved Reading settings immediately, then still images so chat is usable immediately
+if (window.SplitDeckReading && typeof window.SplitDeckReading.createReadingController === "function") {
+  readingController = window.SplitDeckReading.createReadingController();
+  readingController.bindPanel();
+  readingController.onChange((st) => {
+    if (!st.readAlong && readAlongController) readAlongController.stop();
+  });
+}
+if (window.SplitDeckReadAlong && typeof window.SplitDeckReadAlong.createReadAlongController === "function") {
+  readAlongController = window.SplitDeckReadAlong.createReadAlongController({
+    isEnabled: () => !readingController || readingController.isReadAlongEnabled(),
+    isCalm: () => calmPref,
+  });
+}
+if (window.SplitDeckFocus && typeof window.SplitDeckFocus.createFocusController === "function") {
+  focusController = window.SplitDeckFocus.createFocusController({
+    getState: () => currentState,
+    isVoiceSpeaking: () => voiceSpeaking,
+    speakText: (text, opts) => speakText(text, opts),
+    stopSpeaking: () => stopSpeaking(),
+    openCoachExplain: (msg, triggerEl) => {
+      if (comicView && typeof comicView.openCoachExplainForMessage === "function") {
+        comicView.openCoachExplainForMessage(msg, triggerEl);
+      }
+    },
+    closeOverlays: () => {
+      closeDrawers();
+      setEnergyOpen(false);
+      setSoundOpen(false);
+      setReadingOpen(false);
+      closeModelPicker();
+      if (el("comicMorePanel")?.classList.contains("open")) {
+        el("btnCloseComicMore")?.click();
+      }
+    },
+    revealApproval: () => {
+      const pickApprovalTarget = () => {
+        if (viewMode === "comic") {
+          return (
+            document.querySelector("#comicNowBar [data-comic-approve]") ||
+            document.querySelector("#comicNowBar [data-missing-id] input") ||
+            document.querySelector("#comicNowBar button:not([hidden])")
+          );
+        }
+        return (
+          document.querySelector("#approvalList button:not([hidden])") ||
+          document.querySelector("#missingList input")
+        );
+      };
+      const focusNow = () => {
+        const target = pickApprovalTarget();
+        if (!target) return;
+        target.scrollIntoView({ behavior: calmPref ? "auto" : "smooth", block: "center" });
+        if (typeof target.focus === "function") target.focus();
+      };
+      focusNow();
+      requestAnimationFrame(() => {
+        const target = pickApprovalTarget();
+        if (target && document.activeElement !== target) focusNow();
+      });
+    },
+  });
+  focusController.bindControls();
+}
 setViewMode(viewMode, { persist: false });
 syncLayoutMode();
 syncMediaMotion();
