@@ -374,7 +374,10 @@
     const summary = round.speakerSummary;
     const gate = round.gateVerdict?.content?.replace(/^MERGE GATE:\s*/i, "") || "";
     const notices = round.notices.map(m => m.content).filter(Boolean);
-    const solo = seats.length === 1 && !summary && !round.speakerThinking &&
+    const refused = round.replies.some(m => m.kind === "chat" && !m.streaming &&
+      /(?:can(?:not|['’]t)|couldn['’]t|don['’]t|do not|no|without|unable to|lack)\b[^.!?\n]{0,70}\b(?:web|internet|brows(?:e|ing)|live (?:search|access|news|updates))\b|\b(?:web|internet|browsing)[^.!?\n]{0,30}\b(?:unavailable|disabled|not available)/i.test(m.content));
+    const retryQuestion = refused && round.userMessage?.content;
+    const solo = !retryQuestion && seats.length === 1 && !summary && !round.speakerThinking &&
       !round.speakerError && !gate && !notices.length;
     const panels = seats.map(seat => {
       const entries = round.replies.flatMap((msg, order) => {
@@ -432,6 +435,7 @@
     panels.push({
       seat: "host", title: summary ? "Host summary" : "Host", kind,
       messageId: typeof summary?.id === "number" ? summary.id : null,
+      retryQuestion, retryTarget: seats.length === 1 ? seats[0] : seats.length === 2 ? "both" : "all",
       summary: summary?.content, verdict, details: round.speakerError?.details,
       fullText: parts.join("\n\n"), model: summary?.model || "", strength: summary?.strength || "",
       solo: !seats.length,
@@ -908,7 +912,7 @@
       const ai = panel.seat !== "host";
       const showWhereWasI = !ai && isLastMessageOlderThan3Hours(ctx.getState()?.messages);
       const controls = JSON.stringify([
-        Boolean(refs.preview.hidden), Boolean(panel.details), panel.title, panel.kind, panel.streaming, panel.thinking, panel.isFake,
+        panel.retryQuestion, Boolean(refs.preview.hidden), Boolean(panel.details), panel.title, panel.kind, panel.streaming, panel.thinking, panel.isFake,
         panel.entries?.length, Boolean(panel.fullText), panel.needsSummariseButton,
         panel.needsSummariseButton && ctx.isBusy(), showWhereWasI,
         ai && ctx.getSeatTagMeta(panel.seat, panel), ai && ctx.getUsagePercent(panel.seat),
@@ -939,6 +943,19 @@
           if (detail) detail.open = true;
         };
         actions.appendChild(btnAll);
+      }
+
+      if (panel.retryQuestion) {
+        const retry = document.createElement("button");
+        retry.type = "button";
+        retry.className = "comic-btn";
+        retry.style.whiteSpace = "normal";
+        retry.textContent = "Search the web for this";
+        retry.onclick = event => {
+          event.stopPropagation();
+          ctx.searchAgain(refs.panel.retryQuestion, refs.panel.retryTarget);
+        };
+        actions.appendChild(retry);
       }
 
       if (panel.needsSummariseButton) {

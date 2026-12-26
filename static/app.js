@@ -2344,7 +2344,18 @@ async function runRound(path, label) {
   }
 }
 
-async function sendLiveChat(txt, target, draft = txt, useTools = false) {
+function setWeb(enabled) {
+  el("btnWeb").setAttribute("aria-pressed", String(enabled));
+  el("btnWeb").title = enabled ? "Web search on" : "Search the web";
+  if (enabled) el("chkUseTools").checked = false;
+}
+const webOn = () => el("btnWeb").getAttribute("aria-pressed") === "true";
+el("btnWeb").onclick = () => setWeb(!webOn());
+el("chkUseTools").addEventListener("change", () => {
+  if (el("chkUseTools").checked) setWeb(false);
+});
+
+async function sendLiveChat(txt, target, draft = txt, useTools = false, web = webOn()) {
   const view = selection;
   const id = currentProjectId;
   let completed = false;
@@ -2362,7 +2373,7 @@ async function sendLiveChat(txt, target, draft = txt, useTools = false) {
     const res = await fetch(`/api/projects/${currentProjectId}/chat/stream`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ text: txt, target, use_tools: Boolean(useTools) }),
+      body: JSON.stringify({ text: txt, target, use_tools: Boolean(useTools && !web), web }),
     });
 
     if (res.status === 409) {
@@ -2831,6 +2842,11 @@ if (window.SplitDeckComic && typeof window.SplitDeckComic.createComicController 
     isCalm: () => calmPref,
     shouldUseStill: () => shouldUseStill(),
     isVoiceSpeaking: () => voiceSpeaking,
+    searchAgain: (question, target) => {
+      if (busy || currentState?.active_round) return;
+      setWeb(true);
+      return sendLiveChat(question, target, question, false, true);
+    },
     getTarget: () => currentChatTarget(),
     pickTarget: (t) => pickTarget(t),
     renderSafeBody: (container, text, streaming) => renderSafeBody(container, text, streaming),
