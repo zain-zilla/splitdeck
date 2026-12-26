@@ -59,6 +59,7 @@ from app.runners import (
 from app.speaker import needs_gate_warning, needs_warning, preserve_warning, run_speaker_summary
 from app.usage import CliUsageProvider, UsageProvider, parse_claude_rate_limit_event
 from app.voice import (
+    AlignmentPrefixStripper,
     COACH_DEFAULT_STYLE,
     DEFAULT_MONTHLY_CHAR_LIMIT,
     ELEVENLABS_STABILITY_COACH,
@@ -67,7 +68,10 @@ from app.voice import (
     clean_text_for_coach,
     clean_text_for_speech,
     current_month_key,
+    extract_leading_tag_length,
     fetch_elevenlabs_stream,
+    fetch_elevenlabs_stream_with_timestamps,
+    merge_alignments,
     read_dotenv_voice_config,
 )
 
@@ -144,6 +148,7 @@ class VoiceSpeakInput(BaseModel):
     speaker: Literal["host", "coach"] = "host"
     style: Literal["big_brother", "dry_calm"] | None = None
     voice: Literal["coach12", "my_voice"] = "coach12"
+    with_timestamps: bool = False
 
 
 class VoiceSettingsUpdate(BaseModel):
@@ -186,6 +191,7 @@ def create_app(
     voice_env_path = env_path or (APP_ROOT / ".env")
     voice_cache = VoiceAudioCache(max_items=24)
     voice_lock = threading.Lock()
+    timestamps_disabled_models: set[str] = set()
     coach_lock = threading.Lock()
     coach_cancels: dict[int, set[threading.Event]] = {}
 
@@ -1206,9 +1212,32 @@ def create_app(
 
         target_voice_id = cfg.voice_id if use_my_voice else cfg.coach_voice_id
         target_stability = ELEVENLABS_STABILITY_ROBUST if use_my_voice else ELEVENLABS_STABILITY_COACH
+        tag_prefix_len = (len(tts_text) - len(display_text)) if is_coach else extract_leading_tag_length(tts_text)
         cache_key = (body.speaker, effective_voice, target_voice_id, cfg.model_id, eff_style, display_text)
-        cached_bytes = voice_cache.get(cache_key)
-        if cached_bytes is not None:
+        cached_entry = voice_cache.get_entry(cache_key)
+        if cached_entry is not None:
+            cached_bytes, cached_align = cached_entry
+            if body.with_timestamps and cached_align is not None:
+                ndjson_line = json.dumps(
+                    {
+                        "audio_b64": base64.b64encode(cached_bytes).decode("ascii"),
+                        "alignment": cached_align,
+                    },
+                    separators=(",", ":"),
+                ) + "\n"
+                return StreamingResponse(
+                    iter([ndjson_line.encode("utf-8")]),
+                    media_type="application/x-ndjson",
+                    headers={
+                        "X-Voice-Mode": "elevenlabs",
+                        "X-Voice-Cached": "1",
+                        "X-Voice-Spoken-B64": b64_spoken,
+                        "X-Voice-Chars-Used": str(used),
+                        "X-Voice-Monthly-Limit": str(limit),
+                        "X-Voice-Tag-Prefix-Len": str(tag_prefix_len),
+                        "Cache-Control": "no-store",
+                    },
+                )
             return StreamingResponse(
                 iter([cached_bytes]),
                 media_type="audio/mpeg",
@@ -1218,6 +1247,7 @@ def create_app(
                     "X-Voice-Spoken-B64": b64_spoken,
                     "X-Voice-Chars-Used": str(used),
                     "X-Voice-Monthly-Limit": str(limit),
+                    "X-Voice-Tag-Prefix-Len": str(tag_prefix_len),
                     "Cache-Control": "no-store",
                 },
             )
@@ -1237,14 +1267,33 @@ def create_app(
                         "cached": False,
                     }
                 )
-            el_res = fetch_elevenlabs_stream(
-                config=cfg,
-                text=tts_text,
-                voice_id=target_voice_id,
-                stability=target_stability,
-                opener=voice_opener,
-            )
-            if not el_res.ok or el_res.audio_chunks is None:
+
+            try_ts = body.with_timestamps and (cfg.model_id not in timestamps_disabled_models)
+            el_res = None
+            if try_ts:
+                el_res = fetch_elevenlabs_stream_with_timestamps(
+                    config=cfg,
+                    text=tts_text,
+                    voice_id=target_voice_id,
+                    stability=target_stability,
+                    opener=voice_opener,
+                )
+                if el_res.timestamps_unsupported:
+                    timestamps_disabled_models.add(cfg.model_id)
+                    # Only fall back to /stream if the /stream/with-timestamps request was rejected BEFORE producing audio!
+                    if not el_res.ok and el_res.audio_chunks is None and el_res.timed_chunks is None:
+                        el_res = None
+
+            if el_res is None:
+                el_res = fetch_elevenlabs_stream(
+                    config=cfg,
+                    text=tts_text,
+                    voice_id=target_voice_id,
+                    stability=target_stability,
+                    opener=voice_opener,
+                )
+
+            if not el_res.ok or (el_res.audio_chunks is None and el_res.timed_chunks is None):
                 return JSONResponse(
                     content={
                         "mode": "browser",
@@ -1256,6 +1305,50 @@ def create_app(
                     }
                 )
             new_used = store.add_voice_chars(month, char_cost)
+
+        if el_res.timed_chunks is not None:
+            timed_iter = el_res.timed_chunks
+            stripper = AlignmentPrefixStripper(tag_prefix_len, tts_text[:tag_prefix_len])
+            model_for_ts = cfg.model_id
+
+            def _stream_ndjson_and_cache():
+                collected_audio: list[bytes] = []
+                collected_align: list[dict[str, list[Any]]] = []
+                saw_raw_align = False
+                for raw_chunk, raw_align in timed_iter:
+                    if raw_align:
+                        saw_raw_align = True
+                    clean_align = stripper.process(raw_align)
+                    if raw_chunk:
+                        collected_audio.append(raw_chunk)
+                    if clean_align:
+                        collected_align.append(clean_align)
+                    if raw_chunk or clean_align:
+                        payload: dict[str, Any] = {}
+                        if raw_chunk:
+                            payload["audio_b64"] = base64.b64encode(raw_chunk).decode("ascii")
+                        if clean_align:
+                            payload["alignment"] = clean_align
+                        yield (json.dumps(payload, separators=(",", ":")) + "\n").encode("utf-8")
+                if not saw_raw_align:
+                    with voice_lock:
+                        timestamps_disabled_models.add(model_for_ts)
+                if collected_audio:
+                    voice_cache.put(cache_key, b"".join(collected_audio), merge_alignments(collected_align))
+
+            return StreamingResponse(
+                _stream_ndjson_and_cache(),
+                media_type="application/x-ndjson",
+                headers={
+                    "X-Voice-Mode": "elevenlabs",
+                    "X-Voice-Cached": "0",
+                    "X-Voice-Spoken-B64": b64_spoken,
+                    "X-Voice-Chars-Used": str(new_used),
+                    "X-Voice-Monthly-Limit": str(limit),
+                    "X-Voice-Tag-Prefix-Len": str(tag_prefix_len),
+                    "Cache-Control": "no-store",
+                },
+            )
 
         chunks_iter = el_res.audio_chunks
 
@@ -1278,6 +1371,7 @@ def create_app(
                 "X-Voice-Spoken-B64": b64_spoken,
                 "X-Voice-Chars-Used": str(new_used),
                 "X-Voice-Monthly-Limit": str(limit),
+                "X-Voice-Tag-Prefix-Len": str(tag_prefix_len),
                 "Cache-Control": "no-store",
             },
         )

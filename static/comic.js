@@ -1002,7 +1002,7 @@
         btnPlay.setAttribute("aria-label", `Play ${panel.title} answer aloud`);
         btnPlay.onclick = (ev) => {
           ev.stopPropagation();
-          ctx.speakText(refs.panel.summary ? refs.preview.preview : refs.panel.fullText, { manual: true });
+          ctx.speakText(refs.panel.summary ? refs.preview.preview : refs.panel.fullText, { manual: true, targetEl: refs.say });
         };
         btnPlay.textContent = "▶";
         btnPlay.classList.add("comic-panel-play");
@@ -1251,7 +1251,7 @@
       button.className = "comic-btn " + (speaking ? "danger-solid" : "secondary");
       button.textContent = speaking ? "Stop speaking" : "\u25b6 Play";
       button.onclick = speaking ? () => ctx.stopSpeaking() : () =>
-        ctx.speakText(state.coach.text, { manual: true, speaker: "coach", style: state.coach.style });
+        ctx.speakText(state.coach.text, { manual: true, speaker: "coach", style: state.coach.style, targetEl: $("comicCoachText") });
     }
 
     async function startCoachExplain(panel, { level = "normal" } = {}) {
@@ -1302,7 +1302,7 @@
       state.coach.error = "";
       renderCoachOverlay();
       if (typeof ctx.shouldCoachAutoSpeak === "function" && ctx.shouldCoachAutoSpeak()) {
-        ctx.speakText(state.coach.text, { manual: false, speaker: "coach", style });
+        ctx.speakText(state.coach.text, { manual: false, speaker: "coach", style, targetEl: $("comicCoachText") });
       }
     }
 
@@ -1371,7 +1371,7 @@
       state.coach.error = "";
       renderCoachOverlay();
       if (typeof ctx.shouldCoachAutoSpeak === "function" && ctx.shouldCoachAutoSpeak()) {
-        ctx.speakText(state.coach.text, { manual: false, speaker: "coach", style });
+        ctx.speakText(state.coach.text, { manual: false, speaker: "coach", style, targetEl: $("comicCoachText") });
       }
     }
 
@@ -1502,7 +1502,7 @@
         btnPlay.className = "comic-btn";
         btnPlay.id = "btnReaderPlay";
         btnPlay.textContent = "▶ Play";
-        btnPlay.onclick = () => ctx.speakText(state.readerPanel.fullText, { manual: true });
+        btnPlay.onclick = () => ctx.speakText(state.readerPanel.fullText, { manual: true, targetEl: $("comicReaderBody") });
         navEl.appendChild(btnPlay);
       }
 

@@ -166,6 +166,21 @@ body.view-comic #btnReading { display: none !important; }
   border-color: var(--comic-hot);
 }
 
+/* Read along sentence highlight (soft mint background + slightly bolder text; instant in Calm mode) */
+.read-along-sent {
+  border-radius: 6px;
+  transition: background-color 140ms ease;
+}
+.read-along-sent.is-spoken {
+  background-color: var(--read-hl-bg, rgba(111, 227, 174, 0.34));
+  font-weight: 700;
+  box-decoration-break: clone;
+  -webkit-box-decoration-break: clone;
+}
+body.calm .read-along-sent {
+  transition: none !important;
+}
+
 @keyframes comicPanelIn {
   from { transform: translateY(8px); }
   to { transform: translateY(0); }

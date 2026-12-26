@@ -252,32 +252,105 @@ class VoiceAudioCache:
     def __init__(self, max_items: int = 24) -> None:
         self.max_items = max(1, int(max_items))
         self._lock = threading.Lock()
-        self._items: OrderedDict[tuple[str, ...], bytes] = OrderedDict()
+        self._items: OrderedDict[tuple[str, ...], tuple[bytes, dict[str, Any] | None]] = OrderedDict()
 
     def get(self, key: tuple[str, ...]) -> bytes | None:
+        entry = self.get_entry(key)
+        return entry[0] if entry is not None else None
+
+    def get_entry(self, key: tuple[str, ...]) -> tuple[bytes, dict[str, Any] | None] | None:
         with self._lock:
             val = self._items.get(key)
             if val is not None:
                 self._items.move_to_end(key)
             return val
 
-    def put(self, key: tuple[str, ...], data: bytes) -> None:
+    def put(self, key: tuple[str, ...], data: bytes, alignment: dict[str, Any] | None = None) -> None:
         if not data:
             return
         with self._lock:
-            self._items[key] = data
+            self._items[key] = (data, alignment)
             self._items.move_to_end(key)
             while len(self._items) > self.max_items:
                 self._items.popitem(last=False)
+
+
+class AlignmentPrefixStripper:
+    """
+    Incrementally strips any leading hidden style-tag prefix
+    (e.g. `[calm] ` or `[calm, dry, amused] `) from ElevenLabs character alignment chunks.
+    If ElevenLabs already omitted the tag from `alignment.characters`, strips nothing.
+    """
+
+    def __init__(self, prefix_len: int = 0, expected_prefix: str = "") -> None:
+        self.expected_prefix = expected_prefix or ""
+        self.remaining = max(0, int(prefix_len)) if not self.expected_prefix else len(self.expected_prefix)
+        self._checked = False
+
+    def process(self, alignment: dict[str, Any] | None) -> dict[str, list[Any]] | None:
+        if not isinstance(alignment, dict):
+            return None
+        chars = alignment.get("characters")
+        starts = alignment.get("character_start_times_seconds")
+        ends = alignment.get("character_end_times_seconds")
+        if not isinstance(chars, list) or not isinstance(starts, list) or not isinstance(ends, list):
+            return None
+        n = min(len(chars), len(starts), len(ends))
+        if n == 0:
+            return None
+        if not self._checked and self.remaining > 0:
+            self._checked = True
+            first_ch = str(chars[0])
+            if self.expected_prefix and first_ch != self.expected_prefix[0]:
+                # ElevenLabs already omitted the hidden style tag from alignment.
+                self.remaining = 0
+            elif not self.expected_prefix and first_ch != "[":
+                self.remaining = 0
+        skip = min(self.remaining, n)
+        self.remaining -= skip
+        if skip >= n:
+            return None
+        return {
+            "characters": [str(c) for c in chars[skip:n]],
+            "character_start_times_seconds": [float(t) for t in starts[skip:n]],
+            "character_end_times_seconds": [float(t) for t in ends[skip:n]],
+        }
+
+
+def merge_alignments(chunks: list[dict[str, list[Any]]]) -> dict[str, list[Any]] | None:
+    chars: list[str] = []
+    starts: list[float] = []
+    ends: list[float] = []
+    for c in chunks:
+        if not c:
+            continue
+        chars.extend(c.get("characters") or [])
+        starts.extend(c.get("character_start_times_seconds") or [])
+        ends.extend(c.get("character_end_times_seconds") or [])
+    if not chars:
+        return None
+    return {
+        "characters": chars,
+        "character_start_times_seconds": starts,
+        "character_end_times_seconds": ends,
+    }
+
+
+def extract_leading_tag_length(tts_text: str) -> int:
+    """Returns the length of any leading `[tag] ` prefix sent to ElevenLabs."""
+    m = re.match(r"^(?:\[\s*[A-Za-z][^\[\]\r\n]*\]\s*)+", tts_text or "")
+    return m.end() if m else 0
 
 
 @dataclass
 class ElevenLabsResult:
     ok: bool
     audio_chunks: Iterator[bytes] | None = None
+    timed_chunks: Iterator[tuple[bytes, dict[str, Any] | None]] | None = None
     audio_bytes: bytes | None = None
     error: str = ""
     status_code: int = 0
+    timestamps_unsupported: bool = False
 
 
 def build_elevenlabs_request(
@@ -287,9 +360,11 @@ def build_elevenlabs_request(
     model_id: str,
     text: str,
     stability: float = ELEVENLABS_STABILITY_ROBUST,
+    with_timestamps: bool = False,
 ) -> urllib.request.Request:
     safe_voice = urllib.parse.quote(voice_id.strip(), safe="")
-    url = f"https://api.elevenlabs.io/v1/text-to-speech/{safe_voice}/stream?output_format={ELEVENLABS_OUTPUT_FORMAT}"
+    suffix = "stream/with-timestamps" if with_timestamps else "stream"
+    url = f"https://api.elevenlabs.io/v1/text-to-speech/{safe_voice}/{suffix}?output_format={ELEVENLABS_OUTPUT_FORMAT}"
     payload = {
         "text": text,
         "model_id": model_id or DEFAULT_ELEVENLABS_MODEL_ID,
@@ -305,7 +380,7 @@ def build_elevenlabs_request(
         method="POST",
         headers={
             "xi-api-key": api_key,
-            "Accept": "audio/mpeg",
+            "Accept": "application/json" if with_timestamps else "audio/mpeg",
             "Content-Type": "application/json",
         },
     )
@@ -406,3 +481,188 @@ def fetch_elevenlabs_stream(
                 pass
 
     return ElevenLabsResult(ok=True, audio_chunks=_iter_chunks(), status_code=200)
+
+
+def fetch_elevenlabs_stream_with_timestamps(
+    *,
+    config: VoiceConfig,
+    text: str,
+    voice_id: str | None = None,
+    stability: float = ELEVENLABS_STABILITY_ROBUST,
+    timeout_sec: float = 25.0,
+    opener: Callable[..., Any] | None = None,
+) -> ElevenLabsResult:
+    """
+    Calls ElevenLabs `/stream/with-timestamps` (NDJSON chunks with `audio_base64` + `alignment`).
+    - If rejected with 400/404/422/501 before generating audio, flags `timestamps_unsupported=True`
+      so the caller can fall back to `/stream` once and remember for this session.
+    - If HTTP 200 returns raw non-JSON audio bytes (e.g. a server/mock without JSON timestamps),
+      streams those exact bytes as `audio_chunks` with `timestamps_unsupported=True` and ZERO double-call.
+    """
+    import base64
+
+    req = build_elevenlabs_request(
+        api_key=config.api_key,
+        voice_id=voice_id or config.voice_id,
+        model_id=config.model_id,
+        text=text,
+        stability=stability,
+        with_timestamps=True,
+    )
+    open_fn = opener or urllib.request.urlopen
+    try:
+        resp = open_fn(req, timeout=timeout_sec)
+    except urllib.error.HTTPError as exc:
+        code = int(getattr(exc, "code", 0) or 0)
+        if code in (400, 404, 422, 501):
+            return ElevenLabsResult(
+                ok=False,
+                status_code=code,
+                timestamps_unsupported=True,
+                error=f"Timestamps endpoint unsupported (HTTP {code}).",
+            )
+        if code in (401, 403):
+            return ElevenLabsResult(
+                ok=False,
+                status_code=code,
+                error="ElevenLabs rejected the API key or voice access. Check .env and try again.",
+            )
+        if code == 429:
+            return ElevenLabsResult(
+                ok=False,
+                status_code=code,
+                error="ElevenLabs rate limit or credits reached. Using free test voice.",
+            )
+        return ElevenLabsResult(
+            ok=False,
+            status_code=code,
+            error=sanitize_voice_error(f"ElevenLabs error (HTTP {code}). Using free test voice.", config.api_key),
+        )
+    except urllib.error.URLError:
+        return ElevenLabsResult(
+            ok=False,
+            status_code=0,
+            error="Could not reach ElevenLabs (network error). Using free test voice.",
+        )
+    except TimeoutError:
+        return ElevenLabsResult(
+            ok=False,
+            status_code=0,
+            error="ElevenLabs timed out. Using free test voice.",
+        )
+    except Exception as exc:
+        return ElevenLabsResult(
+            ok=False,
+            status_code=0,
+            error=sanitize_voice_error(f"ElevenLabs failed: {exc}", config.api_key),
+        )
+
+    read_fn = getattr(resp, "read1", resp.read)
+    try:
+        first_raw = read_fn(16384)
+    except Exception as exc:
+        try:
+            resp.close()
+        except Exception:
+            pass
+        return ElevenLabsResult(
+            ok=False,
+            status_code=0,
+            error=sanitize_voice_error(f"ElevenLabs failed: {exc}", config.api_key),
+        )
+
+    if not first_raw:
+        try:
+            resp.close()
+        except Exception:
+            pass
+        return ElevenLabsResult(ok=False, status_code=0, timestamps_unsupported=True, error="Empty timestamps response.")
+
+    # Detect raw MP3 / non-JSON response on 200: stream those exact bytes without calling ElevenLabs twice!
+    trimmed_head = first_raw.lstrip()
+    if not trimmed_head.startswith(b"{"):
+        def _iter_raw_fallback() -> Iterator[bytes]:
+            try:
+                yield first_raw
+                while True:
+                    chunk = read_fn(16384)
+                    if not chunk:
+                        break
+                    yield chunk
+            finally:
+                try:
+                    resp.close()
+                except Exception:
+                    pass
+
+        return ElevenLabsResult(
+            ok=True,
+            audio_chunks=_iter_raw_fallback(),
+            status_code=200,
+            timestamps_unsupported=True,
+        )
+
+    def _parse_json_obj(obj: Any) -> tuple[bytes, dict[str, Any] | None] | None:
+        if not isinstance(obj, dict):
+            return None
+        b64 = obj.get("audio_base64")
+        raw_audio = b""
+        if isinstance(b64, str) and b64:
+            try:
+                raw_audio = base64.b64decode(b64)
+            except Exception:
+                raw_audio = b""
+        align = obj.get("alignment") or obj.get("normalized_alignment")
+        if not isinstance(align, dict):
+            align = None
+        if not raw_audio and align is None:
+            return None
+        return raw_audio, align
+
+    def _iter_timed() -> Iterator[tuple[bytes, dict[str, Any] | None]]:
+        buf = ""
+        decoder = json.JSONDecoder()
+        try:
+            pending: bytes | None = first_raw
+            while True:
+                if pending is not None:
+                    chunk_bytes = pending
+                    pending = None
+                else:
+                    chunk_bytes = read_fn(16384)
+                if not chunk_bytes:
+                    break
+                buf += chunk_bytes.decode("utf-8", errors="replace")
+                while buf:
+                    stripped = buf.lstrip()
+                    if not stripped:
+                        buf = ""
+                        break
+                    try:
+                        obj, idx = decoder.raw_decode(stripped)
+                    except json.JSONDecodeError:
+                        # Incomplete JSON object — wait for next chunk
+                        buf = stripped
+                        break
+                    buf = stripped[idx:]
+                    parsed = _parse_json_obj(obj)
+                    if parsed is not None:
+                        yield parsed
+            # Flush any remaining complete object at EOF
+            rem = buf.strip()
+            while rem:
+                try:
+                    obj, idx = decoder.raw_decode(rem)
+                except json.JSONDecodeError:
+                    break
+                rem = rem[idx:].lstrip()
+                parsed = _parse_json_obj(obj)
+                if parsed is not None:
+                    yield parsed
+        finally:
+            try:
+                resp.close()
+            except Exception:
+                pass
+
+    return ElevenLabsResult(ok=True, timed_chunks=_iter_timed(), status_code=200)
