@@ -329,3 +329,73 @@ def test_selected_web_files_only(tmp_path):
             assert {"read_file(*)","write_file(*)","command(*)","mcp(*)","read_url(*)","execute_url(*)"} <= set(rules["deny"])
         else:
             assert {"web_search=disabled","read-only","--ephemeral","shell_tool","unified_exec"} <= set(cmd)
+
+
+def test_use_with_my_files_requires_file_name_and_lists_12_newest_safe_files(tmp_path):
+    import os
+    from app.chat_files import has_file_reference, list_recent_text_files
+
+    folder = tmp_path / "proj"
+    folder.mkdir()
+    # Create 15 text files with ascending mtimes + .env + secret file
+    for i in range(15):
+        p = folder / f"note_{i:02d}.txt"
+        p.write_text(f"body {i}", encoding="utf-8")
+        ts = 1_700_000_000 + i * 60
+        os.utime(p, (ts, ts))
+    (folder / ".env").write_text("API_KEY=secret\n", encoding="utf-8")
+    (folder / "credentials.md").write_text("password=secret\n", encoding="utf-8")
+    (folder / "photo.png").write_bytes(b"\x89PNG\r\n")
+
+    recent = list_recent_text_files(folder, limit=12)
+    assert len(recent) == 12
+    assert recent[0] == "note_14.txt" and recent[-1] == "note_03.txt"
+    assert ".env" not in recent and "credentials.md" not in recent and "photo.png" not in recent
+    assert has_file_reference("Check note_14.txt") is True
+    assert has_file_reference("Compare this with my project") is False
+
+    calls = []
+
+    class Adapter:
+        name = "claude"
+        is_fake = False
+
+        def send(self, **req):
+            calls.append(req)
+            return AdapterResult(ok=True, text="Checked.", model="test")
+
+    db = Database(tmp_path / "pick.db")
+    pid = db.create_project("FilesProj", str(folder), [], "Brief")["id"]
+    src = db.add_message(pid, "gpt", "2026-12-26: News. https://example.org", kind="web")
+    runner = CliAgentRunner(registry=AdapterRegistry(adapters={"claude": Adapter()}))
+    client = TestClient(create_app(db=db, runner=runner))
+
+    # Endpoint reports has_file=False and newest 12 safe text files
+    r_info = client.get(f"/api/projects/{pid}/text-files", params={"q": "Compare this with my project"})
+    assert r_info.status_code == 200
+    info = r_info.json()
+    assert info["has_file"] is False
+    assert info["files"][0] == "note_14.txt" and len(info["files"]) == 12
+    assert ".env" not in info["files"]
+
+    # Calling chat with web_answer_id and NO file name MUST NOT call AI and returns exact prompt + files
+    r_miss = client.post(
+        f"/api/projects/{pid}/chat",
+        json={"text": "Compare this with my project", "target": "claude", "use_tools": True, "web_answer_id": src["id"]},
+    )
+    assert r_miss.status_code == 400
+    body = r_miss.json()
+    assert body["needs_file"] is True
+    assert body["detail"] == "Which file? Type its name or tap one."
+    assert body["files"][0] == "note_14.txt" and len(body["files"]) == 12
+    assert len(calls) == 0
+
+    # Including a filename proceeds normally and shares the file
+    r_ok = client.post(
+        f"/api/projects/{pid}/chat",
+        json={"text": "Compare with note_14.txt", "target": "claude", "use_tools": True, "web_answer_id": src["id"]},
+    )
+    assert r_ok.status_code == 200
+    assert r_ok.json()["ok"] is True
+    assert len(calls) == 1 and "body 14" in calls[0]["prompt"]
+

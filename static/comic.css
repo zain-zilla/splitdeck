@@ -159,6 +159,31 @@ body[data-paper="dark"] {
   text-underline-offset: 2px;
 }
 
+.file-pick-title {
+  font-weight: 700;
+  margin-bottom: 6px;
+}
+.file-pick-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.file-pick-chip {
+  min-height: 44px;
+  min-width: 44px;
+  padding: 0 12px;
+  border-radius: var(--comic-btn-radius);
+  border: 1.5px solid var(--comic-btn-sec-border);
+  background: var(--comic-btn-sec-bg);
+  color: var(--comic-btn-sec-ink);
+  font-family: var(--comic-mono-font);
+  font-size: 13px;
+  font-weight: 600;
+  display: inline-flex;
+  align-items: center;
+  cursor: pointer;
+}
+
 /* Reading Settings Panel Controls */
 body.view-comic #btnReading { display: none !important; }
 .read-presets {

@@ -23,7 +23,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict, Field
 
 from app.adapters import AdapterResult, check_adapter_guards, get_gpt_mode, work_cancel
-from app.chat_files import collect_files
+from app.chat_files import collect_files, has_file_reference, list_recent_text_files
 from app.chat_sessions import ChatSessionPool
 from app.coach import build_coach_explain_prompt, build_where_was_i_prompt, run_coach_call
 from app.code_room import inject_code_token_meta, register_code_room_routes
@@ -2034,12 +2034,32 @@ def create_app(
                         return WEB_LABEL + "\n" + answer["content"][:1200] + "\n"
         raise HTTPException(400, "Select a sourced answer in this project and turn Web off.")
 
+    # --- Project text files helper for "Use files" / "Use with my files" ---
+    @app.get("/api/projects/{project_id}/text-files")
+    def get_project_text_files(project_id: int, q: str = "") -> dict[str, Any]:
+        proj = require_project(project_id)
+        return {
+            "ok": True,
+            "has_file": has_file_reference(q),
+            "files": list_recent_text_files(Path(proj["folder"]), limit=12),
+        }
+
     # --- Live Streaming Chat (NDJSON) — detached worker thread finishes and saves even if window closes ---
     @app.post("/api/projects/{project_id}/chat/stream")
-    def post_chat_stream(project_id: int, body: ChatInput) -> StreamingResponse:
+    def post_chat_stream(project_id: int, body: ChatInput):
         proj = require_project(project_id)
         target, clean_text = _resolve_and_remember_chat_target(proj, body.text, body.target)
         excerpt = selected_web_answer(project_id, body)
+        if excerpt and not has_file_reference(clean_text):
+            return JSONResponse(
+                status_code=400,
+                content={
+                    "ok": False,
+                    "needs_file": True,
+                    "detail": "Which file? Type its name or tap one.",
+                    "files": list_recent_text_files(Path(proj["folder"]), limit=12),
+                },
+            )
         web = body.web
         use_tools = body.use_tools and not web
 
@@ -2229,10 +2249,20 @@ def create_app(
 
     # --- Direct Chat / Parallel (Quick mode default = last chosen AI, starts at GPT; @all / @both / @note supported) ---
     @app.post("/api/projects/{project_id}/chat")
-    def post_chat(project_id: int, body: ChatInput) -> dict[str, Any]:
+    def post_chat(project_id: int, body: ChatInput):
         proj = require_project(project_id)
         target, clean_text = _resolve_and_remember_chat_target(proj, body.text, body.target)
         excerpt = selected_web_answer(project_id, body)
+        if excerpt and not has_file_reference(clean_text):
+            return JSONResponse(
+                status_code=400,
+                content={
+                    "ok": False,
+                    "needs_file": True,
+                    "detail": "Which file? Type its name or tap one.",
+                    "files": list_recent_text_files(Path(proj["folder"]), limit=12),
+                },
+            )
         web = body.web
         use_tools = body.use_tools and not web
         wait_list = list(VALID_AGENTS) if target == "all" else (["claude", "gemini"] if target == "both" else [target])

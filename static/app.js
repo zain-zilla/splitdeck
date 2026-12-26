@@ -345,11 +345,43 @@ function showRoundNotice(message) {
   const box = el("roundNotice");
   if (!message) {
     box.style.display = "none";
-    box.textContent = "";
+    box.replaceChildren();
     return;
   }
   box.style.display = "block";
   box.textContent = message;
+}
+
+function showFilePickerNotice(files) {
+  const box = el("roundNotice");
+  if (!box) return;
+  box.replaceChildren();
+  const title = document.createElement("div");
+  title.className = "file-pick-title";
+  title.textContent = "Which file? Type its name or tap one.";
+  box.appendChild(title);
+  const list = Array.isArray(files) ? files.slice(0, 12) : [];
+  if (list.length) {
+    const wrap = document.createElement("div");
+    wrap.className = "file-pick-list";
+    for (const fname of list) {
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "file-pick-chip";
+      btn.textContent = fname;
+      btn.onclick = () => {
+        const input = el("chatInput");
+        const formatted = /\s/.test(fname) ? `"${fname}"` : fname;
+        const cur = (input.value || "").trim();
+        input.value = cur ? `${cur} ${formatted}` : formatted;
+        showRoundNotice("");
+        input.focus();
+      };
+      wrap.appendChild(btn);
+    }
+    box.appendChild(wrap);
+  }
+  box.style.display = "block";
 }
 
 async function api(path, opts = {}) {
@@ -2835,6 +2867,22 @@ el("newForm").onsubmit = async (ev) => {
   await selectProject(proj.id);
 };
 
+function hasFileRefInText(message) {
+  const s = String(message || "");
+  if (/\b(?:search|find|look for)(?: for)?\s+"[^"\n]{2,100}"/i.test(s)) return true;
+  const tokRe = /"([^"\n]+)"|'([^'\n]+)'|`([^`\n]+)`|([^\s,;]+)/g;
+  let m;
+  while ((m = tokRe.exec(s)) !== null) {
+    let name = m[1] || m[2] || m[3] || m[4] || "";
+    if (!m[1] && !m[2] && !m[3]) {
+      name = name.replace(/[.?!]+$/, "").replace(/^[()]+|[()]+$/g, "");
+    }
+    if (name.includes("://") || name.toLowerCase().startsWith("www.")) continue;
+    if (/\.[a-zA-Z_][a-zA-Z0-9_+-]*$/.test(name)) return true;
+  }
+  return false;
+}
+
 el("chatForm").onsubmit = async (ev) => {
   ev.preventDefault();
   stopSpeaking();
@@ -2854,9 +2902,23 @@ el("chatForm").onsubmit = async (ev) => {
     return showRoundNotice("A round is already running for this project. Wait for it to finish before sending again.");
   }
 
-  el("chatInput").value = "";
   const target = el("chatTarget").value;
   const useTools = Boolean(el("chkUseTools") && el("chkUseTools").checked);
+  if (useTools && !webOn() && target !== "note" && !hasFileRefInText(txt)) {
+    try {
+      const checkRes = await fetch(`/api/projects/${currentProjectId}/text-files?q=${encodeURIComponent(txt)}`, { cache: "no-store" });
+      if (checkRes.ok) {
+        const info = await checkRes.json();
+        showFilePickerNotice((info && info.files) || []);
+        return;
+      }
+    } catch {
+      /* fall through */
+    }
+    showFilePickerNotice([]);
+    return;
+  }
+  el("chatInput").value = "";
   await sendLiveChat(txt, target, draft, useTools);
 };
 
