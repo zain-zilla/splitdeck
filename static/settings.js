@@ -10,6 +10,7 @@
   "use strict";
 
   const STORAGE_SECTION = "splitdeck.settings.section";
+  const STORAGE_HOST = "splitdeck.host";
 
   const ICONS = {
     look: '<path d="M12 3a9 9 0 1 0 0 18c2 0 1-3 3-3h3a3 3 0 0 0 3-3A9 9 0 0 0 12 3Z"/><circle cx="8" cy="10" r="1"/><circle cx="13" cy="7.5" r="1"/>',
@@ -50,6 +51,31 @@
     }
   }
 
+  function hasOpenProject() {
+    try {
+      // Classic global `let currentProjectId` from app.js when loaded in browser.
+      // eslint-disable-next-line no-undef
+      if (typeof currentProjectId !== "undefined") return Boolean(currentProjectId);
+    } catch {
+      /* ignore */
+    }
+    if (typeof document === "undefined") return false;
+    const badge = document.getElementById("stageBadge");
+    if (badge && badge.textContent && badge.textContent.trim().toLowerCase() !== "no project") {
+      return true;
+    }
+    const roles = document.getElementById("rolesBar");
+    if (roles && roles.style.display && roles.style.display !== "none") {
+      return true;
+    }
+    return false;
+  }
+
+  function dispatchRealEvent(el, type) {
+    if (!el) return;
+    el.dispatchEvent(new Event(type, { bubbles: true }));
+  }
+
   function createSettingsController() {
     const saved = readStore(STORAGE_SECTION, "look");
     const state = {
@@ -58,6 +84,8 @@
       section: VALID_SECTIONS.has(saved) ? saved : "look",
       returnFocusEl: null,
       nodes: {},
+      cleanups: [],
+      syncFns: [],
     };
 
     const $ = (id) => document.getElementById(id);
@@ -69,6 +97,7 @@
           if (v === undefined || v === null) continue;
           if (k === "className") node.className = String(v);
           else if (k === "hidden") node.hidden = Boolean(v);
+          else if (k === "disabled") node.disabled = Boolean(v);
           else node.setAttribute(k, String(v));
         }
       }
@@ -78,29 +107,728 @@
       return node;
     }
 
-    function closeUnderlyingOverlaysQuietly() {
-      // Close menus/panels without touching voice playback, running rounds, or chatInput.
-      const more = $("comicMorePanel");
-      if (more && more.classList.contains("open")) {
-        const closeMore = $("btnCloseComicMore");
-        if (closeMore) closeMore.click();
+    function clearSectionBindings() {
+      while (state.cleanups.length) {
+        const fn = state.cleanups.pop();
+        try { fn(); } catch { /* ignore */ }
       }
-      const layout = $("layout");
-      if (layout && (layout.classList.contains("map-drawer-open") || layout.classList.contains("projects-drawer-open"))) {
-        const closeMap = $("btnCloseMap");
-        if (closeMap) closeMap.click();
+      state.syncFns.length = 0;
+    }
+
+    function on(target, event, handler, opts) {
+      if (!target || typeof target.addEventListener !== "function") return;
+      target.addEventListener(event, handler, opts);
+      state.cleanups.push(() => target.removeEventListener(event, handler, opts));
+    }
+
+    function observe(target, options, handler) {
+      if (!target || typeof MutationObserver === "undefined") return;
+      const mo = new MutationObserver(handler);
+      mo.observe(target, options);
+      state.cleanups.push(() => mo.disconnect());
+    }
+
+    let syncQueued = false;
+    function syncAll() {
+      for (const fn of state.syncFns) {
+        try { fn(); } catch { /* ignore */ }
       }
-      for (const [panelId, closeId] of [
-        ["energyPanel", "btnCloseEnergy"],
-        ["soundPanel", "btnCloseSound"],
-        ["readingPanel", "btnCloseReading"],
-      ]) {
-        const p = $(panelId);
-        if (p && p.classList.contains("open")) {
-          const btn = $(closeId);
-          if (btn) btn.click();
+    }
+
+    function scheduleSync() {
+      if (syncQueued) return;
+      syncQueued = true;
+      Promise.resolve().then(() => {
+        syncQueued = false;
+        if (state.open) syncAll();
+      });
+    }
+
+    function registerSync(fn) {
+      state.syncFns.push(fn);
+      try { fn(); } catch { /* ignore */ }
+    }
+
+    function makeRow(title, desc, controlEl, { rowId = null, controlKey = null } = {}) {
+      const row = makeNode("div", {
+        className: "st-row",
+        ...(rowId ? { id: rowId } : {}),
+        ...(controlKey ? { "data-settings-row": controlKey } : {}),
+      });
+      const textWrap = makeNode("div", { className: "st-row-text" });
+      textWrap.append(makeNode("b", null, title));
+      const descSpan = makeNode("span", null, desc || "");
+      if (!desc) descSpan.hidden = true;
+      textWrap.append(descSpan);
+      row.append(textWrap);
+      if (controlEl) row.append(controlEl);
+      row._descSpan = descSpan;
+      row._baseDesc = desc || "";
+      return row;
+    }
+
+    function setRowProjectLock(row, locked, controlEl) {
+      row.classList.toggle("is-locked", locked);
+      if (controlEl) {
+        if ("disabled" in controlEl) controlEl.disabled = locked;
+        controlEl.setAttribute("aria-disabled", String(locked));
+      }
+      if (row._descSpan) {
+        if (locked) {
+          row._descSpan.textContent = "Open a project first";
+          row._descSpan.hidden = false;
+        } else {
+          row._descSpan.textContent = row._baseDesc;
+          row._descSpan.hidden = !row._baseDesc;
         }
       }
+    }
+
+    // -----------------------------------------------------------------------
+    // One-Truth Binding Primitives (read real control, write & emit real event,
+    // follow external changes, hide row cleanly if real control is missing)
+    // -----------------------------------------------------------------------
+
+    function buildCheckboxSwitchRow({
+      realId,
+      title,
+      desc = "",
+      ariaLabel = title,
+      invert = false,
+      needsProject = false,
+      watchIds = [],
+      getDesc = null,
+    }) {
+      const real = $(realId);
+      if (!real) return null;
+
+      const sw = makeNode("button", {
+        type: "button",
+        className: "st-sw",
+        role: "switch",
+        "aria-checked": "false",
+        "aria-label": ariaLabel,
+        "data-mirror-for": realId,
+      });
+      const row = makeRow(title, desc, sw, { controlKey: realId });
+
+      const sync = () => {
+        const currentReal = $(realId);
+        if (!currentReal) return;
+        const checked = Boolean(currentReal.checked);
+        const uiVal = invert ? !checked : checked;
+        sw.setAttribute("aria-checked", String(uiVal));
+        const projectBlocked = needsProject && !hasOpenProject();
+        if (projectBlocked) {
+          setRowProjectLock(row, true, sw);
+        } else {
+          setRowProjectLock(row, false, sw);
+          const isDisabled = Boolean(currentReal.disabled);
+          sw.disabled = isDisabled;
+          sw.setAttribute("aria-disabled", String(isDisabled));
+          row.classList.toggle("is-locked", isDisabled);
+          if (typeof getDesc === "function" && row._descSpan) {
+            const dyn = getDesc(currentReal);
+            row._descSpan.textContent = dyn || "";
+            row._descSpan.hidden = !dyn;
+          }
+        }
+      };
+
+      sw.addEventListener("click", () => {
+        const currentReal = $(realId);
+        if (!currentReal || sw.disabled || currentReal.disabled) return;
+        if (needsProject && !hasOpenProject()) return;
+        const curUi = sw.getAttribute("aria-checked") === "true";
+        const nextUi = !curUi;
+        currentReal.checked = invert ? !nextUi : nextUi;
+        dispatchRealEvent(currentReal, "change");
+        scheduleSync();
+      });
+
+      on(real, "change", scheduleSync);
+      on(real, "input", scheduleSync);
+      observe(real, { attributes: true, attributeFilter: ["disabled", "checked"] }, scheduleSync);
+      for (const wid of watchIds) {
+        const w = $(wid);
+        if (!w) continue;
+        on(w, "change", scheduleSync);
+        on(w, "click", scheduleSync);
+        observe(w, { attributes: true, attributeFilter: ["aria-pressed", "disabled", "checked"] }, scheduleSync);
+      }
+
+      registerSync(sync);
+      return row;
+    }
+
+    function buildSelectRow({
+      realId,
+      title,
+      desc = "",
+      ariaLabel = title,
+      asButtons = false,
+    }) {
+      const real = $(realId);
+      if (!real) return null;
+
+      if (asButtons) {
+        const grp = makeNode("div", {
+          className: "st-group",
+          role: "group",
+          "aria-label": ariaLabel,
+          "data-mirror-for": realId,
+        });
+        const row = makeRow(title, desc, grp, { controlKey: realId });
+
+        const renderOptions = () => {
+          const currentReal = $(realId);
+          if (!currentReal) return;
+          const opts = Array.from(currentReal.options || []);
+          grp.replaceChildren();
+          for (const opt of opts) {
+            const active = currentReal.value === opt.value;
+            const b = makeNode(
+              "button",
+              {
+                type: "button",
+                className: active ? "on" : "",
+                "aria-pressed": String(active),
+                "data-opt-value": opt.value,
+                disabled: Boolean(currentReal.disabled),
+              },
+              opt.textContent
+            );
+            b.addEventListener("click", () => {
+              const target = $(realId);
+              if (!target || target.disabled) return;
+              target.value = opt.value;
+              dispatchRealEvent(target, "change");
+              scheduleSync();
+            });
+            grp.append(b);
+          }
+        };
+
+        on(real, "change", scheduleSync);
+        observe(real, { childList: true, subtree: true, attributes: true }, scheduleSync);
+        registerSync(renderOptions);
+        return row;
+      }
+
+      const sel = makeNode("select", {
+        "aria-label": ariaLabel,
+        "data-mirror-for": realId,
+      });
+      const row = makeRow(title, desc, sel, { controlKey: realId });
+
+      const sync = () => {
+        const currentReal = $(realId);
+        if (!currentReal) return;
+        const realOpts = Array.from(currentReal.options || []);
+        const same =
+          sel.options.length === realOpts.length &&
+          realOpts.every((o, i) => sel.options[i].value === o.value && sel.options[i].textContent === o.textContent);
+        if (!same) {
+          sel.replaceChildren();
+          for (const opt of realOpts) {
+            sel.append(makeNode("option", { value: opt.value }, opt.textContent));
+          }
+        }
+        sel.value = currentReal.value;
+        sel.disabled = Boolean(currentReal.disabled);
+      };
+
+      sel.addEventListener("change", () => {
+        const currentReal = $(realId);
+        if (!currentReal || currentReal.disabled) return;
+        currentReal.value = sel.value;
+        dispatchRealEvent(currentReal, "change");
+        scheduleSync();
+      });
+
+      on(real, "change", scheduleSync);
+      observe(real, { childList: true, subtree: true, attributes: true }, scheduleSync);
+      registerSync(sync);
+      return row;
+    }
+
+    function buildRangeRow({
+      realId,
+      title,
+      desc = "",
+      ariaLabel = title,
+      formatValue = null,
+    }) {
+      const real = $(realId);
+      if (!real) return null;
+
+      const wrap = makeNode("div", { className: "st-range-wrap" });
+      const rng = makeNode("input", {
+        type: "range",
+        min: real.min || "0",
+        max: real.max || "1",
+        step: real.step || "0.05",
+        "aria-label": ariaLabel,
+        "data-mirror-for": realId,
+      });
+      const valSpan = makeNode("span", { className: "st-range-val" }, "");
+      wrap.append(rng, valSpan);
+      const row = makeRow(title, desc, wrap, { controlKey: realId });
+
+      const sync = () => {
+        const currentReal = $(realId);
+        if (!currentReal) return;
+        if (currentReal.min !== "") rng.min = currentReal.min;
+        if (currentReal.max !== "") rng.max = currentReal.max;
+        if (currentReal.step !== "") rng.step = currentReal.step;
+        rng.value = currentReal.value;
+        rng.disabled = Boolean(currentReal.disabled);
+        valSpan.textContent = typeof formatValue === "function" ? formatValue(currentReal.value) : String(currentReal.value);
+      };
+
+      const push = (evType) => {
+        const currentReal = $(realId);
+        if (!currentReal || currentReal.disabled) return;
+        currentReal.value = rng.value;
+        dispatchRealEvent(currentReal, evType);
+        valSpan.textContent = typeof formatValue === "function" ? formatValue(currentReal.value) : String(currentReal.value);
+        scheduleSync();
+      };
+
+      rng.addEventListener("input", () => push("input"));
+      rng.addEventListener("change", () => push("change"));
+
+      on(real, "input", scheduleSync);
+      on(real, "change", scheduleSync);
+      observe(real, { attributes: true, attributeFilter: ["disabled", "min", "max", "step"] }, scheduleSync);
+      registerSync(sync);
+      return row;
+    }
+
+    function buildToggleButtonSwitchRow({
+      realId,
+      title,
+      desc = "",
+      ariaLabel = title,
+      readChecked,
+      extraObserveBody = false,
+    }) {
+      const real = $(realId);
+      if (!real) return null;
+
+      const sw = makeNode("button", {
+        type: "button",
+        className: "st-sw",
+        role: "switch",
+        "aria-checked": "false",
+        "aria-label": ariaLabel,
+        "data-mirror-for": realId,
+      });
+      const row = makeRow(title, desc, sw, { controlKey: realId });
+
+      const sync = () => {
+        const currentReal = $(realId);
+        if (!currentReal) return;
+        const onNow = Boolean(readChecked(currentReal));
+        sw.setAttribute("aria-checked", String(onNow));
+        sw.disabled = Boolean(currentReal.disabled);
+      };
+
+      sw.addEventListener("click", () => {
+        const currentReal = $(realId);
+        if (!currentReal || currentReal.disabled) return;
+        currentReal.click();
+        scheduleSync();
+      });
+
+      on(real, "click", scheduleSync);
+      observe(real, { attributes: true, attributeFilter: ["aria-pressed", "class", "disabled"] }, scheduleSync);
+      if (extraObserveBody && document.body) {
+        observe(document.body, { attributes: true, attributeFilter: ["class"] }, scheduleSync);
+      }
+      registerSync(sync);
+      return row;
+    }
+
+    function buildReadingButtonGroupRow({ attr, title, desc = "", ariaLabel = title }) {
+      const panel = $("readingPanel");
+      if (!panel) return null;
+      const realBtns = Array.from(panel.querySelectorAll(`[data-${attr}]`));
+      if (!realBtns.length) return null;
+
+      const grp = makeNode("div", {
+        className: "st-group",
+        role: "group",
+        "aria-label": ariaLabel,
+        "data-mirror-for": `data-${attr}`,
+      });
+      const row = makeRow(title, desc, grp, { controlKey: `data-${attr}` });
+
+      const proxyBtns = realBtns.map((realBtn) => {
+        const val = realBtn.getAttribute(`data-${attr}`);
+        const b = makeNode(
+          "button",
+          {
+            type: "button",
+            "data-read-mirror-attr": attr,
+            "data-read-mirror-val": val,
+            "aria-pressed": "false",
+          },
+          realBtn.textContent.trim()
+        );
+        b.addEventListener("click", () => {
+          const target = panel.querySelector(`[data-${attr}="${val}"]`);
+          if (target) target.click();
+          scheduleSync();
+        });
+        grp.append(b);
+        return { btn: b, val };
+      });
+
+      const sync = () => {
+        for (const item of proxyBtns) {
+          const target = panel.querySelector(`[data-${attr}="${item.val}"]`);
+          const active = Boolean(
+            target && (target.classList.contains("active") || target.getAttribute("aria-pressed") === "true")
+          );
+          item.btn.classList.toggle("on", active);
+          item.btn.setAttribute("aria-pressed", String(active));
+        }
+      };
+
+      observe(panel, { subtree: true, attributes: true, attributeFilter: ["class", "aria-pressed"] }, scheduleSync);
+      registerSync(sync);
+      return row;
+    }
+
+    // -----------------------------------------------------------------------
+    // Section Renderers (Step 2 base wiring; expanded fully in Steps 3 & 4)
+    // -----------------------------------------------------------------------
+
+    function renderLookSection(main) {
+      // 1. Punk or Alien (#deckLook)
+      const deckLook = $("deckLook");
+      if (deckLook) {
+        const pics = makeNode("div", {
+          className: "st-pics",
+          role: "group",
+          "aria-label": "Look",
+          "data-mirror-for": "deckLook",
+        });
+        const choices = [
+          { value: "punk", label: "Punk", img: "/static/look/punk_host.webp" },
+          { value: "alien", label: "Alien", img: "/static/look/alien_host.webp" },
+        ];
+        const btns = choices.map((c) => {
+          const b = makeNode("button", {
+            type: "button",
+            "data-look-choice": c.value,
+            "aria-pressed": "false",
+          });
+          const img = makeNode("span", { className: "st-pic-img", "aria-hidden": "true" });
+          img.style.setProperty("--p", `url("${c.img}")`);
+          const lbl = makeNode("span", null, c.label);
+          b.append(img, lbl);
+          b.addEventListener("click", () => {
+            const real = $("deckLook");
+            if (!real) return;
+            real.value = c.value;
+            dispatchRealEvent(real, "change");
+            scheduleSync();
+          });
+          pics.append(b);
+          return { value: c.value, btn: b };
+        });
+
+        const syncLook = () => {
+          const real = $("deckLook");
+          const cur = real ? real.value : document.body.classList.contains("comic-theme-punk") ? "punk" : "alien";
+          for (const item of btns) {
+            const active = item.value === cur;
+            item.btn.classList.toggle("on", active);
+            item.btn.setAttribute("aria-pressed", String(active));
+          }
+        };
+        on(deckLook, "change", scheduleSync);
+        observe(document.body, { attributes: true, attributeFilter: ["class"] }, scheduleSync);
+        registerSync(syncLook);
+        main.append(pics);
+      }
+
+      // 2. Host: Hood or Robot (splitdeck.host, #comicMoreSwapHost)
+      const swapHostBtn = $("comicMoreSwapHost");
+      if (swapHostBtn) {
+        const grp = makeNode("div", {
+          className: "st-group",
+          role: "group",
+          "aria-label": "Host",
+          "data-mirror-for": "comicMoreSwapHost",
+        });
+        const btnHood = makeNode("button", { type: "button", "data-host-choice": "hood", "aria-pressed": "false" }, "Hood");
+        const btnMask = makeNode("button", { type: "button", "data-host-choice": "mask", "aria-pressed": "false" }, "Robot");
+        grp.append(btnHood, btnMask);
+
+        const currentHost = () => {
+          const maskImg = $("hostMask");
+          if (maskImg) return maskImg.classList.contains("hidden-host") ? "hood" : "mask";
+          return readStore(STORAGE_HOST, "hood") === "mask" ? "mask" : "hood";
+        };
+        const chooseHost = (want) => {
+          if (currentHost() !== want) {
+            const real = $("comicMoreSwapHost");
+            if (real) real.click();
+          }
+          scheduleSync();
+        };
+        btnHood.addEventListener("click", () => chooseHost("hood"));
+        btnMask.addEventListener("click", () => chooseHost("mask"));
+
+        const syncHost = () => {
+          const cur = currentHost();
+          btnHood.classList.toggle("on", cur === "hood");
+          btnHood.setAttribute("aria-pressed", String(cur === "hood"));
+          btnMask.classList.toggle("on", cur === "mask");
+          btnMask.setAttribute("aria-pressed", String(cur === "mask"));
+        };
+        on(swapHostBtn, "click", scheduleSync);
+        if ($("btnSwapHost")) on($("btnSwapHost"), "click", scheduleSync);
+        if ($("btnHostStage")) on($("btnHostStage"), "click", scheduleSync);
+        if ($("hostMask")) observe($("hostMask"), { attributes: true, attributeFilter: ["class"] }, scheduleSync);
+        registerSync(syncHost);
+        main.append(makeRow("Host", "Who talks to you", grp, { controlKey: "comicMoreSwapHost" }));
+      }
+
+      // 3. Conversation: Comic or List (#btnViewComic, #btnViewList)
+      const btnComic = $("btnViewComic");
+      const btnList = $("btnViewList");
+      if (btnComic && btnList) {
+        const grp = makeNode("div", {
+          className: "st-group",
+          role: "group",
+          "aria-label": "Conversation",
+          "data-mirror-for": "btnViewComic",
+        });
+        const cBtn = makeNode("button", { type: "button", "data-view-choice": "comic", "aria-pressed": "false" }, "Comic");
+        const lBtn = makeNode("button", { type: "button", "data-view-choice": "list", "aria-pressed": "false" }, "List");
+        grp.append(cBtn, lBtn);
+
+        cBtn.addEventListener("click", () => {
+          const r = $("btnViewComic");
+          if (r) r.click();
+          scheduleSync();
+        });
+        lBtn.addEventListener("click", () => {
+          const r = $("btnViewList");
+          if (r) r.click();
+          scheduleSync();
+        });
+
+        const syncView = () => {
+          const isList = document.body.classList.contains("view-list");
+          cBtn.classList.toggle("on", !isList);
+          cBtn.setAttribute("aria-pressed", String(!isList));
+          lBtn.classList.toggle("on", isList);
+          lBtn.setAttribute("aria-pressed", String(isList));
+        };
+        on(btnComic, "click", scheduleSync);
+        on(btnList, "click", scheduleSync);
+        observe(document.body, { attributes: true, attributeFilter: ["class"] }, scheduleSync);
+        registerSync(syncView);
+        main.append(makeRow("Conversation", "How answers are shown", grp, { controlKey: "btnViewComic" }));
+      }
+
+      // 4. Calm (#btnCalm)
+      const calmRow = buildToggleButtonSwitchRow({
+        realId: "btnCalm",
+        title: "Calm",
+        desc: "Nothing moves",
+        ariaLabel: "Calm",
+        readChecked: (real) => real.getAttribute("aria-pressed") === "true",
+        extraObserveBody: true,
+      });
+      if (calmRow) main.append(calmRow);
+    }
+
+    function renderVoiceSection(main) {
+      const rows = [
+        buildCheckboxSwitchRow({
+          realId: "chkVoiceEnabled",
+          title: "Host speaks",
+          desc: "Reads the short answer to you",
+        }),
+        buildSelectRow({
+          realId: "voiceChoice",
+          title: "Voice",
+        }),
+        buildSelectRow({
+          realId: "voiceTone",
+          title: "Tone",
+        }),
+        buildRangeRow({
+          realId: "voiceSpeed",
+          title: "Speed",
+          formatValue: (v) => `${Number(v || 1.1).toFixed(2).replace(/0$/, "")}x`,
+        }),
+        buildRangeRow({
+          realId: "voiceVolume",
+          title: "Loudness",
+          formatValue: (v) => `${Math.round(Number(v || 0) * 100)}%`,
+        }),
+        buildCheckboxSwitchRow({
+          realId: "hostCharacter",
+          title: "Speak as the host",
+          desc: "Only for My voice.",
+          watchIds: ["voiceChoice"],
+          getDesc: () => {
+            const hint = $("hostCharacterHint");
+            return hint ? hint.textContent.trim() : "Only for My voice.";
+          },
+        }),
+        buildSelectRow({
+          realId: "coachStyle",
+          title: "Coach style",
+          desc: "How the coach talks",
+          asButtons: true,
+        }),
+        buildCheckboxSwitchRow({
+          realId: "chkCoachAutoSpeak",
+          title: "Coach speaks by itself",
+          desc: "Reads coach help after you press",
+        }),
+        buildCheckboxSwitchRow({
+          realId: "chkSoundsEnabled",
+          title: "Small sounds",
+          desc: "When something is sent or done",
+        }),
+        buildRangeRow({
+          realId: "soundsVolume",
+          title: "Small sounds loudness",
+          formatValue: (v) => `${Math.round(Number(v || 0) * 100)}%`,
+        }),
+      ];
+      for (const r of rows) {
+        if (r) main.append(r);
+      }
+
+      // Monthly voice limit (#voiceLimitInput, #btnSaveVoiceLimit)
+      const limitInput = $("voiceLimitInput");
+      const saveBtn = $("btnSaveVoiceLimit");
+      if (limitInput && saveBtn) {
+        const form = makeNode("div", { className: "st-inline-form" });
+        const inp = makeNode("input", {
+          type: "number",
+          min: limitInput.min || "0",
+          max: limitInput.max || "5000000",
+          step: limitInput.step || "1000",
+          "aria-label": "Monthly voice limit",
+          "data-mirror-for": "voiceLimitInput",
+        });
+        const btn = makeNode("button", { type: "button", "data-mirror-for": "btnSaveVoiceLimit" }, "Save");
+        form.append(inp, btn);
+
+        const row = makeRow("Monthly voice limit", "", form, { controlKey: "voiceLimitInput" });
+
+        const syncLimit = () => {
+          const curInp = $("voiceLimitInput");
+          if (curInp && document.activeElement !== inp) {
+            inp.value = curInp.value;
+          }
+          const usageEl = $("voiceUsageText");
+          const usedText = usageEl ? usageEl.textContent.trim() : "";
+          row._descSpan.textContent = usedText ? `Used so far: ${usedText}` : "";
+          row._descSpan.hidden = !usedText;
+        };
+
+        btn.addEventListener("click", () => {
+          const curInp = $("voiceLimitInput");
+          const curBtn = $("btnSaveVoiceLimit");
+          if (!curInp || !curBtn) return;
+          curInp.value = inp.value;
+          dispatchRealEvent(curInp, "input");
+          dispatchRealEvent(curInp, "change");
+          curBtn.click();
+          scheduleSync();
+        });
+
+        on(limitInput, "input", scheduleSync);
+        on(limitInput, "change", scheduleSync);
+        if ($("voiceUsageText")) {
+          observe($("voiceUsageText"), { childList: true, characterData: true, subtree: true }, scheduleSync);
+        }
+        registerSync(syncLimit);
+        main.append(row);
+      }
+    }
+
+    function renderReadingSection(main) {
+      const groups = [
+        ["read-preset", "Quick choice"],
+        ["read-font", "Letters"],
+        ["read-size", "Size"],
+        ["read-leading", "Line space"],
+        ["read-tracking", "Letter space"],
+        ["read-measure", "Line length"],
+        ["read-paper", "Paper"],
+      ];
+      for (const [attr, title] of groups) {
+        const row = buildReadingButtonGroupRow({ attr, title });
+        if (row) main.append(row);
+      }
+      const readAlongRow = buildCheckboxSwitchRow({
+        realId: "chkReadAlong",
+        title: "Read along",
+        desc: "Marks the word that is spoken",
+      });
+      if (readAlongRow) main.append(readAlongRow);
+
+      const resetBtn = $("btnReadingReset");
+      if (resetBtn) {
+        const b = makeNode("button", { type: "button", "data-mirror-for": "btnReadingReset" }, "Back to normal");
+        b.addEventListener("click", () => {
+          const cur = $("btnReadingReset");
+          if (cur) cur.click();
+          scheduleSync();
+        });
+        main.append(makeRow("Back to normal", "Returns reading choices to default", b, { controlKey: "btnReadingReset" }));
+      }
+    }
+
+    function renderWebSection(main) {
+      // #toolsMaster and #trustSearch are being added by Codex: omitted cleanly when absent!
+      const masterRow = buildCheckboxSwitchRow({
+        realId: "toolsMaster",
+        title: "Use tools",
+        desc: "One switch for files and web",
+        watchIds: ["comicMoreUseTools", "comicMoreWeb", "chkUseTools", "btnWeb"],
+      });
+      if (masterRow) main.append(masterRow);
+
+      const filesRow = buildCheckboxSwitchRow({
+        realId: "comicMoreUseTools",
+        title: "Files",
+        desc: "AIs may read the files of this project",
+        needsProject: true,
+        watchIds: ["chkUseTools", "comicMoreWeb", "btnWeb", "toolsMaster"],
+      });
+      if (filesRow) main.append(filesRow);
+
+      const webRow = buildCheckboxSwitchRow({
+        realId: "comicMoreWeb",
+        title: "Web",
+        desc: "AIs may search the web",
+        watchIds: ["btnWeb", "chkUseTools", "comicMoreUseTools", "toolsMaster"],
+      });
+      if (webRow) main.append(webRow);
+
+      const askRow = buildCheckboxSwitchRow({
+        realId: "trustSearch",
+        title: "Ask before a search",
+        desc: "Shows you the search question first",
+        invert: true,
+      });
+      if (askRow) main.append(askRow);
+
+      main.append(makeRow("Always on", "No AI ever gets your files and the web at the same time.", null));
     }
 
     function renderNav() {
@@ -125,13 +853,18 @@
     }
 
     function renderSectionBody(key) {
+      clearSectionBindings();
       const main = state.nodes.main;
       if (!main) return;
       const meta = SECTIONS.find((s) => s.key === key) || SECTIONS[0];
       main.style.setProperty("--c", meta.color);
       main.replaceChildren();
-      const heading = makeNode("h2", { className: "st-h2", id: "settingsSectionTitle" }, meta.label);
-      main.append(heading);
+      main.append(makeNode("h2", { className: "st-h2", id: "settingsSectionTitle" }, meta.label));
+
+      if (key === "look") renderLookSection(main);
+      else if (key === "voice") renderVoiceSection(main);
+      else if (key === "read") renderReadingSection(main);
+      else if (key === "web") renderWebSection(main);
     }
 
     function selectSection(key, { enterNarrow = false, persist = true } = {}) {
@@ -140,10 +873,8 @@
       if (persist) writeStore(STORAGE_SECTION, next);
       renderNav();
       renderSectionBody(next);
-      if (state.nodes.root) {
-        if (enterNarrow) {
-          state.nodes.root.classList.add("in-section");
-        }
+      if (state.nodes.root && enterNarrow) {
+        state.nodes.root.classList.add("in-section");
       }
       if (state.nodes.main) {
         state.nodes.main.scrollTop = 0;
@@ -163,11 +894,34 @@
       }
     }
 
+    function closeUnderlyingOverlaysQuietly() {
+      const more = $("comicMorePanel");
+      if (more && more.classList.contains("open")) {
+        const closeMore = $("btnCloseComicMore");
+        if (closeMore) closeMore.click();
+      }
+      const layout = $("layout");
+      if (layout && (layout.classList.contains("map-drawer-open") || layout.classList.contains("projects-drawer-open"))) {
+        const closeMap = $("btnCloseMap");
+        if (closeMap) closeMap.click();
+      }
+      for (const [panelId, closeId] of [
+        ["energyPanel", "btnCloseEnergy"],
+        ["soundPanel", "btnCloseSound"],
+        ["readingPanel", "btnCloseReading"],
+      ]) {
+        const p = $(panelId);
+        if (p && p.classList.contains("open")) {
+          const btn = $(closeId);
+          if (btn) btn.click();
+        }
+      }
+    }
+
     function buildShell() {
       if (state.built) return;
       state.built = true;
 
-      // 1. Settings trigger button in List header
       const headerActions = document.querySelector(".deck-header .header-actions");
       if (headerActions && !$("btnSettings")) {
         const btnHeader = makeNode(
@@ -189,7 +943,6 @@
         state.nodes.btnHeader = btnHeader;
       }
 
-      // 2. Settings trigger button as FIRST button in Comic "More" panel
       const moreGrid = document.querySelector("#comicMorePanel .comic-more-grid");
       if (moreGrid && !$("comicMoreSettings")) {
         const btnMoreSettings = makeNode(
@@ -208,7 +961,6 @@
         state.nodes.btnMoreSettings = btnMoreSettings;
       }
 
-      // 3. Full-page Settings overlay
       const rootEl = makeNode("section", {
         id: "settingsView",
         className: "settings-view",
@@ -249,8 +1001,6 @@
       state.nodes.nav = nav;
       state.nodes.main = main;
 
-      // Capture-phase keydown so Escape closes Settings WITHOUT triggering app.js stopSpeaking(),
-      // and global shortcuts like 'f' or arrow keys do not leak behind Settings.
       document.addEventListener(
         "keydown",
         (ev) => {
@@ -291,7 +1041,6 @@
       state.open = true;
 
       if (state.nodes.root) {
-        // Below 700px always start on the section list (Back hidden); from 700px list & section sit side by side.
         state.nodes.root.classList.remove("in-section");
         state.nodes.root.setAttribute("aria-hidden", "false");
       }
@@ -313,6 +1062,7 @@
     function close({ restoreFocus = true } = {}) {
       if (!state.open) return;
       state.open = false;
+      clearSectionBindings();
       const picker = $("modelPickerPanel");
       if (picker && picker.classList.contains("open")) {
         const closePicker = $("btnCloseModelPicker");
@@ -339,6 +1089,7 @@
       close,
       selectSection,
       backToList,
+      syncAll,
       isOpen: () => state.open,
       getSection: () => state.section,
       SECTIONS,
@@ -367,6 +1118,7 @@
     SECTIONS,
     ICONS,
     STORAGE_SECTION,
+    hasOpenProject,
     createSettingsController,
     getController: () => defaultController,
     init,
