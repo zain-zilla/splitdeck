@@ -138,17 +138,28 @@
   function hostPreview(summary, verdict = "") {
     const {text, removedBlock} = stripCodeAndTables(summary);
     const legacy = text.match(/\bwhat you need to do\b\s*:?\s*(.+)$/i);
-    const talk = legacy?.[1] || text;
-    const prefix = verdict && !talk.startsWith(verdict + ".") ? verdict + ". " : "";
+    // A restored warning is a verdict, not one of the team's two opening sentences.
+    const warning = /\bNOT\s+SAFE\b/i;
+    const unsafe = warning.test(summary);
+    const talk = (legacy?.[1] || text).replace(/^NOT SAFE\.\s*/i, "");
     const ends = sentenceEnds(talk, Infinity);
     if (ends.at(-1) !== talk.length) ends.push(talk.length);
     const sentences = ends.map((end, i) => talk.slice(ends[i-1] || 0, end).trim());
     const last = sentences.pop();
     const intro = sentences.slice(0, 2).join(" ");
-    const budget = 220 - prefix.length;
-    const space = budget - last.length - 1;
-    const start = intro && space > 12 ? makeShortPreview(intro, space).preview : "";
-    const preview = prefix + (start ? start + " " : "") + (last.length > budget ? makeShortPreview(last, budget).preview : last);
+    function fit(prefix) {
+      const budget = 220 - prefix.length;
+      const space = budget - last.length - 1;
+      const start = intro && space > 12 ? makeShortPreview(intro, space).preview : "";
+      const action = last.length > budget ? makeShortPreview(last, budget).preview : last;
+      return (prefix + (start ? start + " " : "") + action).trim();
+    }
+    let prefix = verdict ? verdict + ". " : "";
+    let preview = fit(prefix);
+    if (unsafe && !warning.test(preview)) {
+      prefix += "NOT SAFE. ";
+      preview = fit(prefix);
+    }
     const lead = prefix.trim() || preview.slice(0, sentenceEnds(preview)[0] || 0);
     return {preview, lead, rest:preview.slice(lead.length).trim(), truncated:removedBlock || !!legacy ||
       preview !== prefix + text};

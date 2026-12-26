@@ -531,6 +531,10 @@ function checkFixes() {
       comicView.closeReader();
       check("2b", plain(spoken.pop()) === expected && plain(spoken.pop()) === expected, "speech " + verdict);
     }
+    show(msg("claude","speaker_summary","We have a plan. GPT will test it. The build is NOT SAFE. Please wait."));
+    const warning = panel("host").querySelector(".comic-say").innerText;
+    panel("host").querySelector("[data-comic-play]").click();
+    check("warning", warning.startsWith("NOT SAFE.") && spoken.pop() === warning, "middle verdict survives shortening");
     const summary = "We agreed to test. Gemini will check the mix. Claude will compare levels. Please approve the test.";
     show(msg("system","gate_verdict","MERGE GATE: NOT SAFE"), msg("claude","speaker_summary",summary));
     const bubble = panel("host").querySelector(".comic-say");

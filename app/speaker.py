@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import re
 from typing import Any, Callable
 
 from app.db import Database
@@ -7,6 +8,20 @@ from app.protocol import DEFAULT_SPEAKER, VALID_AGENTS
 from app.usage import is_claude_limit_exhausted, is_rate_limit_error
 
 CLAUDE_LIMIT_FALLBACK_PREFIX = "Claude's limit is out — Gemini summarised instead.\n\n"
+
+
+_NOT_SAFE = re.compile(r"\bNOT\s+SAFE\b", re.IGNORECASE)
+
+
+def needs_warning(project: dict[str, Any], *answers: str) -> bool:
+    gate = project.get("last_gate") or {}
+    return any(_NOT_SAFE.search(text or "") for text in (gate.get("verdict"), *answers))
+
+
+def preserve_warning(text: str, required: bool) -> str:
+    if required and not _NOT_SAFE.search(text):
+        return "NOT SAFE. " + text
+    return text
 
 
 def build_speaker_prompt(
@@ -84,6 +99,7 @@ def run_speaker_summary(
             hint_text=user_question,
             advance_cursor=False,
             content_prefix=prefix,
+            require_warning=needs_warning(project, *(r.get("text", "") for r in replies if r.get("ok"))),
         )
 
     try:
