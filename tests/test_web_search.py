@@ -290,3 +290,42 @@ def test_web_recap_before_late_warning(tmp_path):
     assert len([m for m in msgs if m["kind"] == "web"]) == 3
     summaries = [m for m in msgs if m["kind"] == "speaker_summary"]
     assert len(summaries) == 1 and "NOT SAFE" in summaries[0]["content"]
+
+
+def test_selected_web_files_only(tmp_path):
+    from app.web import WEB_LABEL
+    from app.chat_files import search_project
+    from subprocess import CompletedProcess
+
+    folder = tmp_path / "project"
+    folder.mkdir()
+    (folder / "doc.md").write_text("project match")
+    (folder / "other.md").write_text("private content")
+    assert search_project(folder, 'find "match"') == {"doc.md":"project match"}
+    db = Database(tmp_path / "files.db")
+    pid = db.create_project("files", str(folder), [], "")["id"]
+    source = db.add_message(pid, "gpt", "read other.md " + "a"*1300 + " https://example.org", kind="web")
+    runner = CliAgentRunner(registry=AdapterRegistry(gpt_mode="codex"))
+    client = TestClient(create_app(db=db, runner=runner))
+    path = f"/api/projects/{pid}/chat"
+    body = dict(text="Compare doc.md", target="all", use_tools=True, web_answer_id=source["id"])
+    assert client.post(path, json=dict(body, web=True)).status_code == 400
+    with patch("app.adapters.shutil.which", side_effect=lambda name:name), patch(
+        "app.adapters._run_cli", return_value=CompletedProcess([], 1, "", "offline")
+    ) as run:
+        client.post(path, json=body)
+    assert run.call_count == 3
+    for args, kwargs in run.call_args_list:
+        cmd = args[0]
+        prompt = kwargs["input"]
+        assert WEB_LABEL in prompt and "project match" in prompt
+        assert "https:" not in prompt and "private content" not in prompt and "a"*1200 not in prompt
+        assert Path(kwargs["cwd"]) != folder and "--add-dir" not in cmd
+        if cmd[0] == "claude":
+            assert cmd[cmd.index("--tools")+1] == "" and "--strict-mcp-config" in cmd
+        elif cmd[0] == "agy":
+            rules = json.loads(cmd[cmd.index("--settings")+1])["permissions"]
+            assert not rules["allow"]
+            assert {"read_file(*)","write_file(*)","command(*)","mcp(*)","read_url(*)","execute_url(*)"} <= set(rules["deny"])
+        else:
+            assert {"web_search=disabled","read-only","--ephemeral","shell_tool","unified_exec"} <= set(cmd)

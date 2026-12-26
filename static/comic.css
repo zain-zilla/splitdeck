@@ -2169,3 +2169,21 @@ body.focus-mode *::after {
   color: var(--comic-paper-ink);
   text-decoration: underline;
 }
+
+#withAnswer:not([hidden]) {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding-inline: 12px;
+  font-size: 15px;
+}
+#withAnswer button, .web-sources button {
+  min-height: 44px;
+  min-width: 44px;
+  color: var(--comic-paper-ink);
+  background: var(--comic-paper);
+  border: 1px solid currentColor;
+  border-radius: 6px;
+  font: inherit;
+  cursor: pointer;
+}

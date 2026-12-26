@@ -884,6 +884,18 @@ async function main() {
         click(panel("gpt").querySelector("[data-comic-play]"));
       } finally { speakText = saved; }
       if (!spoken.includes("Apollo") || /https?:|nasa\.gov/i.test(spoken)) issues.push("voice read URLs");
+      const attach = panel("gpt").querySelector(".web-sources button");
+      click(attach);
+      const label = el("withAnswer");
+      if (!label.checkVisibility() || !label.innerText.includes("With the web answer from GPT") ||
+          webOn() || !el("chkUseTools").checked) issues.push("attach web answer");
+      click(label.querySelector("button"));
+      if (label.checkVisibility() || el("chkUseTools").checked) issues.push("remove web answer");
+      click(attach);
+      el("chatInput").value = "Compare with readme.md";
+      click(el("btnSend"));
+      while (busy && performance.now() < until) await delay(30);
+      if (label.checkVisibility() || el("chkUseTools").checked) issues.push("one use only");
       return issues;
     }));
     await captureShot("web-" + width + "x" + height + ".png");

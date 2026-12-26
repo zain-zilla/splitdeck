@@ -923,7 +923,7 @@
         if (panel.summary && stripCodeAndTables(panel.fullText).text !== preview.preview) preview.truncated = true;
         if (refs.preview?.preview !== preview.preview) setSayContent(say, preview);
         refs.bubble.querySelector(".web-sources")?.remove();
-        SplitDeckFormat.appendSources(refs.bubble, panel.sources, panel.totalMs);
+        SplitDeckFormat.appendSources(refs.bubble, panel.sources, panel.totalMs, panel.messageId, panel.seat);
         if (panel.sources) refs.bubble.append(actions);
         refs.preview = preview;
       }
@@ -1415,6 +1415,7 @@
       const panel = {
         seat,
         messageId: msg.id,
+        sources: msg.sources, totalMs: msg.total_ms,
         title: msg.kind === "speaker_summary" ? "Host summary" : (SEAT_NAMES[seat] || seat),
         kind: msg.kind || "chat",
         fullText: String(msg.content || ""),
@@ -1486,7 +1487,7 @@
           const top = same ? bodyEl.scrollTop : 0;
           ctx.renderSafeBody(bodyEl, panel.fullText, panel.streaming);
           SplitDeckFormat.appendDetails(bodyEl, panel.details);
-          SplitDeckFormat.appendSources(bodyEl, panel.sources, panel.totalMs);
+          SplitDeckFormat.appendSources(bodyEl, panel.sources, panel.totalMs, panel.messageId, panel.seat);
           bodyEl.scrollTop = top;
         }
       }
