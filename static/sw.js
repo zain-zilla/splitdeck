@@ -1,4 +1,4 @@
-const CACHE_NAME = "splitdeck-shell-reading-v1";
+const CACHE_NAME = "splitdeck-shell-reading-v2";
 
 self.addEventListener("install", (event) => {
   self.skipWaiting();

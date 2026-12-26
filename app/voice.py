@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import codecs
 from collections import OrderedDict
 from dataclasses import dataclass
 from datetime import datetime
@@ -622,6 +623,7 @@ def fetch_elevenlabs_stream_with_timestamps(
     def _iter_timed() -> Iterator[tuple[bytes, dict[str, Any] | None]]:
         buf = ""
         decoder = json.JSONDecoder()
+        utf8_decoder = codecs.getincrementaldecoder("utf-8")(errors="replace")
         try:
             pending: bytes | None = first_raw
             while True:
@@ -632,7 +634,7 @@ def fetch_elevenlabs_stream_with_timestamps(
                     chunk_bytes = read_fn(16384)
                 if not chunk_bytes:
                     break
-                buf += chunk_bytes.decode("utf-8", errors="replace")
+                buf += utf8_decoder.decode(chunk_bytes, final=False)
                 while buf:
                     stripped = buf.lstrip()
                     if not stripped:
@@ -648,7 +650,8 @@ def fetch_elevenlabs_stream_with_timestamps(
                     parsed = _parse_json_obj(obj)
                     if parsed is not None:
                         yield parsed
-            # Flush any remaining complete object at EOF
+            # Flush any buffered UTF-8 bytes and remaining complete object at EOF
+            buf += utf8_decoder.decode(b"", final=True)
             rem = buf.strip()
             while rem:
                 try:

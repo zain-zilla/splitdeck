@@ -821,8 +821,8 @@
       letter-spacing: var(--read-tracking, 0.01em);
       font-style: normal !important;
       text-align: left;
-      background: var(--comic-paper, #f6f1e4);
-      color: var(--comic-paper-ink, #1b1714);
+      background: var(--comic-paper, #141918);
+      color: var(--comic-paper-ink, #eef3f1);
       padding: 10px 14px;
       border-radius: 14px;
     }
@@ -833,8 +833,8 @@
     .md-heading { margin: 10px 0 6px; font-size: 1.1em; }
     h1.md-heading { font-size: 1.3em; }
     .md-table { display: block; overflow-x: auto; border-collapse: collapse; margin-bottom: 8px; }
-    .md-table :is(th, td) { padding: 5px 9px; border: 1px solid var(--comic-table-border, rgba(31, 27, 24, 0.35)); text-align: left; }
-    .md-table th { background: var(--comic-table-head-bg, #e6ddcc); font-weight: 700; }
+    .md-table :is(th, td) { padding: 5px 9px; border: 1px solid var(--comic-table-border, rgba(238, 243, 241, 0.28)); text-align: left; }
+    .md-table th { background: var(--comic-table-head-bg, #202a28); font-weight: 700; }
     .msg-body .md-list { margin: 4px 0 8px; padding-left: 2em; }
     .msg-body .md-list:last-child { margin-bottom: 0; }
     .msg-body .md-list li { margin: 3px 0; }
@@ -843,9 +843,9 @@
       font-size: 0.9em;
       padding: 1px 6px;
       border-radius: 6px;
-      background: var(--comic-inline-code-bg, #e6dccb);
-      border: 1px solid var(--comic-table-border, rgba(31, 27, 24, 0.22));
-      color: var(--comic-inline-code-ink, #1b1714);
+      background: var(--comic-inline-code-bg, #222c2a);
+      border: 1px solid var(--comic-table-border, rgba(238, 243, 241, 0.28));
+      color: var(--comic-inline-code-ink, #eef3f1);
     }
     .msg-body .md-pre {
       margin: 8px 0;
@@ -1549,7 +1549,19 @@
     }
   </style>
 </head>
-<body class="comic-theme-alien view-comic">
+<body class="comic-theme-alien view-comic" data-paper="dark">
+  <script>
+    (function () {
+      try {
+        var raw = localStorage.getItem("splitdeck.reading.v2");
+        if (!raw) return;
+        var s = JSON.parse(raw);
+        if (s && (s.paper === "cream" || s.paper === "gray" || s.paper === "dark")) {
+          document.body.dataset.paper = s.paper;
+        }
+      } catch (e) {}
+    })();
+  </script>
   <div id="drawerBackdrop" class="drawer-backdrop"></div>
 
   <div id="layout" data-layout="phone">
@@ -1922,9 +1934,9 @@
           <div class="read-group">
             <div class="read-label">Paper</div>
             <div class="read-choices" role="group" aria-label="Paper">
-              <button type="button" class="read-opt-btn active" data-read-paper="cream" aria-pressed="true">Cream</button>
+              <button type="button" class="read-opt-btn" data-read-paper="cream" aria-pressed="false">Cream</button>
               <button type="button" class="read-opt-btn" data-read-paper="gray" aria-pressed="false">Soft gray</button>
-              <button type="button" class="read-opt-btn" data-read-paper="dark" aria-pressed="false">Dark</button>
+              <button type="button" class="read-opt-btn active" data-read-paper="dark" aria-pressed="true">Dark</button>
             </div>
           </div>
 

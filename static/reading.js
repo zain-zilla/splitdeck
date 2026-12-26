@@ -1,7 +1,7 @@
 (function (global) {
   "use strict";
 
-  const STORAGE_KEY = "splitdeck.reading.v1";
+  const STORAGE_KEY = "splitdeck.reading.v2";
 
   const FONTS = {
     atkinson: '"Atkinson Hyperlegible Next", system-ui, -apple-system, "Segoe UI", sans-serif',
@@ -26,7 +26,7 @@
     leading: "normal",
     tracking: "normal",
     measure: "normal",
-    paper: "cream",
+    paper: "dark",
     readAlong: true,
     myOwn: null,
   };

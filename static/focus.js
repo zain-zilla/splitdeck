@@ -218,7 +218,7 @@
         ? appState.approvals.filter((a) => a && a.status === "pending")
         : [];
       const missing = (appState && Array.isArray(appState.missing_cards))
-        ? appState.missing_cards.filter((m) => m && m.status === "open")
+        ? appState.missing_cards.filter((m) => m && !m.resolved)
         : [];
       const needOkCount = approvals.length + missing.length;
       const apprBtn = $("focusApprovalBtn");
@@ -288,8 +288,8 @@
         if (lastBodyKey !== cur.key || lastBodyText !== nextText) {
           lastBodyKey = cur.key;
           lastBodyText = nextText;
-          if (window.SplitDeckFormat && typeof window.SplitDeckFormat.renderSafeMarkdown === "function") {
-            window.SplitDeckFormat.renderSafeMarkdown(bodyEl, nextText);
+          if (window.SplitDeckFormat && typeof window.SplitDeckFormat.renderFormattedText === "function") {
+            window.SplitDeckFormat.renderFormattedText(bodyEl, nextText);
           } else {
             bodyEl.textContent = nextText;
           }

@@ -262,7 +262,7 @@ async function checkBiggestAtSize(width, height) {
 
   await command("Page.navigate", { url });
   await waitForApp();
-  await evaluate(() => localStorage.removeItem("splitdeck.reading.v1"));
+  await evaluate(() => localStorage.removeItem("splitdeck.reading.v2"));
   await command("Page.reload", { ignoreCache: true });
   await waitForApp();
 
@@ -302,7 +302,7 @@ async function checkBiggestAtSize(width, height) {
     errors.push(...(await evaluate(new Function(`return (${checkBiggestAtSize.toString()})(${w}, ${h})`))));
   }
 
-  // Also test Reset returns everything to Normal + Cream and persists!
+  // Also test Reset returns everything to Normal + Dark and persists!
   await command("Emulation.setDeviceMetricsOverride", { width: 1280, height: 860, deviceScaleFactor: 1, mobile: false });
   await evaluate(async () => {
     setReadingOpen(true);
@@ -321,7 +321,7 @@ async function checkBiggestAtSize(width, height) {
     tracking: document.body.style.getPropertyValue("--read-tracking"),
     measure: document.body.style.getPropertyValue("--read-measure"),
   }));
-  if (afterReset.paper !== "cream" || !afterReset.font.includes("Atkinson") || afterReset.scale !== "1" || afterReset.leading !== "1.45" || afterReset.tracking !== "0.01em" || afterReset.measure !== "60ch") {
+  if (afterReset.paper !== "dark" || !afterReset.font.includes("Atkinson") || afterReset.scale !== "1" || afterReset.leading !== "1.45" || afterReset.tracking !== "0.01em" || afterReset.measure !== "60ch") {
     errors.push("Reset did not restore all defaults: " + JSON.stringify(afterReset));
   }
 

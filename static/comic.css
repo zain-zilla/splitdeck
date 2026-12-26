@@ -6,23 +6,24 @@
 
 .comic-theme-alien {
   --comic-ink: #07100f;
-  --comic-paper: #f6f1e4;
-  --comic-paper-ink: #1b1714;
-  --comic-paper-muted: #3f3730;
-  --comic-btn-sec-bg: #ffffff;
-  --comic-btn-sec-ink: #1b1714;
-  --comic-btn-sec-border: rgba(31, 27, 24, 0.36);
-  --comic-input-bg: #ffffff;
-  --comic-table-head-bg: #e6ddcc;
-  --comic-table-border: rgba(31, 27, 24, 0.35);
-  --comic-coach-tag-bg: #0b0f0e;
-  --comic-coach-tag-ink: #a9f0dc;
+  --comic-paper: #141918;
+  --comic-paper-ink: #eef3f1;
+  --comic-paper-muted: #c4d2cd;
+  --comic-btn-sec-bg: #222c2a;
+  --comic-btn-sec-ink: #eef3f1;
+  --comic-btn-sec-border: rgba(238, 243, 241, 0.36);
+  --comic-input-bg: #0c100f;
+  --comic-table-head-bg: #202a28;
+  --comic-table-border: rgba(238, 243, 241, 0.28);
+  --comic-coach-tag-bg: #a9f0dc;
+  --comic-coach-tag-ink: #08211b;
+  --comic-link-ink: #9fe7cf;
   --read-font: "Atkinson Hyperlegible Next", system-ui, -apple-system, "Segoe UI", sans-serif;
   --read-scale: 1;
   --read-leading: 1.45;
   --read-tracking: 0.01em;
   --read-measure: 60ch;
-  --read-hl-bg: rgba(111, 227, 174, 0.34);
+  --read-hl-bg: rgba(111, 227, 174, 0.24);
   --comic-edge: #9fd9cb;
   --comic-c: #ff9a68;
   --comic-g: #8fb6ff;
@@ -52,8 +53,8 @@
   --comic-now-shadow: 0 0 0 2px var(--comic-edge), 0 0 22px rgba(111, 227, 174, 0.28);
   --comic-code-bg: #0d1514;
   --comic-code-ink: #eef6f3;
-  --comic-inline-code-bg: #e6dccb;
-  --comic-inline-code-ink: #1b1714;
+  --comic-inline-code-bg: #222c2a;
+  --comic-inline-code-ink: #eef3f1;
 }
 
 /* Paper themes on body: >= 7:1 WCAG AAA contrast in all three; AI colors stay unchanged */
@@ -71,6 +72,7 @@ body[data-paper="cream"] {
   --comic-inline-code-ink: #1b1714;
   --comic-coach-tag-bg: #0b0f0e;
   --comic-coach-tag-ink: #a9f0dc;
+  --comic-link-ink: #0b5241;
   --read-hl-bg: rgba(111, 227, 174, 0.34);
 }
 body[data-paper="gray"] {
@@ -87,6 +89,7 @@ body[data-paper="gray"] {
   --comic-inline-code-ink: #161a19;
   --comic-coach-tag-bg: #0b0f0e;
   --comic-coach-tag-ink: #a9f0dc;
+  --comic-link-ink: #0a4c3c;
   --read-hl-bg: rgba(95, 212, 160, 0.36);
 }
 body[data-paper="dark"] {
@@ -103,7 +106,14 @@ body[data-paper="dark"] {
   --comic-inline-code-ink: #eef3f1;
   --comic-coach-tag-bg: #a9f0dc;
   --comic-coach-tag-ink: #08211b;
+  --comic-link-ink: #9fe7cf;
   --read-hl-bg: rgba(111, 227, 174, 0.24);
+}
+
+:is(.comic-say, .comic-reader-body, .comic-coach-text, .comic-now-text, .focus-body, .msg-body) a {
+  color: var(--comic-link-ink, #9fe7cf);
+  text-decoration: underline;
+  text-underline-offset: 2px;
 }
 
 /* Reading Settings Panel Controls */
@@ -466,7 +476,7 @@ body.view-comic #btnSend svg {
 }
 
 .comic-now-item + .comic-now-item {
-  border-top: 1px solid rgba(31, 27, 24, 0.14);
+  border-top: 1px solid var(--comic-table-border);
   padding-top: 8px;
 }
 
@@ -1296,7 +1306,7 @@ body.view-comic #btnSend svg {
   border-radius: 6px;
   background: var(--comic-inline-code-bg);
   color: var(--comic-inline-code-ink);
-  border: 1px solid rgba(31, 27, 24, 0.22);
+  border: 1px solid var(--comic-table-border);
 }
 .comic-reader-body .md-pre {
   margin: 10px 0;
@@ -1304,6 +1314,7 @@ body.view-comic #btnSend svg {
   border-radius: 12px;
   background: var(--comic-code-bg);
   color: var(--comic-code-ink);
+  border: 1px solid var(--comic-table-border);
   font-family: var(--comic-mono-font);
   font-size: 14px;
   line-height: 1.45;
@@ -1727,8 +1738,8 @@ body.focus-mode #focusView {
   width: 100%;
   padding: 24px 26px;
   border-radius: 22px;
-  background: var(--comic-paper, #f6f1e4);
-  color: var(--comic-paper-ink, #1b1714);
+  background: var(--comic-paper, #141918);
+  color: var(--comic-paper-ink, #eef3f1);
   border: 3px solid var(--comic-edge, #9fd9cb);
   display: flex;
   flex-direction: column;
@@ -1805,7 +1816,7 @@ body.focus-mode #focusView {
   line-height: var(--read-leading, 1.45);
   letter-spacing: var(--read-tracking, 0.01em);
   max-width: var(--read-measure, 60ch);
-  color: var(--comic-paper-ink, #1b1714);
+  color: var(--comic-paper-ink, #eef3f1);
   font-style: normal !important;
   text-align: left;
   overflow-wrap: anywhere;
@@ -1816,24 +1827,60 @@ body.focus-mode #focusView {
   font-style: normal !important;
   font-weight: 700;
 }
-.focus-body p { margin: 0 0 0.7em; }
-.focus-body p:last-child { margin-bottom: 0; }
-.focus-body pre {
+.focus-body p,
+.focus-body .md-p { margin: 0 0 0.7em; }
+.focus-body p:last-child,
+.focus-body .md-p:last-child { margin-bottom: 0; }
+.focus-body .md-heading {
+  margin: 0.75em 0 0.35em;
+  font-family: var(--comic-display-font);
+  font-size: 1.06em;
+  color: var(--comic-paper-ink, #eef3f1);
+}
+.focus-body .md-heading:first-child { margin-top: 0; }
+.focus-body .md-list {
+  margin: 0.35em 0 0.7em;
+  padding-left: 1.6em;
+}
+.focus-body .md-list:last-child { margin-bottom: 0; }
+.focus-body .md-list li { margin: 0.25em 0; }
+.focus-body .md-table {
+  display: block;
+  overflow-x: auto;
+  border-collapse: collapse;
+  margin: 0.5em 0;
+  font-size: 0.85em;
+}
+.focus-body .md-table th,
+.focus-body .md-table td {
+  padding: 6px 10px;
+  border: 1px solid var(--comic-table-border, rgba(238, 243, 241, 0.28));
+  text-align: left;
+}
+.focus-body .md-table th {
+  background: var(--comic-table-head-bg, #202a28);
+  font-weight: 700;
+}
+.focus-body pre,
+.focus-body .md-pre {
   background: var(--comic-code-bg, #0d1514);
   color: var(--comic-code-ink, #eef6f3);
+  border: 1px solid var(--comic-table-border, rgba(238, 243, 241, 0.28));
   padding: 12px;
   border-radius: 12px;
   overflow-x: auto;
   max-width: 100%;
   font-size: 0.78em;
 }
-.focus-body code {
-  background: var(--comic-inline-code-bg, #e6dccb);
-  color: var(--comic-inline-code-ink, #1b1714);
-  padding: 1px 5px;
+.focus-body code,
+.focus-body .md-inline-code {
+  background: var(--comic-inline-code-bg, #222c2a);
+  color: var(--comic-inline-code-ink, #eef3f1);
+  border: 1px solid var(--comic-table-border, rgba(238, 243, 241, 0.28));
+  padding: 1px 6px;
   border-radius: 6px;
 }
-.focus-body pre code { background: transparent; color: inherit; padding: 0; }
+.focus-body pre code { background: transparent; border: 0; color: inherit; padding: 0; }
 
 .focus-actions {
   display: flex;

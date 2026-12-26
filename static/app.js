@@ -35,6 +35,7 @@ let voicePlaySeq = 0;
 let activeVoiceAbort = null;
 let activeVoiceAudio = null;
 let activeVoiceUrl = null;
+let activeVoiceMsgId = null;
 let lastVoiceStatus = null;
 let lastVoiceErrorShown = "";
 
@@ -838,6 +839,7 @@ function stopSpeaking(drained = false) {
     try { window.speechSynthesis.cancel(); } catch { /* ignore */ }
   }
   if (readAlongController) readAlongController.stop();
+  activeVoiceMsgId = null;
   voiceSpeaking = false;
   syncVoiceUI();
 }
@@ -1055,23 +1057,35 @@ async function streamNdjsonMp3(res, media, audio, signal, onAlignment) {
   }
 }
 
-async function speakText(rawText, { manual = false, speaker = "host", style = null, targetEl = null } = {}) {
+async function speakText(rawText, { manual = false, speaker = "host", style = null, targetEl = null, msgId = null } = {}) {
   const txt = String(rawText || "").trim();
   if (!txt) return;
   const isCoach = speaker === "coach";
   // Coach always uses Coach 12. Host uses Coach 12 by default, or My voice if selected.
   const effectiveVoice = isCoach ? "coach12" : voiceChoice;
   const useHostFx = !isCoach && effectiveVoice === "my_voice";
-  const wantTimestamps = Boolean(targetEl && (!readingController || readingController.isReadAlongEnabled()));
+  const resolvedMsgId = msgId != null
+    ? String(msgId)
+    : (targetEl && targetEl.closest ? (targetEl.closest("[data-msg-id]")?.dataset.msgId || null) : null);
+  const wantTimestamps = Boolean((targetEl || resolvedMsgId) && (!readingController || readingController.isReadAlongEnabled()));
   // Never allow two voices at once!
   stopSpeaking();
   const seq = voicePlaySeq;
+  activeVoiceMsgId = resolvedMsgId;
   activeVoiceSpeaker = isCoach ? "coach" : "host";
   activeVoiceUsesHostFx = useHostFx;
   const ctrl = new AbortController();
   activeVoiceAbort = ctrl;
   voiceSpeaking = true;
   syncVoiceUI();
+
+  const resolveLiveTarget = () => {
+    if (targetEl && document.contains(targetEl)) return targetEl;
+    if (resolvedMsgId) {
+      return document.querySelector(`#messagesList [data-msg-id="${CSS.escape(resolvedMsgId)}"] .msg-body`);
+    }
+    return targetEl;
+  };
 
   const payload = isCoach
     ? { text: txt, speaker: "coach", style: style === "big_brother" ? "big_brother" : "dry_calm", voice: "coach12", with_timestamps: wantTimestamps }
@@ -1099,8 +1113,9 @@ async function speakText(rawText, { manual = false, speaker = "host", style = nu
       setVoiceModeBadge("ElevenLabs", true);
       setVoiceNote("");
 
-      if (readAlongController && targetEl && spokenClean) {
-        readAlongController.start({ container: targetEl, spoken: spokenClean });
+      const liveTarget = resolveLiveTarget();
+      if (readAlongController && liveTarget && spokenClean) {
+        readAlongController.start({ container: liveTarget, spoken: spokenClean });
       }
 
       const canMse = Boolean(res.body && window.MediaSource?.isTypeSupported("audio/mpeg"));
@@ -1159,7 +1174,7 @@ async function speakText(rawText, { manual = false, speaker = "host", style = nu
       };
       audio.src = objUrl;
       applyVoicePlaybackRate(audio, { setDirectVolume: !useHostFx });
-      if (readAlongController && targetEl) {
+      if (readAlongController && (resolveLiveTarget() || readAlongController.isActive())) {
         readAlongController.attachAudio(audio);
       }
       if (media) {
@@ -1189,7 +1204,7 @@ async function speakText(rawText, { manual = false, speaker = "host", style = nu
       return;
     }
     if (data.reason) setVoiceNote(data.reason, { once: !manual });
-    await speakWithLocalBrowserVoice(data.spoken_text, seq, { rate: voiceSpeed, targetEl });
+    await speakWithLocalBrowserVoice(data.spoken_text, seq, { rate: voiceSpeed, targetEl: resolveLiveTarget() });
   } catch (err) {
     if (err && err.name === "AbortError") return;
     if (seq === voicePlaySeq) {
@@ -1972,6 +1987,10 @@ function renderState(opts = {}) {
         frag.appendChild(createStoppedElement(ag));
       }
       msgList.replaceChildren(frag);
+      if (activeVoiceMsgId && readAlongController && readAlongController.isActive()) {
+        const reboundBody = msgList.querySelector(`[data-msg-id="${CSS.escape(activeVoiceMsgId)}"] .msg-body`);
+        if (reboundBody) readAlongController.rebindContainer(reboundBody);
+      }
     }
   }
 
@@ -2227,7 +2246,7 @@ async function sendLiveChat(txt, target, draft = txt, useTools = false) {
             : (viewMode === "comic"
                 ? document.querySelector('#comicGrid .comic-panel[data-seat="host"] .comic-say')
                 : (msgEl ? msgEl.querySelector(".msg-body") : null));
-          speakText(spoken, { manual: false, targetEl });
+          speakText(spoken, { manual: false, targetEl, msgId: ev.message.id });
           if (forceScroll || follow) feed.scrollTop = feed.scrollHeight;
           return;
         }
@@ -2665,15 +2684,29 @@ if (window.SplitDeckFocus && typeof window.SplitDeckFocus.createFocusController 
       }
     },
     revealApproval: () => {
-      requestAnimationFrame(() => {
-        const target =
-          viewMode === "comic"
-            ? document.querySelector("#comicNowBar [data-comic-approve], #comicNowBar [data-missing-id] input, #comicNowBar button")
-            : document.querySelector("#approvalList button, #missingList input, #inlineDock");
-        if (target) {
-          target.scrollIntoView({ behavior: calmPref ? "auto" : "smooth", block: "center" });
-          if (typeof target.focus === "function") target.focus();
+      const pickApprovalTarget = () => {
+        if (viewMode === "comic") {
+          return (
+            document.querySelector("#comicNowBar [data-comic-approve]") ||
+            document.querySelector("#comicNowBar [data-missing-id] input") ||
+            document.querySelector("#comicNowBar button:not([hidden])")
+          );
         }
+        return (
+          document.querySelector("#approvalList button:not([hidden])") ||
+          document.querySelector("#missingList input")
+        );
+      };
+      const focusNow = () => {
+        const target = pickApprovalTarget();
+        if (!target) return;
+        target.scrollIntoView({ behavior: calmPref ? "auto" : "smooth", block: "center" });
+        if (typeof target.focus === "function") target.focus();
+      };
+      focusNow();
+      requestAnimationFrame(() => {
+        const target = pickApprovalTarget();
+        if (target && document.activeElement !== target) focusNow();
       });
     },
   });
