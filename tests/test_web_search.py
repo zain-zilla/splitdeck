@@ -105,3 +105,9 @@ def test_fuel_leak_context():
     assert len(quick.split("gpt: ")[1].strip()) <= 1200
     assert "Space news" in follow_up(rows, True) and "Fuel leak delayed launch." in follow_up(rows, True)
     assert "Fuel leak" not in str(_history_messages(rows))
+
+
+def test_warning_examples():
+    from app.speaker import warnings_in, needs_warning
+    for text, expected in json.loads(Path(__file__).with_name("warnings.json").read_text()).items():
+        assert (needs_warning(text) or bool(warnings_in(text))) == expected, text

@@ -13,7 +13,7 @@ CLAUDE_LIMIT_FALLBACK_PREFIX = "Claude's limit is out — Gemini summarised inst
 _NOT_SAFE = re.compile(r"\bNOT\s+SAFE\b")
 
 
-_CAUTION = re.compile(r"\b(?:emergenc(?:y|ies)|urgent(?:ly)?|call (?:a |your |the )?doctor|danger(?:ous)?|do not|don['’]t|stop|(?:los(?:e|ing|s)|lost|erase|delete|wipe|destroy)\b[^.!?\n]{0,55}\b(?:money|funds|savings|data|files)|(?:money|data|file) loss)\b", re.I)
+_CAUTION = re.compile(r"\b(?:emergency (?:help|care|services|treatment)|urgent (?:care|help|medical attention)|call (?:a |your |the )?doctor|call (?:911|112|999)|danger(?:ous)?|live wires?|electric shock|(?:los(?:e|ing|s)|lost|erase|delete|wipe|destroy)\b[^.!?\n]{0,55}\b(?:money|funds|savings|data|files?|folder)|(?:money|data|file) loss)\b", re.I)
 
 
 def warnings_in(*texts: str) -> tuple[str, ...]:
@@ -21,6 +21,8 @@ def warnings_in(*texts: str) -> tuple[str, ...]:
     for text in texts:
         for line in re.split(r"(?<=[.!?])\s+|\n+", text):
             line = line.strip()
+            if line.startswith("#") or line.rstrip("* ").endswith(":"):
+                continue
             if _CAUTION.search(line) or (_NOT_SAFE.search(line) and line.strip(".!") != "NOT SAFE"):
                 lines.setdefault(line, None)
     return tuple(lines)

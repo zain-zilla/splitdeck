@@ -507,7 +507,7 @@ async function runComicChecks() {
   return failures;
 }
 
-function checkFixes() {
+function checkFixes(warnings) {
   const errors = [];
   const check = (n, ok, label) => { if (!ok) errors.push("Fix " + n + " - " + label); };
   const C = SplitDeckComic;
@@ -575,6 +575,19 @@ function checkFixes() {
     focusController.enter();
     check("limit", el("focusBody").innerText.includes(failure) && !el("focusBody").innerText.includes("codex exit"), "Focus");
     focusController.leave();
+    for (const [line, expected] of Object.entries(warnings)) {
+      check("warning", C.hasWarning(line) === expected, line);
+    }
+    show(msg("claude","chat","A beat. A loop. Call a doctor. Get emergency help. You could lose money."));
+    const say = panel("claude").querySelector(".comic-say");
+    check("warning", !say.innerText.includes("lose money") && panel("claude").innerText.includes("Important warning inside"), "two extras");
+    panel("claude").querySelector("[data-comic-play]").click();
+    const voice = spoken.pop();
+    check("warning", voice === say.innerText, "screen order");
+    readAlongController.start({container:say, spoken:voice});
+    readAlongController.highlightByCharIndex(voice.indexOf("emergency"));
+    check("warning", say.querySelector(".is-spoken")?.innerText.includes("emergency"), "matching light");
+    readAlongController.stop();
     for (const warning of [
       "Get emergency help right away for chest pain.",
       "You could lose your money.",
@@ -702,7 +715,7 @@ async function main() {
   console.log("Opacity test", JSON.stringify(await evaluate(() => window.opacityResult)));
 
   await command("Emulation.setDeviceMetricsOverride", {width:907,height:1053,deviceScaleFactor:1,mobile:false});
-  errors.push(...await evaluate(checkFixes));
+  errors.push(...await evaluate(checkFixes, JSON.parse(fs.readFileSync(path.join(__dirname,"warnings.json"),"utf8"))));
 
 
   // Prepare a clean rich 3-AI + Host summary round + pending approval for all 5 size checks & screenshots!
