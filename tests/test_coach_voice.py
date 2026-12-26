@@ -531,3 +531,26 @@ def test_coach_where_was_i_with_waiting_items_and_with_nothing_open(tmp_path: Pa
     assert len(db.get_messages(pid)) == before_msgs2
 
 
+
+def test_omitted_not_safe_survives_summary_and_coach_storage(tmp_path: Path) -> None:
+    from app.runners import RunResult
+
+    for source in ("answer", "gate"):
+        db = Database(tmp_path / (source + ".db"))
+        pid = db.create_project("Mix", str(tmp_path), [], "Export")["id"]
+        db.add_message(pid, "zilla", "Can I export?", kind="chat")
+        text = "NOT SAFE. Test it first." if source == "answer" else "Test it first."
+        reply = db.add_message(pid, "claude", text, kind="chat")
+        if source == "gate":
+            db.update_project(pid, last_gate={"verdict":"NOT SAFE"})
+        runner = RecordingCoachRunner(lambda call, n: RunResult(
+            ok=True, text="We need another test.", model=call["model"], strength=call["effort"]))
+        client = TestClient(create_app(db=db, runner=runner))
+        url = f"/api/projects/{pid}"
+        data = {"message_id":reply["id"], "style":"dry_calm", "level":"normal"}
+        expected = "NOT SAFE. We need another test."
+        assert client.post(url + "/coach/explain", json=data).json()["text"] == expected
+        assert db.get_coach_note(pid, reply["id"], "dry_calm", "normal")["content"] == expected
+        assert client.post(url + "/coach/where-was-i", json={"style":"big_brother"}).json()["text"] == expected
+        assert client.post(url + "/summarise").json()["ok"]
+        assert db.get_messages(pid)[-1]["content"] == expected

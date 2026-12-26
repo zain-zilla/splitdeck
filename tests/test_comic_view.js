@@ -135,12 +135,12 @@ async function checkSize(width, height) {
   const c = document.querySelector('.comic-panel[data-seat="claude"]');
   const outline = c.querySelector(".comic-outline")?.points;
   if (!outline || outline[2].y === outline[3].y ||
-      (width >= 907 ? outline[1].x === outline[2].x : outline[1].x !== outline[2].x)) {
+      (width > 720 ? outline[1].x === outline[2].x : outline[1].x !== outline[2].x)) {
     issues.push("Fix 8 - missing slanted panel outline at " + width + "x" + height);
   }
   const orb = c.querySelector("img");
   const host = document.querySelector(".comic-host-img");
-  if (orb.width < (width < 500 ? 80 : 125) || host.height < (width < 500 ? 175 : 290)) issues.push("Fix 9 - small cast");
+  if (orb.width < (width < 500 ? 80 : width < 880 ? 84 : 125) || host.height < (width < 500 ? 175 : 290)) issues.push("Fix 9 - small cast");
   if (!c.querySelector(".comic-bubble path[d*='Q']") || document.querySelector('[data-seat="gpt"] .comic-say').clientWidth > 680) issues.push("Fix 10 - tail or reading width at " + width + "x" + height);
   if (width === 390) {
     const cap = el("comicCaptionText");
@@ -151,6 +151,144 @@ async function checkSize(width, height) {
     cap.click();
     comicView.render();
   }
+  return issues;
+}
+
+async function checkRealWindow() {
+  const issues = [];
+  const stage = document.querySelector(".comic-stage");
+  const grid = el("comicGrid");
+  const paint = () => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
+  const hit = node => {
+    const r = node.getBoundingClientRect();
+    return node.contains(document.elementFromPoint(r.x+r.width/2,r.y+r.height/2));
+  };
+  const original = currentState.messages;
+  const approvals = currentState.approvals;
+  currentState.messages = [
+    {sender:"zilla",kind:"chat",content:"Can we export the mix now?"},
+    {sender:"claude",kind:"chat",content:"The vocals sound clear. I would lower the room echo before exporting the final mix."},
+    {sender:"gemini",kind:"chat",content:"The levels look good. I can check the new mix on headphones once the echo is lower."},
+    {sender:"gpt",kind:"chat",content:"Turn the room setting down from 47 to 10. That should keep the voice clear on small speakers."},
+    {sender:"claude",kind:"speaker_summary",content:"We agree the echo needs to come down. Gemini will check the mix on headphones. Please approve the change."}
+  ];
+  comicView.render();
+  await paint();
+  await Promise.all(grid.getAnimations({subtree:true}).filter(a => a.animationName === "comicPanelIn").map(a => a.finished.catch(() => {})));
+  if (innerWidth === 829) {
+    const [left,right] = grid.children;
+    if (left.offsetTop !== right.offsetTop || stage.scrollHeight > stage.clientHeight + 1)
+      issues.push("829px round overflow " + (stage.scrollHeight-stage.clientHeight));
+    for (const node of [left,right]) {
+      if (node.querySelector(".comic-say").clientWidth < 200) issues.push("829px narrow text");
+    }
+  }
+  for (const name of ["hood","mask"]) {
+    const img = grid.querySelector(".comic-host-img");
+    await img.decode();
+    stage.scrollTop = stage.scrollHeight;
+    await paint();
+    const a = img.getBoundingClientRect();
+    for (const other of grid.querySelectorAll('.comic-panel:not([data-seat="host"]) :is(.comic-bubble,button:not([hidden]))')) {
+      const b = other.getBoundingClientRect();
+      if (a.left < b.right && a.right > b.left && a.top < b.bottom && a.bottom > b.top)
+        issues.push(name + " overlaps " + other.className + " at " + innerWidth);
+    }
+    el("comicMoreSwapHost").click();
+  }
+  currentState.approvals = [];
+  currentState.missing_cards = [{id:100,raised_by:"Claude",question:"Which folder should we use for the new exports? ".repeat(15)}];
+  comicView.render();
+  await paint();
+  const row = document.querySelector("[data-missing-id]");
+  const question = row.querySelector(".comic-now-text");
+  const more = [...row.querySelectorAll("button")].find(b => b.innerText === "Read all");
+  const h = question.offsetHeight;
+  if (!more || !hit(more) || h > 2*parseFloat(getComputedStyle(question).lineHeight)+1) issues.push("Missing question clamp " + innerWidth);
+  const input = row.querySelector("input");
+  input.value = "exports";
+  for (let i=0;i<2;i++) {
+    if (!hit(input) || !hit(row.querySelector("[data-comic-save-missing]")) || input.value !== "exports") issues.push("Missing controls clipped " + innerWidth);
+    more?.click();
+    await paint();
+    if (!i && question.offsetHeight <= h) issues.push("Question did not expand");
+  }
+  currentState.messages = original;
+  currentState.approvals = approvals;
+  currentState.missing_cards = [];
+  comicView.render();
+  stage.scrollTop = 0;
+  await paint();
+  return issues;
+}
+
+async function checkMoreMenu() {
+  const issues = [];
+  const panel = el("comicMorePanel");
+  const more = el("btnComicMore");
+  function hit(button) {
+    if (!button || button.disabled || !button.checkVisibility({opacityProperty:true})) return false;
+    const r = button.getBoundingClientRect();
+    return r.width > 0 && r.height > 0 && button.contains(document.elementFromPoint(r.x+r.width/2, r.y+r.height/2));
+  }
+  function click(button) {
+    if (!hit(button)) { issues.push("Unreachable " + button?.id + " at " + innerWidth); return; }
+    button.click();
+  }
+  // A reviewed project enables Fix Loop. Probe click delivery without launching jobs.
+  const stage = currentState.project.stage;
+  currentState.project.stage = "reviewed";
+  renderState();
+  if (!hit(more)) {
+    const r = more.getBoundingClientRect();
+    issues.push("More position " + JSON.stringify(r) + " under " + document.elementFromPoint(r.x+r.width/2,r.y+r.height/2)?.outerHTML.slice(0,120));
+  }
+  click(more);
+  if (!panel.getClientRects().length) issues.push("More invisible at " + innerWidth);
+  for (const b of panel.querySelectorAll("button")) {
+    if (b.id === "btnCloseComicMore") continue;
+    let received = false;
+    const probe = e => { received = true; e.stopImmediatePropagation(); };
+    b.addEventListener("click", probe, true);
+    click(b);
+    b.removeEventListener("click", probe, true);
+    if (!received) issues.push("Missed click " + b.id);
+  }
+  click(el("btnCloseComicMore"));
+  if (panel.getClientRects().length || document.activeElement !== more) issues.push("Close did not restore focus");
+  for (const escape of [true,false]) {
+    comicView.setMoreOpen(false);
+    click(more);
+    if (escape) document.dispatchEvent(new KeyboardEvent("keydown",{key:"Escape",bubbles:true}));
+    else el("comicPageCount").click();
+    if (panel.getClientRects().length || document.activeElement !== more) issues.push("More dismissal/focus " + escape);
+  }
+  comicView.setMoreOpen(false);
+  const host = document.querySelector('#comicGrid [data-seat="host"]');
+  const swap = host.querySelector('button[aria-label="Change host"]');
+  if (!swap) issues.push("Missing host swap");
+  else {
+    const stageEl = document.querySelector(".comic-stage");
+    stageEl.scrollTop = stageEl.scrollHeight;
+    await Promise.all(host.getAnimations().map(a => a.finished.catch(() => {})));
+    const r = swap.getBoundingClientRect();
+    const bubble = host.querySelector(".comic-bubble").getBoundingClientRect();
+    if (r.height !== 44 || r.width !== 44 || (r.bottom > bubble.top && r.left < bubble.right))
+      issues.push("Host swap size or overlap " + JSON.stringify({width:innerWidth, r, bubble}));
+    for (const image of ["mask_host.webp","alien_host.webp"]) {
+      click(swap);
+      const avatar = host.querySelector(".comic-host-img");
+      await avatar.decode();
+      if (!avatar.src.endsWith(image) || !avatar.checkVisibility() || el("comicReader").getClientRects().length)
+        issues.push("Swap failed " + image);
+    }
+  }
+  currentState.project.stage = stage;
+  setViewMode("list");
+  await new Promise(requestAnimationFrame);
+  if (!hit(el("btnWhereWasI"))) issues.push("List recap unreachable at " + innerWidth);
+  setViewMode("comic");
+  renderState();
   return issues;
 }
 
@@ -394,6 +532,25 @@ function checkFixes() {
       comicView.closeReader();
       check("2b", plain(spoken.pop()) === expected && plain(spoken.pop()) === expected, "speech " + verdict);
     }
+    show(msg("claude","speaker_summary","We have a plan. GPT will test it. The build is NOT SAFE. Please wait."));
+    const warning = panel("host").querySelector(".comic-say").innerText;
+    panel("host").querySelector("[data-comic-play]").click();
+    check("warning", warning.startsWith("NOT SAFE.") && spoken.pop() === warning, "middle verdict survives shortening");
+    const summary = "We agreed to test. Gemini will check the mix. Claude will compare levels. Please approve the test.";
+    show(msg("system","gate_verdict","MERGE GATE: NOT SAFE"), msg("claude","speaker_summary",summary));
+    const bubble = panel("host").querySelector(".comic-say");
+    const short = "NOT SAFE. We agreed to test. Gemini will check the mix. Please approve the test.";
+    check("host", bubble.innerText === short, "team preview includes last action");
+    panel("host").querySelector("[data-comic-play]").click();
+    check("host", spoken.pop() === short, "speech matches preview");
+    panel("host").querySelector("[data-read-all]").click();
+    check("host", el("comicReaderBody").innerText.includes(summary), "complete talk in reader");
+    comicView.closeReader();
+    show(msg("claude","speaker_summary","## What each one said\nEveryone replied.\n## What you need to do\nChoose a folder."));
+    check("host", panel("host").querySelector(".comic-say").innerText.startsWith("Choose a folder."), "legacy action first");
+    show(msg("claude","speaker_summary","We agreed. " + "More details here ".repeat(30) + "today. Please choose a folder."));
+    const long = panel("host").querySelector(".comic-say").innerText;
+    check("host", long.length <= 220 && long.endsWith("Please choose a folder."), "reserve action space");
   } finally {
     speakText = originalSpeak;
   }
@@ -513,6 +670,7 @@ async function main() {
   const sizes = [
     [390, 660],
     [390, 844],
+    [829, 1036],
     [907, 1053],
     [1280, 860],
     [1920, 1000],
@@ -525,6 +683,8 @@ async function main() {
       mobile: w <= 420,
     });
     await new Promise((r) => setTimeout(r, 160));
+    errors.push(...await evaluate(checkMoreMenu));
+    errors.push(...await evaluate(checkRealWindow));
     const sizeIssues = await evaluate(new Function(`return (${checkSize.toString()})(${w}, ${h})`));
     errors.push(...sizeIssues);
     // Keep the long/code/URL checks above. For visual comparison use the
@@ -534,10 +694,10 @@ async function main() {
         window.testMessages = currentState.messages;
         currentState.messages = [
           {sender:"zilla",kind:"chat",content:"Is the mix ready?"},
-          {sender:"claude",kind:"chat",content:"It's ready. All the tests passed.", model:"claude-opus-4"},
-          {sender:"gemini",kind:"chat",content:"Yes. The voice starts in half a second.", model:"gemini-4-neon-high"},
+          {sender:"claude",kind:"chat",content:"The vocals sound clear. I would lower the room echo before exporting the final mix.", model:"claude-opus-4"},
+          {sender:"gemini",kind:"chat",content:"The levels look good. I can check the new mix on headphones once the echo is lower.", model:"gemini-4-neon-high"},
           {sender:"gpt",kind:"chat",content:"Wait. Turn the echo down first. The room is at 47, and 10 is enough."},
-          {sender:"claude",kind:"speaker_summary",content:"Two say ready. One says fix the echo."}
+          {sender:"claude",kind:"speaker_summary",content:"We agree the echo needs to come down. Gemini will check the mix on headphones. Please approve the change."}
         ];
         comicView.render({forceRebuild:true});
         document.querySelector(".comic-stage").scrollTop = 0;
@@ -597,7 +757,7 @@ async function main() {
   if (!comicPersisted) errors.push("Comic view mode did not persist after reload");
 
   if (errors.length) throw Error(errors.join("; "));
-  console.log("Comic View Chrome tests passed across all 5 sizes (390x660, 390x844, 907x1053, 1280x860, 1920x1000)");
+  console.log("Comic View Chrome tests passed across all 6 sizes (390x660, 390x844, 829x1036, 907x1053, 1280x860, 1920x1000)");
 }
 
 process.exitCode = 1;

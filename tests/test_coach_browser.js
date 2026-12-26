@@ -109,7 +109,7 @@ async function runTests() {
   for (let i = 0; i < 60 && !el("comicCoachText"); i++) await wait(50);
   check(Boolean(el("comicCoachText")), "Coach text rendered in reader");
   check(Boolean(document.querySelector('[data-coach-tag="1"]')), "Coach tag shown on coach view");
-  check(Boolean(document.querySelector('[data-coach-speaker-tag="1"]')), "Speaker header shows Coach, not AI name");
+  check((el("comicReader").innerText.match(/\bCoach\b/g) || []).length === 1, "One visible Coach tag");
   check(!el("comicReaderSpeaker").textContent.includes("Claude"), "Coach view never attributes coach text to Claude");
   check(el("comicCoachText").textContent.includes("NOT SAFE") && el("comicCoachText").textContent.includes("$42"), "Coach text keeps facts");
   check(Boolean(el("btnCoachGotIt")) && Boolean(el("btnCoachSimpler")) && Boolean(el("btnCoachFullAnswer")), "Got it, Simpler, and Full answer buttons shown");
@@ -117,6 +117,8 @@ async function runTests() {
   // Verify speed slider updates playbackRate with preservesPitch and makes ZERO extra ElevenLabs calls!
   for (let i = 0; i < 40 && !activeVoiceAudio; i++) await wait(40);
   const sBeforeSpeed = await stats();
+  check(sBeforeSpeed.el_texts[0]?.includes("NOT SAFE."), "Omitted warning restored in speech");
+  check(el("btnCoachStopVoice")?.checkVisibility() && !el("btnCoachPlay")?.checkVisibility(), "Only Stop speaking during playback");
   check(sBeforeSpeed.el_calls >= 1, "Coach auto-spoke using Coach 12");
   check(sBeforeSpeed.el_urls[0].includes("wXuDdbP8n96cPgMrD7No"), "Coach used Coach 12 voice ID");
   check(sBeforeSpeed.el_texts[0].startsWith("[calm, dry, amused] "), "Auto style used dry_calm for Explain it to me");
@@ -161,10 +163,11 @@ async function runTests() {
   const panelAfter = document.querySelector('#comicGrid .comic-panel[data-seat="claude"]');
   check(panelBefore === panelAfter, "No flashing: opening Coach did not rebuild #comicGrid");
 
-  // 7. Got it returns to full answer; Close closes reader
+  // 7. Got it goes back to the same visible panel.
   el("btnCoachGotIt").click();
   await wait(50);
-  check(!el("comicReaderBody").hidden && el("comicCoachView").hidden, "Got it returned to full answer");
+  check(!el("comicReader").checkVisibility() && document.activeElement === panelBefore, "Got it closes and restores focus");
+  panelBefore.click();
 
   // 8. Stop during thinking ("Give me a second.") cancels cleanly and keeps full answer
   await fetch("/_test/coach/mode/slow", { method: "POST" });
@@ -222,6 +225,18 @@ async function runTests() {
   el("btnCoachGotIt").click();
   await wait(50);
 
+  setViewMode("list");
+  const recap = el("btnWhereWasI");
+  if (recap?.checkVisibility()) {
+    recap.click();
+    for (let i=0;i<60 && !el("comicCoachText");i++) await wait(40);
+    check(el("comicCoachText")?.innerText.includes("wandered off"), "List recap opens");
+    stopSpeaking();
+    el("btnCoachGotIt")?.click();
+    check(document.activeElement === recap, "List recap restores focus");
+  } else failures.push("List recap missing");
+  setViewMode("comic");
+
   // 12. Host panel shows Where was I? when last message is older than 3 hours
   await fetch("/_test/coach/age-last-message", { method: "POST" });
   await selectProject(currentProjectId);
@@ -261,6 +276,14 @@ async function checkCoachLayoutAtSize(width, height) {
   if (document.documentElement.scrollWidth > window.innerWidth + 1) {
     issues.push(`horizontal overflow at ${width}x${height}: ${document.documentElement.scrollWidth} > ${window.innerWidth}`);
   }
+  const frame = el("comicReaderFrame");
+  const talk = el("comicCoachText");
+  const bubble = frame.querySelector(".comic-reader-bubble");
+  const hosts = [...frame.querySelectorAll("img")].filter(img => img.checkVisibility() && img.height > 0);
+  if (hosts.length !== 1 || !hosts[0].classList.contains("comic-reader-host-img")) issues.push("Duplicate or missing host " + width);
+  if (parseFloat(getComputedStyle(talk).fontSize) < (width < 500 ? 21 : 26)) issues.push("Small coach text " + width);
+  if (!frame.innerText.includes("Dry and calm") || bubble.clientHeight > el("comicCoachView").scrollHeight + 60 + el("comicCoachError").offsetHeight)
+    issues.push("Coach style or bubble " + width);
   const btnIds = ["btnCoachGotIt", "btnCoachSimpler", "btnCoachPlay", "btnCoachFullAnswer", "btnReaderClose"];
   for (const id of btnIds) {
     const b = el(id);
@@ -269,6 +292,7 @@ async function checkCoachLayoutAtSize(width, height) {
       continue;
     }
     const r = b.getBoundingClientRect();
+    if (!b.contains(document.elementFromPoint(r.x+r.width/2,r.y+r.height/2))) issues.push(id + " unreachable at " + width + "x" + height);
     if (r.height < 43) issues.push(`${id} height < 44px at ${width}x${height}: ${r.height}`);
     if (r.right > window.innerWidth + 2) issues.push(`${id} clipped right at ${width}x${height}`);
   }
@@ -330,6 +354,7 @@ async function checkCoachLayoutAtSize(width, height) {
   const sizes = [
     [390, 660],
     [390, 844],
+    [829, 1036],
     [907, 1053],
     [1280, 860],
     [1920, 1000],
@@ -339,6 +364,7 @@ async function checkCoachLayoutAtSize(width, height) {
     await new Promise((r) => setTimeout(r, 140));
     errors.push(...(await evaluate(new Function(`return (${checkCoachLayoutAtSize.toString()})(${w}, ${h})`))));
     if (w === 390 && h === 844) await captureShot("coach-reader-390x844.png");
+    if (w === 829) await captureShot("coach-reader-829x1036.png");
     if (w === 907 && h === 1053) await captureShot("coach-reader-907x1053.png");
   }
 

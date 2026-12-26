@@ -56,7 +56,7 @@ from app.runners import (
     capture_folder_manifest,
     diff_folder_manifests_detailed,
 )
-from app.speaker import run_speaker_summary
+from app.speaker import needs_warning, preserve_warning, run_speaker_summary
 from app.usage import CliUsageProvider, UsageProvider, parse_claude_rate_limit_event
 from app.voice import (
     COACH_DEFAULT_STYLE,
@@ -479,6 +479,7 @@ def create_app(
         delta_chars: int | None = None,
         full_chars: int | None = None,
         content_prefix: str = "",
+        require_warning: bool = False,
     ) -> dict[str, Any]:
         pid = proj["id"]
         state = store.get_agent_state(pid, agent)
@@ -584,6 +585,7 @@ def create_app(
             }
 
         formatted = f"{content_prefix}{_format_reply_text(res.text, is_fake)}"
+        formatted = preserve_warning(formatted, require_warning)
         msg = store.add_message(
             pid,
             agent,
@@ -1440,8 +1442,15 @@ def create_app(
                 detail="Coach can only explain answers from Claude, Gemini, GPT, or the host summary.",
             )
 
+        required = needs_warning(proj, msg["content"])
         cached = store.get_coach_note(project_id, body.message_id, body.style, body.level)
         if cached:
+            guarded = preserve_warning(cached["content"], required)
+            if guarded != cached["content"]:
+                cached = store.save_coach_note(
+                    project_id=project_id, message_id=body.message_id, style=body.style, level=body.level,
+                    content=guarded, speaker=cached.get("speaker") or "",
+                )
             return {
                 "ok": True,
                 "cached": True,
@@ -1492,7 +1501,7 @@ def create_app(
             message_id=body.message_id,
             style=body.style,
             level=body.level,
-            content=res["text"],
+            content=preserve_warning(res["text"], required),
             speaker=res.get("speaker") or "",
         )
         return {
@@ -1554,7 +1563,9 @@ def create_app(
         return {
             "ok": True,
             "stopped": False,
-            "text": res["text"],
+            "text": preserve_warning(res["text"], needs_warning(proj, *(
+                m["content"] for m in messages[-12:] if m["sender"] in VALID_AGENTS
+            ))),
             "style": body.style,
             "speaker": res.get("speaker") or "",
             "fell_back_from_claude": bool(res.get("fell_back_from_claude")),

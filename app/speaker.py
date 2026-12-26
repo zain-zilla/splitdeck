@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import re
 from typing import Any, Callable
 
 from app.db import Database
@@ -7,6 +8,20 @@ from app.protocol import DEFAULT_SPEAKER, VALID_AGENTS
 from app.usage import is_claude_limit_exhausted, is_rate_limit_error
 
 CLAUDE_LIMIT_FALLBACK_PREFIX = "Claude's limit is out — Gemini summarised instead.\n\n"
+
+
+_NOT_SAFE = re.compile(r"\bNOT\s+SAFE\b", re.IGNORECASE)
+
+
+def needs_warning(project: dict[str, Any], *answers: str) -> bool:
+    gate = project.get("last_gate") or {}
+    return any(_NOT_SAFE.search(text or "") for text in (gate.get("verdict"), *answers))
+
+
+def preserve_warning(text: str, required: bool) -> str:
+    if required and not _NOT_SAFE.search(text):
+        return "NOT SAFE. " + text
+    return text
 
 
 def build_speaker_prompt(
@@ -35,14 +50,16 @@ def build_speaker_prompt(
     return (
         f"You are the TEAM SPEAKER ({effective}) in SplitDeck for project '{project['name']}'.\n"
         "A voice narrator will read your exact reply aloud later, so write clean, short plain English.\n"
-        "RULES:\n"
-        "1. Summarize briefly in 4 short sections:\n"
-        "   - What each one said (explicitly mention any AI that did not answer)\n"
-        "   - Where they disagree (report disagreements honestly; never hide or smooth them over)\n"
-        "   - What was decided (DO NOT invent a decision; if nothing was decided, write literally: nothing decided yet)\n"
-        "   - What you need to do (what is waiting on Zilla)\n"
-        "2. You can NEVER approve anything for Zilla; you only report.\n"
-        "3. Do NOT invent facts or decisions that are not in the replies below.\n\n"
+        "Speak as one team in one short talk of at most 90 words. No headings, no lists.\n"
+        "Start with 'We' and say where we stand. Say 'We decided' only if everyone who answered "
+        "really agrees or Zilla explicitly decided. Otherwise say \"We don't agree yet\" and give "
+        "each side in one sentence. Name any AI that did not answer in the first two sentences.\n"
+        "Name who will do what only for jobs explicitly assigned in the answers. Omit unassigned jobs. "
+        "Describe confidence, uncertainty or worry only if expressed, naming whose view it is.\n"
+        "End with the one action Zilla needs to take. If none, end with \"You don't need to do anything.\"\n"
+        "Never approve anything for Zilla. Do NOT invent facts, decisions, feelings or tasks. "
+        "Preserve NOT SAFE, warnings, numbers and costs. Identify FAKE GPT as simulated; "
+        "never treat it as independent confirmation.\n\n"
         f"ZILLA ASKED:\n{user_question.strip()}\n\n"
         f"TEAM REPLIES:\n{joined}\n"
     )
@@ -82,6 +99,7 @@ def run_speaker_summary(
             hint_text=user_question,
             advance_cursor=False,
             content_prefix=prefix,
+            require_warning=needs_warning(project, *(r.get("text", "") for r in replies if r.get("ok"))),
         )
 
     try:

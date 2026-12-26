@@ -2063,7 +2063,8 @@ async function sendLiveChat(txt, target, draft = txt, useTools = false) {
           msgList.appendChild(msgEl);
         }
         if (voiceEnabled && target === "all" && ev.ok && ev.message && ev.message.content) {
-          speakText(ev.message.content, { manual: false });
+          const spoken = viewMode === "comic" ? SplitDeckComic.hostPreview(ev.message.content).preview : ev.message.content;
+          speakText(spoken, { manual: false });
         }
       } else if (ev.type === "done" && ev.state) {
         completed = true;

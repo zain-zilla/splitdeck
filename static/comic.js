@@ -82,13 +82,13 @@
     return { text: s, removedBlock };
   }
 
-  function sentenceEnds(text) {
+  function sentenceEnds(text, limit = 2) {
     const ends = [];
     for (const m of text.matchAll(/[.!?]+(?=\s|$)/g)) {
       const end = m.index + m[0].length;
       if (/(?:^|\s)(?:e\.g|i\.e|\d+)\.$/i.test(text.slice(0, end))) continue;
       ends.push(end);
-      if (ends.length === 2) break;
+      if (ends.length === limit) break;
     }
     return ends;
   }
@@ -133,6 +133,36 @@
       truncated: Boolean(cut || removedBlock),
       isCodeOnly: false,
     };
+  }
+
+  function hostPreview(summary, verdict = "") {
+    const {text, removedBlock} = stripCodeAndTables(summary);
+    const legacy = text.match(/\bwhat you need to do\b\s*:?\s*(.+)$/i);
+    // A restored warning is a verdict, not one of the team's two opening sentences.
+    const warning = /\bNOT\s+SAFE\b/i;
+    const unsafe = warning.test(summary);
+    const talk = (legacy?.[1] || text).replace(/^NOT SAFE\.\s*/i, "");
+    const ends = sentenceEnds(talk, Infinity);
+    if (ends.at(-1) !== talk.length) ends.push(talk.length);
+    const sentences = ends.map((end, i) => talk.slice(ends[i-1] || 0, end).trim());
+    const last = sentences.pop();
+    const intro = sentences.slice(0, 2).join(" ");
+    function fit(prefix) {
+      const budget = 220 - prefix.length;
+      const space = budget - last.length - 1;
+      const start = intro && space > 12 ? makeShortPreview(intro, space).preview : "";
+      const action = last.length > budget ? makeShortPreview(last, budget).preview : last;
+      return (prefix + (start ? start + " " : "") + action).trim();
+    }
+    let prefix = verdict ? verdict + ". " : "";
+    let preview = fit(prefix);
+    if (unsafe && !warning.test(preview)) {
+      prefix += "NOT SAFE. ";
+      preview = fit(prefix);
+    }
+    const lead = prefix.trim() || preview.slice(0, sentenceEnds(preview)[0] || 0);
+    return {preview, lead, rest:preview.slice(lead.length).trim(), truncated:removedBlock || !!legacy ||
+      preview !== prefix + text};
   }
 
   function createEmptyLiveTurn() {
@@ -339,7 +369,10 @@
     const parts = [];
     const verdict = gate.match(/^(?:NOT SAFE|SAFE(?: TO MERGE)?)\b/i)?.[0];
     if (gate) parts.push(verdict ? verdict + "." : gate);
-    if (summary) parts.push(summary.content);
+    if (summary) {
+      if (verdict && summary.content.startsWith(verdict + ".")) parts.pop();
+      parts.push(summary.content);
+    }
     if (round.speakerThinking) parts.push("Writing the summary…");
     if (round.speakerError) parts.push(round.speakerError.content || "Speaker summary failed.");
     parts.push(...notices);
@@ -363,6 +396,7 @@
     panels.push({
       seat: "host", title: summary ? "Host summary" : "Host", kind,
       messageId: typeof summary?.id === "number" ? summary.id : null,
+      summary: summary?.content, verdict,
       fullText: parts.join("\n\n"), model: summary?.model || "", strength: summary?.strength || "",
       solo: !seats.length,
       thinking: Boolean(round.speakerThinking && parts.length === 1),
@@ -549,6 +583,29 @@
       }
     }
 
+    function addReadAll(text, actions) {
+      const more = document.createElement("button");
+      more.type = "button";
+      more.className = "comic-btn secondary";
+      more.textContent = "Read all";
+      more.setAttribute("aria-expanded", "false");
+      more.onclick = () => {
+        const open = text.classList.toggle("expanded");
+        more.setAttribute("aria-expanded", String(open));
+        more.textContent = open ? "Show less" : "Read all";
+        text.scrollTop = 0;
+      };
+      actions.appendChild(more);
+      state.barObserver ??= new ResizeObserver(entries => {
+        for (const {target} of entries) {
+          if (!target.classList.contains("expanded")) {
+            target.nextElementSibling.firstElementChild.hidden = target.scrollHeight <= target.clientHeight + 1;
+          }
+        }
+      });
+      state.barObserver.observe(text);
+    }
+
     function renderNowBar() {
       const bar = $("comicNowBar");
       if (!bar) return;
@@ -561,7 +618,7 @@
         missing.map(m => [m.id, m.raised_by, m.question])]);
       if (key === state.barKey) return;
       state.barKey = key;
-      state.approvalObserver?.disconnect();
+      state.barObserver?.disconnect();
       bar.replaceChildren();
       if (total === 0) {
         bar.classList.remove("has-items");
@@ -602,26 +659,7 @@
         btnNo.textContent = "Reject";
         btnNo.onclick = () => ctx.decideApproval(ap.id, "rejected");
 
-        const more = document.createElement("button");
-        more.type = "button";
-        more.className = "comic-btn secondary";
-        more.textContent = "Read all";
-        more.setAttribute("aria-expanded", "false");
-        more.onclick = () => {
-          const open = text.classList.toggle("expanded");
-          more.setAttribute("aria-expanded", String(open));
-          more.textContent = open ? "Show less" : "Read all";
-          text.scrollTop = 0;
-        };
-        actions.appendChild(more);
-        state.approvalObserver ??= new ResizeObserver(entries => {
-          for (const {target} of entries) {
-            if (!target.classList.contains("expanded")) {
-              target.nextElementSibling.firstElementChild.hidden = target.scrollHeight <= target.clientHeight + 1;
-            }
-          }
-        });
-        state.approvalObserver.observe(text);
+        addReadAll(text, actions);
         actions.appendChild(btnOk);
         actions.appendChild(btnNo);
         row.appendChild(actions);
@@ -661,6 +699,7 @@
           ctx.resolveMissing(card.id, val);
         };
 
+        addReadAll(text, actions);
         actions.appendChild(inp);
         actions.appendChild(btnSave);
         row.appendChild(actions);
@@ -808,6 +847,19 @@
       body.appendChild(bubble);
       article.appendChild(body);
 
+      if (seat === "host") {
+        const swap = document.createElement("button");
+        swap.type = "button";
+        swap.className = "comic-btn dark-pill comic-host-swap";
+        swap.title = "Change host";
+        swap.setAttribute("aria-label", swap.title);
+        swap.textContent = "\u21c4";
+        swap.onclick = event => {
+          event.stopPropagation();
+          ctx.swapHost();
+        };
+        article.appendChild(swap);
+      }
       const refs = { article, avatar, head, bubble, say, actions };
       const activate = () => {
         if (!refs.panel.thinking) openReader(refs.index, article);
@@ -850,7 +902,8 @@
       if (!old || old.fullText !== panel.fullText || old.thinking !== panel.thinking) {
         const preview = panel.thinking
           ? { preview: panel.fullText, lead: panel.fullText, rest: "", truncated: false }
-          : makeShortPreview(panel.fullText);
+          : panel.summary ? hostPreview(panel.summary, panel.verdict) : makeShortPreview(panel.fullText);
+        if (panel.summary && stripCodeAndTables(panel.fullText).text !== preview.preview) preview.truncated = true;
         if (refs.preview?.preview !== preview.preview) setSayContent(say, preview);
         refs.preview = preview;
       }
@@ -947,7 +1000,7 @@
         btnPlay.setAttribute("aria-label", `Play ${panel.title} answer aloud`);
         btnPlay.onclick = (ev) => {
           ev.stopPropagation();
-          ctx.speakText(refs.panel.fullText, { manual: true });
+          ctx.speakText(refs.panel.summary ? refs.preview.preview : refs.panel.fullText, { manual: true });
         };
         btnPlay.textContent = "▶";
         btnPlay.classList.add("comic-panel-play");
@@ -1091,20 +1144,7 @@
       if (hostImg) hostImg.src = hostImage();
 
       if (others) others.replaceChildren();
-      if (speaker) {
-        speaker.replaceChildren();
-        speaker.appendChild(createRingsSvg("comic-reader-rings"));
-        const tag = document.createElement("span");
-        tag.className = "comic-name-tag";
-        tag.dataset.coachSpeakerTag = "1";
-        tag.textContent = "Coach";
-        speaker.appendChild(tag);
-        const orb = document.createElement("img");
-        orb.className = "comic-reader-orb";
-        orb.src = hostImage();
-        orb.alt = "";
-        speaker.appendChild(orb);
-      }
+      speaker?.replaceChildren();
 
       if (errEl) {
         errEl.hidden = true;
@@ -1162,11 +1202,7 @@
         btnGotIt.textContent = "Got it";
         btnGotIt.onclick = () => {
           ctx.stopSpeaking();
-          if (state.coach.mode === "where" || state.coach.openedFromList) {
-            closeReader({ restoreFocus: true });
-          } else {
-            exitCoachToFullAnswer();
-          }
+          closeReader({ restoreFocus: true });
         };
         actions.appendChild(btnGotIt);
 
@@ -1180,24 +1216,10 @@
           actions.appendChild(btnSimpler);
         }
 
-        const btnPlay = document.createElement("button");
-        btnPlay.type = "button";
-        btnPlay.id = "btnCoachPlay";
-        btnPlay.className = "comic-btn secondary";
-        btnPlay.textContent = "▶ Play";
-        btnPlay.onclick = () =>
-          ctx.speakText(state.coach.text, { manual: true, speaker: "coach", style: state.coach.style });
-        actions.appendChild(btnPlay);
-
-        if (ctx.isVoiceSpeaking()) {
-          const btnStopVoice = document.createElement("button");
-          btnStopVoice.type = "button";
-          btnStopVoice.id = "btnCoachStopVoice";
-          btnStopVoice.className = "comic-btn danger-solid";
-          btnStopVoice.textContent = "Stop speaking";
-          btnStopVoice.onclick = () => ctx.stopSpeaking();
-          actions.appendChild(btnStopVoice);
-        }
+        const voice = document.createElement("button");
+        voice.type = "button";
+        actions.appendChild(voice);
+        updateCoachVoice(voice, ctx.isVoiceSpeaking());
         coachEl.appendChild(actions);
       }
 
@@ -1220,12 +1242,14 @@
       navEl.appendChild(btnClose);
 
       progEl.replaceChildren();
-      const label = document.createElement("span");
-      label.id = "comicReaderCount";
-      label.textContent = state.coach.level === "simpler" && state.coach.mode === "explain"
-        ? "Coach · Simpler"
-        : "Coach";
-      progEl.appendChild(label);
+    }
+
+    function updateCoachVoice(button, speaking) {
+      button.id = speaking ? "btnCoachStopVoice" : "btnCoachPlay";
+      button.className = "comic-btn " + (speaking ? "danger-solid" : "secondary");
+      button.textContent = speaking ? "Stop speaking" : "\u25b6 Play";
+      button.onclick = speaking ? () => ctx.stopSpeaking() : () =>
+        ctx.speakText(state.coach.text, { manual: true, speaker: "coach", style: state.coach.style });
     }
 
     async function startCoachExplain(panel, { level = "normal" } = {}) {
@@ -1626,6 +1650,7 @@
     }
 
     function setMoreOpen(flag) {
+      if (state.moreOpen === Boolean(flag)) return;
       state.moreOpen = Boolean(flag);
       const panel = $("comicMorePanel");
       const btn = $("btnComicMore");
@@ -1634,7 +1659,12 @@
         panel.setAttribute("aria-hidden", String(!state.moreOpen));
       }
       if (btn) btn.setAttribute("aria-expanded", String(state.moreOpen));
-      if (state.moreOpen) syncMoreMenuState();
+      if (state.moreOpen) {
+        syncMoreMenuState();
+        $("btnCloseComicMore").focus();
+      } else {
+        btn?.focus({preventScroll:true});
+      }
     }
 
     function syncMoreMenuState() {
@@ -1782,6 +1812,13 @@
 
       const btnMore = $("btnComicMore");
       if (btnMore) btnMore.onclick = () => setMoreOpen(!state.moreOpen);
+      document.addEventListener("click", event => {
+        if (state.moreOpen && !btnMore.contains(event.target) && !$("comicMorePanel").contains(event.target)) {
+          setMoreOpen(false);
+        }
+      }, true);
+      const recap = $("btnWhereWasI");
+      recap.onclick = () => openCoachWhereWasI(recap);
       const btnCloseMore = $("btnCloseComicMore");
       if (btnCloseMore) btnCloseMore.onclick = () => setMoreOpen(false);
 
@@ -1804,7 +1841,7 @@
         ["comicMorePlan", () => { setMoreOpen(false); ctx.triggerPlan(); }],
         ["comicMoreFix", () => { setMoreOpen(false); ctx.triggerFix(); }],
         ["comicMoreSummarise", () => { setMoreOpen(false); ctx.triggerSummarise(); }],
-        ["comicMoreWhereWasI", () => { openCoachWhereWasI($("comicMoreWhereWasI")); }],
+        ["comicMoreWhereWasI", () => { openCoachWhereWasI(btnMore); }],
         ["comicMoreSwapHost", () => { ctx.swapHost(); }],
       ];
       for (const [id, fn] of moreActions) {
@@ -1836,7 +1873,8 @@
       const bar = $("comicStopVoiceBar");
       if (bar) bar.classList.toggle("active", Boolean(isSpeaking));
       if (state.readerOpen && state.coach.active && !state.coach.thinking) {
-        renderCoachOverlay();
+        const voice = $("btnCoachPlay") || $("btnCoachStopVoice");
+        if (voice) updateCoachVoice(voice, isSpeaking);
       }
     }
 
@@ -1872,6 +1910,7 @@
   return {
     FIXED_AI_ORDER,
     makeShortPreview,
+    hostPreview,
     groupMessagesIntoRounds,
     determineBigAgent,
     buildRoundPanels,

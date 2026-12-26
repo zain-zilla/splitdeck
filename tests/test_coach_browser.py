@@ -92,7 +92,7 @@ class CoachBrowserRunner:
             )
         return RunResult(
             ok=True,
-            text="The computer is upset about one missing bracket on line 12, so the build is still NOT SAFE. Costs stay at $42. Let us give line 12 its bracket.",
+            text="The computer is upset about one missing bracket on line 12. Costs stay at $42. Let us give line 12 its bracket.",
             model=model,
             strength=effort,
         )
