@@ -252,8 +252,8 @@ class GuardedAdapter:
             "extra_dirs": extra_dirs,
             "timeout_sec": timeout_sec,
         }
-        if role == "web":
-            if self.is_fake:
+        if role in ("web", "web_context"):
+            if self.is_fake and role == "web":
                 return AdapterResult(ok=False, text="", model=model, error="GPT can't search here")
             kwargs.update(mode="read-only", work_dir="", session_id="", extra_dirs=[], timeout_sec=min(90, timeout_sec))
         target_fn = getattr(self.inner.send, "_mock_wraps", None) or self.inner.send
@@ -292,7 +292,7 @@ class ClaudeAdapter:
             return AdapterResult(ok=False, text="", model=model, strength=effort, error="claude CLI not found on PATH")
 
         allow_edits = mode == "write"
-        perm = "dontAsk" if role == "web" else "acceptEdits" if allow_edits else "plan"
+        perm = "dontAsk" if role in ("web", "web_context") else "acceptEdits" if allow_edits else "plan"
         cmd = [
             exe,
             "-p",
@@ -307,9 +307,10 @@ class ClaudeAdapter:
             cmd.extend(["--model", model])
         if effort:
             cmd.extend(["--effort", effort])
-        if role == "web":
+        if role in ("web", "web_context"):
+            tools = "WebSearch,WebFetch" if role == "web" else ""
             cmd.extend(["--safe-mode", "--strict-mcp-config", "--no-session-persistence",
-                        "--tools", "WebSearch,WebFetch", "--allowedTools", "WebSearch,WebFetch"])
+                        "--tools", tools, "--allowedTools", tools])
         if session_id:
             cmd.extend(["--resume", session_id])
         for d in extra_dirs or []:
@@ -487,11 +488,14 @@ class GeminiAdapter:
         allow_edits = mode == "write"
         agy_mode = "accept-edits" if allow_edits else "plan"
         cmd = [exe, "--mode", agy_mode, "--disable-slash-commands", "--output-format", "text"]
-        if role == "web":
+        if role in ("web", "web_context"):
             # Session only. Plan mode alone still allows workspace reads.
             permissions = {"allow": ["read_url(*)"], "deny": [
                 "read_file(*)", "write_file(*)", "command(*)", "unsandboxed(*)", "mcp(*)", "execute_url(*)",
             ]}
+            if role == "web_context":
+                permissions["allow"] = []
+                permissions["deny"].append("read_url(*)")
             cmd.extend(["--no-server", "--settings", json.dumps({"permissions": permissions})])
         slug_strength = ""
         if model and model != "gemini-default":
@@ -700,11 +704,11 @@ class CodexAdapter:
             effort=effort,
         )
 
-        if role == "web":
+        if role in ("web", "web_context"):
             disabled = ("shell_tool", "unified_exec", "plugins", "apps", "hooks", "multi_agent",
                         "browser_use", "computer_use", "image_generation", "view_image")
             cmd[2:2] = ["--ignore-user-config", "--ignore-rules", "--ephemeral",
-                        "-c", "project_doc_max_bytes=0", "-c", "web_search=live",
+                        "-c", "project_doc_max_bytes=0", "-c", "web_search=live" if role == "web" else "web_search=disabled",
                         *[arg for feature in disabled for arg in ("--disable", feature)]]
         if project_tools:
             # Explicit file data is already guarded and in the prompt.

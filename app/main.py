@@ -59,7 +59,7 @@ from app.runners import (
     capture_folder_manifest,
     diff_folder_manifests_detailed,
 )
-from app.web import present_web, web_prompt, web_summary
+from app.web import present_web, web_prompt, web_summary, follow_up
 from app.speaker import needs_gate_warning, needs_warning, preserve_warning, run_speaker_summary, warnings_in
 from app.usage import CliUsageProvider, UsageProvider, parse_claude_rate_limit_event, exhausted_until, chat_failure
 from app.voice import (
@@ -746,8 +746,9 @@ def create_app(
         chat_seen = state["chat_last_seen_msg_id"]
         chat_sess = state["chat_session_id"]
         seen_up_to = max((m["id"] for m in all_msgs), default=chat_seen)
+        context = "" if use_tools else follow_up(all_msgs, web)
         can_use_pool = (
-            not use_tools and not web
+            not use_tools and not web and not context
             and persistent_pool is not None
             and (agent != "gpt" or effective_gpt_mode == "codex" or custom_chat_pool_injected)
         )
@@ -925,7 +926,7 @@ def create_app(
             }
 
         # One-shot read-only chat path (`use_tools=True`, FakeGPT, or test runner without persistent pool)
-        if use_tools or web:
+        if use_tools or web or context:
             # A persistent thread ID is not a resumable CLI session. Invalidate
             # both caches so the following quick turn includes the tools reply.
             chat_sess = ""
@@ -933,7 +934,7 @@ def create_app(
             if persistent_pool is not None:
                 persistent_pool.reset(pid, agent)
         if web:
-            prompt = web_prompt(hint_text)
+            prompt = context + web_prompt(hint_text)
             delta_chars = full_chars = len(prompt)
         elif not chat_sess:
             prompt, delta_chars, full_chars = build_recap_prompt(
@@ -953,6 +954,10 @@ def create_app(
                 quick_chat_no_tools=not use_tools,
             )
 
+        if context and not web:
+            prompt = context + prompt
+            delta_chars += len(context)
+            full_chars += len(context)
         gpt_tools = agent == "gpt" and use_tools
         files = {}
         if gpt_tools:
@@ -982,7 +987,7 @@ def create_app(
         store.update_project(pid, active_agent=agent, active_model=model)
         t0 = time.perf_counter()
         try:
-            res = run_one_shot(prompt, chat_sess, "web" if web else "chat_tools" if gpt_tools else "chat")
+            res = run_one_shot(prompt, chat_sess, "web" if web else "web_context" if context else "chat_tools" if gpt_tools else "chat")
             if files:
                 label = "Shared with GPT" if res.ok else "GPT file request failed"
                 store.add_message(pid, "system", label + ": " + ", ".join(files), kind="notice")
@@ -1062,7 +1067,7 @@ def create_app(
             total_ms=total_ms,
         )
         new_chat_seen = max(chat_seen, seen_up_to)
-        store.set_agent_state(pid, agent, chat_last_seen_msg_id=new_chat_seen, chat_session_id="" if use_tools or web else res.session_id)
+        store.set_agent_state(pid, agent, chat_last_seen_msg_id=new_chat_seen, chat_session_id="" if use_tools or web or context else res.session_id)
         return {
             "ok": True,
             "stopped": False,

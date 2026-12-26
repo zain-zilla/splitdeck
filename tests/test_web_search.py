@@ -91,3 +91,17 @@ def test_host_news():
     assert web_summary(rows) == news + " GPT and Claude gave sources. Gemini gave none."
     assert web_summary(rows[::2]).startswith("Slow.")
     assert web_summary(rows[2:]).startswith("Unverified. Fast.")
+
+
+def test_fuel_leak_context():
+    from app.web import follow_up, WEB_LABEL
+    from app.protocol import _history_messages
+    rows = [dict(sender="zilla",kind="chat",content="Space news"),
+            dict(sender="gpt",kind="web",content="Fuel leak. https://example.org " + "x"*1500),
+            dict(sender="system",kind="speaker_summary",model="web-recap",content="Fuel leak delayed launch."),
+            dict(sender="zilla",kind="chat",content="Tell me more about that fuel leak")]
+    quick = follow_up(rows, False)
+    assert WEB_LABEL in quick and "Fuel leak." in quick and "example.org" not in quick
+    assert len(quick.split("gpt: ")[1].strip()) <= 1200
+    assert "Space news" in follow_up(rows, True) and "Fuel leak delayed launch." in follow_up(rows, True)
+    assert "Fuel leak" not in str(_history_messages(rows))
