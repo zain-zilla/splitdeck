@@ -665,3 +665,14 @@ body.calm #codeRoomView *::after {
     max-width: 100%;
   }
 }
+
+/* Narrow: normal page flow, nothing may shrink or overlap */
+@media (max-width: 899px) {
+  .code-room-view .cr-workspace { display: flex; flex-direction: column; flex: none; }
+  .code-room-view :is(.cr-col, #codeEditorCard) { flex: none; height: auto; }
+  .code-room-view .cr-editor-wrap { flex: none; height: max(300px, 50dvh); }
+  body.code-room-big .cr-editor-wrap { height: max(300px, 68dvh); }
+}
+@media (max-width: 719px) {
+  .code-room-view .cr-files-list { flex: 1 0 100%; order: 2; }
+}

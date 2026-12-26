@@ -207,6 +207,66 @@ async function checkRoomRules(width, height) {
   }
 }
 
+async function checkAllButtonsUncovered(sizes) {
+  for (const look of ["alien", "punk"]) {
+    await evalFn((theme) => {
+      document.body.classList.remove("comic-theme-alien", "comic-theme-punk");
+      document.body.classList.add(theme === "punk" ? "comic-theme-punk" : "comic-theme-alien");
+    }, look);
+
+    for (const [w, h] of sizes) {
+      await setViewport(w, h);
+      for (const big of [false, true]) {
+        await evalFn((wantBig) => {
+          const isBig = document.body.classList.contains("code-room-big");
+          if (isBig !== wantBig) {
+            document.getElementById("btnCodeBig").click();
+          }
+        }, big);
+        await evalFn(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
+
+        const issues = await evalFn(() => {
+          const view = document.getElementById("codeRoomView");
+          const problems = [];
+          const btns = [...view.querySelectorAll("button")].filter((b) => {
+            if (b.hidden || b.closest("[hidden]")) return false;
+            const r = b.getBoundingClientRect();
+            return r.width > 0 && r.height > 0;
+          });
+          for (const b of btns) {
+            b.scrollIntoView({ behavior: "instant", block: "center", inline: "center" });
+            const r = b.getBoundingClientRect();
+            const cx = r.left + r.width / 2;
+            const cy = r.top + r.height / 2;
+            if (cx < 0 || cx > window.innerWidth || cy < 0 || cy > window.innerHeight) {
+              problems.push(`${b.id || b.textContent.trim()} out of viewport (${Math.round(cx)},${Math.round(cy)})`);
+              continue;
+            }
+            const top = document.elementFromPoint(cx, cy);
+            if (!top || (top !== b && !b.contains(top) && !top.contains(b))) {
+              problems.push(`${b.id || b.textContent.trim()} covered by ${top ? (top.id || top.className || top.tagName) : "null"}`);
+            }
+          }
+          return { count: btns.length, problems };
+        });
+
+        const tag = `${look} ${w}x${h} ${big ? "big" : "normal"}`;
+        assert.ok(issues.count >= 4, `${tag}: expected visible buttons, got ${issues.count}`);
+        assert.deepEqual(issues.problems, [], `${tag}: covered buttons: ${issues.problems.join("; ")}`);
+      }
+    }
+  }
+  // Restore Alien look and normal view
+  await evalFn(() => {
+    document.body.classList.remove("comic-theme-punk");
+    document.body.classList.add("comic-theme-alien");
+    if (document.body.classList.contains("code-room-big")) {
+      document.getElementById("btnCodeBig").click();
+    }
+    document.getElementById("codeRoomView").scrollTop = 0;
+  });
+}
+
 (async () => {
   const { targetId } = await cmd("Target.createTarget", { url: "about:blank" });
   ({ sessionId: sid } = await cmd("Target.attachToTarget", { targetId, flatten: true }));
@@ -299,10 +359,19 @@ async function checkRoomRules(width, height) {
     await clickSel("#btnCode", "Re-enter Code room");
     await waitFor(() => document.body.classList.contains("code-room-mode"), "Re-entered Code room");
 
-    // 3. Check layout rules across 1366, 1920, 907, 829
+    // 3. Check layout rules across 1366, 1920, 907, 829 and verify every visible button is uncovered across all 7 sizes in Normal & Big code and Alien & Punk
     for (const [w, h] of [[1366, 860], [1920, 1000], [907, 1053], [829, 1036]]) {
       await checkRoomRules(w, h);
     }
+    await checkAllButtonsUncovered([
+      [390, 844],
+      [390, 660],
+      [700, 900],
+      [829, 1036],
+      [907, 1053],
+      [1366, 768],
+      [1920, 1000],
+    ]);
 
     // 3a. Point 3 checks at 907x1053: slim bars, 2/3 code width, >= 18 lines normal, >= 28 lines Big code, Esc preserves cursor, A-/A+ 15-26px
     await setViewport(907, 1053);
