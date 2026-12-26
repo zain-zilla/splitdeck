@@ -165,6 +165,14 @@ def _cap_speech_text(s: str, max_chars: int) -> str:
     if len(s) <= max_chars:
         return s
     budget = max(40, max_chars - len(CUTOFF_SUFFIX))
+    # Put late warnings ahead of ordinary prose before applying the voice cap.
+    from app.speaker import warnings_in
+
+    late = [line for line in warnings_in(s) if line not in s[:budget]]
+    if late:
+        for line in late:
+            s = s.replace(line, "")
+        s = " ".join(late) + " " + s.strip()
     window = s[:budget]
     # Find the last clean sentence boundary (., !, ?) followed by end or whitespace
     last_end = -1

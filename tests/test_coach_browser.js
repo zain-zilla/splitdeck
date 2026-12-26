@@ -112,11 +112,13 @@ async function runTests() {
   check((el("comicReader").innerText.match(/\bCoach\b/g) || []).length === 1, "One visible Coach tag");
   check(!el("comicReaderSpeaker").textContent.includes("Claude"), "Coach view never attributes coach text to Claude");
   check(el("comicCoachText").textContent.includes("NOT SAFE") && el("comicCoachText").textContent.includes("$42"), "Coach text keeps facts");
+  check(el("comicCoachText").innerText.includes("You could lose your data."), "Coach keeps data warning");
   check(Boolean(el("btnCoachGotIt")) && Boolean(el("btnCoachSimpler")) && Boolean(el("btnCoachFullAnswer")), "Got it, Simpler, and Full answer buttons shown");
 
   // Verify speed slider updates playbackRate with preservesPitch and makes ZERO extra ElevenLabs calls!
   for (let i = 0; i < 40 && !activeVoiceAudio; i++) await wait(40);
   const sBeforeSpeed = await stats();
+  check(sBeforeSpeed.el_texts[0]?.includes("You could lose your data."), "Coach reads data warning");
   check(sBeforeSpeed.el_texts[0]?.includes("NOT SAFE."), "Omitted warning restored in speech");
   check(el("btnCoachStopVoice")?.checkVisibility() && !el("btnCoachPlay")?.checkVisibility(), "Only Stop speaking during playback");
   check(sBeforeSpeed.el_calls >= 1, "Coach auto-spoke using Coach 12");
@@ -147,6 +149,7 @@ async function runTests() {
   for (let i = 0; i < 60 && !(el("comicCoachText")?.textContent || "").includes("pad muted"); i++) await wait(50);
   const sAfterSimpler = await stats();
   check((el("comicCoachText")?.textContent || "").includes("pad muted"), "Simpler explanation shown");
+  check(el("comicCoachText").innerText.includes("You could lose your data."), "Simpler keeps data warning");
   check(sAfterSimpler.ai_calls === sBeforeSimpler.ai_calls + 1, "Simpler made 1 AI call");
   stopSpeaking();
 

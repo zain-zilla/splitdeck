@@ -540,6 +540,27 @@ function checkFixes() {
   const spoken = [];
   try {
     speakText = text => spoken.push(text);
+    for (const warning of [
+      "Get emergency help right away for chest pain.",
+      "You could lose your money.",
+      "This can cause data loss.",
+      "Danger! Do not touch live wires.",
+    ]) {
+      const answer = "We checked. Here is our answer. " + warning + " More details. Check again.";
+      show(...["claude", "gemini", "gpt"].map(a => msg(a, "chat", answer)), msg("claude", "speaker_summary", answer));
+      for (const seat of ["claude", "gemini", "gpt", "host"]) {
+        const bubble = panel(seat).querySelector(".comic-say");
+        check("warning", bubble.checkVisibility() && bubble.innerText.includes(warning), seat + " " + warning);
+        panel(seat).querySelector("[data-comic-play]").click();
+        check("warning", spoken.pop().includes(warning), "speech " + seat + " " + warning);
+      }
+    }
+    show(msg("claude", "chat", "Details below.\n| Risk | Danger of data loss |"));
+    const alert = panel("claude").querySelector("[data-read-all]");
+    check("warning", alert.checkVisibility() && alert.innerText.includes("Important warning inside. Read all"), "table alert");
+    alert.click();
+    check("warning", el("comicReaderBody").innerText.includes("Danger of data loss"), "full warning");
+    comicView.closeReader();
     for (const verdict of ["NOT SAFE", "SAFE", "SAFE TO MERGE"]) {
       show(msg("system","gate_verdict","MERGE GATE: " + verdict),msg("claude","speaker_summary","Two agree."));
       const expected = verdict + ". Two agree.";

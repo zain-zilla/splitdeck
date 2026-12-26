@@ -13,6 +13,19 @@ CLAUDE_LIMIT_FALLBACK_PREFIX = "Claude's limit is out — Gemini summarised inst
 _NOT_SAFE = re.compile(r"\bNOT\s+SAFE\b")
 
 
+_CAUTION = re.compile(r"\b(?:emergenc(?:y|ies)|urgent(?:ly)?|call (?:a |your |the )?doctor|danger(?:ous)?|do not|don['’]t|stop|(?:los(?:e|ing|s)|lost|erase|delete|wipe|destroy)\b[^.!?\n]{0,55}\b(?:money|funds|savings|data|files)|(?:money|data|file) loss)\b", re.I)
+
+
+def warnings_in(*texts: str) -> tuple[str, ...]:
+    lines = {}
+    for text in texts:
+        for line in re.split(r"(?<=[.!?])\s+|\n+", text):
+            line = line.strip()
+            if _CAUTION.search(line) or (_NOT_SAFE.search(line) and line.strip(".!") != "NOT SAFE"):
+                lines.setdefault(line, None)
+    return tuple(lines)
+
+
 def needs_warning(*answers: str) -> bool:
     """True only when one of the given round/answer texts carries the uppercase NOT SAFE verdict."""
     return any(_NOT_SAFE.search(text or "") for text in answers)
@@ -24,7 +37,10 @@ def needs_gate_warning(project: dict[str, Any]) -> bool:
     return bool(_NOT_SAFE.search(str(gate.get("verdict") or "")))
 
 
-def preserve_warning(text: str, required: bool) -> str:
+def preserve_warning(text: str, required: bool, warnings: tuple[str, ...] = ()) -> str:
+    missing = [line for line in warnings if line not in text]
+    if missing:
+        text = " ".join(missing) + "\n\n" + text
     if required and not _NOT_SAFE.search(text):
         return "NOT SAFE. " + text
     return text
@@ -64,6 +80,7 @@ def build_speaker_prompt(
         "Describe confidence, uncertainty or worry only if expressed, naming whose view it is.\n"
         "End with the one action Zilla needs to take. If none, end with \"You don't need to do anything.\"\n"
         "Never approve anything for Zilla. Do NOT invent facts, decisions, feelings or tasks. "
+        "Put the most important warning, if any, in the second sentence. "
         "Preserve NOT SAFE, warnings, numbers and costs. Identify FAKE GPT as simulated; "
         "never treat it as independent confirmation.\n\n"
         f"ZILLA ASKED:\n{user_question.strip()}\n\n"
@@ -105,6 +122,7 @@ def run_speaker_summary(
             hint_text=user_question,
             advance_cursor=False,
             content_prefix=prefix,
+            warnings=warnings_in(*(r.get("text", "") for r in replies if r.get("ok"))),
             require_warning=needs_warning(*(r.get("text", "") for r in replies if r.get("ok"))),
         )
 

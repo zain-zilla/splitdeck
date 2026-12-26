@@ -607,3 +607,11 @@ def test_omitted_not_safe_survives_summary_and_coach_storage(tmp_path: Path) -> 
     }).json()["text"] == "Cook the chicken."
     assert client_p.post(f"/api/projects/{pid_p}/summarise").json()["ok"]
     assert db_prose.get_messages(pid_p)[-1]["content"] == "Cook the chicken."
+
+
+def test_long_speech_keeps_late_warning():
+    from app.voice import clean_text_for_speech
+
+    warning = "Get emergency help right away."
+    spoken, blocked, _ = clean_text_for_speech("Background details. " * 60 + warning)
+    assert not blocked and warning in spoken and len(spoken) <= 900

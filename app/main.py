@@ -58,7 +58,7 @@ from app.runners import (
     capture_folder_manifest,
     diff_folder_manifests_detailed,
 )
-from app.speaker import needs_gate_warning, needs_warning, preserve_warning, run_speaker_summary
+from app.speaker import needs_gate_warning, needs_warning, preserve_warning, run_speaker_summary, warnings_in
 from app.usage import CliUsageProvider, UsageProvider, parse_claude_rate_limit_event
 from app.voice import (
     AlignmentPrefixStripper,
@@ -488,6 +488,7 @@ def create_app(
         full_chars: int | None = None,
         content_prefix: str = "",
         require_warning: bool = False,
+        warnings: tuple[str, ...] = (),
     ) -> dict[str, Any]:
         pid = proj["id"]
         state = store.get_agent_state(pid, agent)
@@ -593,7 +594,7 @@ def create_app(
             }
 
         formatted = f"{content_prefix}{_format_reply_text(res.text, is_fake)}"
-        formatted = preserve_warning(formatted, require_warning)
+        formatted = preserve_warning(formatted, require_warning, warnings)
         msg = store.add_message(
             pid,
             agent,
@@ -1529,9 +1530,10 @@ def create_app(
             )
 
         required = needs_warning(msg["content"])
+        warnings = warnings_in(msg["content"])
         cached = store.get_coach_note(project_id, body.message_id, body.style, body.level)
         if cached:
-            guarded = preserve_warning(cached["content"], required)
+            guarded = preserve_warning(cached["content"], required, warnings)
             if guarded != cached["content"]:
                 cached = store.save_coach_note(
                     project_id=project_id, message_id=body.message_id, style=body.style, level=body.level,
@@ -1587,7 +1589,7 @@ def create_app(
             message_id=body.message_id,
             style=body.style,
             level=body.level,
-            content=preserve_warning(res["text"], required),
+            content=preserve_warning(res["text"], required, warnings),
             speaker=res.get("speaker") or "",
         )
         return {

@@ -97,7 +97,32 @@
    * Rule 5: Short first — 1 to 2 sentences, 160 chars at most, cut cleanly at sentence or word end,
    * without code blocks or tables, and with zero extra AI calls.
    */
+  const caution = /\b(?:emergenc(?:y|ies)|urgent(?:ly)?|call (?:a |your |the )?doctor|danger(?:ous)?|do not|don['’]t|stop|(?:los(?:e|ing|s)|lost|erase|delete|wipe|destroy)\b[^.!?\n]{0,55}\b(?:money|funds|savings|data|files)|(?:money|data|file) loss)\b/i;
+  const hasWarning = text => caution.test(text) || /\bNOT\s+SAFE\b/.test(text);
+
+  function includeWarnings(short, raw) {
+    if (!hasWarning(raw)) return short;
+    const {text} = stripCodeAndTables(raw);
+    const ends = sentenceEnds(text, Infinity);
+    if (ends.at(-1) !== text.length) ends.push(text.length);
+    const missing = ends.map((end, i) => text.slice(ends[i - 1] || 0, end).trim())
+      .filter(line => hasWarning(line) && !short.preview.includes(line));
+    let fenced = false;
+    const hidden = raw.split(/\r?\n/).some(line => {
+      if (line.trimStart().startsWith("\x60\x60\x60")) fenced = !fenced;
+      return hasWarning(line) && (fenced || !stripCodeAndTables(line).text);
+    });
+    if (!missing.length && !hidden) return short;
+    const lead = short.preview.startsWith("NOT SAFE.") ? "NOT SAFE." : "";
+    const rest = [...missing, short.preview.slice(lead.length).trim()].filter(Boolean).join(" ");
+    return {...short, lead, rest, preview: (lead + " " + rest).trim(), truncated: true, hidden};
+  }
+
   function makeShortPreview(rawText, maxChars = 160) {
+    return includeWarnings(shortText(rawText, maxChars), rawText);
+  }
+
+  function shortText(rawText, maxChars) {
     const raw = String(rawText || "").trim();
     if (!raw) {
       return { preview: "", lead: "", rest: "", truncated: false, isCodeOnly: false };
@@ -161,8 +186,8 @@
       preview = fit(prefix);
     }
     const lead = prefix.trim() || preview.slice(0, sentenceEnds(preview)[0] || 0);
-    return {preview, lead, rest:preview.slice(lead.length).trim(), truncated:removedBlock || !!legacy ||
-      preview !== prefix + text};
+    return includeWarnings({preview, lead, rest:preview.slice(lead.length).trim(), truncated:removedBlock || !!legacy ||
+      preview !== prefix + text}, summary);
   }
 
   function createEmptyLiveTurn() {
@@ -882,7 +907,7 @@
       const ai = panel.seat !== "host";
       const showWhereWasI = !ai && isLastMessageOlderThan3Hours(ctx.getState()?.messages);
       const controls = JSON.stringify([
-        panel.title, panel.kind, panel.streaming, panel.thinking, panel.isFake,
+        Boolean(refs.preview.hidden), panel.title, panel.kind, panel.streaming, panel.thinking, panel.isFake,
         panel.entries?.length, Boolean(panel.fullText), panel.needsSummariseButton,
         panel.needsSummariseButton && ctx.isBusy(), showWhereWasI,
         ai && ctx.getSeatTagMeta(panel.seat, panel), ai && ctx.getUsagePercent(panel.seat),
@@ -904,7 +929,8 @@
         btnAll.dataset.readAll = panel.seat;
         refs.readAll = btnAll;
         btnAll.hidden = !refs.preview.truncated;
-        btnAll.textContent = "Read all";
+        if (refs.preview.hidden) btnAll.style.whiteSpace = "normal";
+        btnAll.textContent = refs.preview.hidden ? "Important warning inside. Read all" : "Read all";
         btnAll.onclick = (ev) => {
           ev.stopPropagation();
           openReader(refs.index, article);
@@ -970,7 +996,7 @@
         btnPlay.setAttribute("aria-label", `Play ${panel.title} answer aloud`);
         btnPlay.onclick = (ev) => {
           ev.stopPropagation();
-          ctx.speakText(refs.panel.summary ? refs.preview.preview : refs.panel.fullText, { manual: true, targetEl: refs.say });
+          ctx.speakText(refs.panel.summary || hasWarning(refs.panel.fullText) ? refs.preview.preview : refs.panel.fullText, { manual: true, targetEl: refs.say });
         };
         btnPlay.textContent = "▶";
         btnPlay.classList.add("comic-panel-play");
