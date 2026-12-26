@@ -1,5 +1,5 @@
-const CACHE_NAME = "splitdeck-shell-web-v1";
-const SHELL_ASSETS = ["/static/look/logo_top.webp"];
+const CACHE_NAME = "splitdeck-shell-code-room-v1";
+const SHELL_ASSETS = ["/static/look/logo_top.webp", "/static/code-room.css", "/static/code-room.js"];
 
 self.addEventListener("install", (event) => {
   event.waitUntil(

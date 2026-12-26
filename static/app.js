@@ -15,6 +15,7 @@ let readingReturnFocus = null;
 let readingController = null;
 let readAlongController = null;
 let focusController = null;
+let codeRoomController = null;
 let mediaUpgraded = false;
 let lastUsageData = null;
 let modelCatalog = { claude: [], gemini: [], gpt: [], loading: false, loaded: false };
@@ -2998,6 +2999,30 @@ if (window.SplitDeckFocus && typeof window.SplitDeckFocus.createFocusController 
     },
   });
   focusController.bindControls();
+}
+if (window.SplitDeckCodeRoom && typeof window.SplitDeckCodeRoom.createCodeRoomController === "function") {
+  codeRoomController = window.SplitDeckCodeRoom.createCodeRoomController({
+    closeOverlays: () => {
+      if (focusController && focusController.isActive()) focusController.leave();
+      closeDrawers();
+      setEnergyOpen(false);
+      setSoundOpen(false);
+      setReadingOpen(false);
+      setQuestionsOpen(false);
+      closeModelPicker();
+      if (el("comicMorePanel")?.classList.contains("open")) {
+        el("btnCloseComicMore")?.click();
+      }
+    },
+    speakText: (text, opts) => speakText(text, opts),
+    stopSpeaking: () => stopSpeaking(),
+    isVoiceSpeaking: () => voiceSpeaking,
+    getUsage: () => lastUsageData,
+    refreshUsage: () => loadUsage(),
+    getCalm: () => calmPref,
+    onLeave: () => syncLayoutMode(),
+  });
+  codeRoomController.bindControls();
 }
 setViewMode(viewMode, { persist: false });
 syncLayoutMode();

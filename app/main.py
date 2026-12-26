@@ -7,6 +7,7 @@ import inspect
 import json
 import os
 import queue
+import secrets
 import threading
 import time
 import re
@@ -15,7 +16,7 @@ from pathlib import Path
 from typing import Any, Callable, Literal
 
 from fastapi import FastAPI, HTTPException
-from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -23,6 +24,7 @@ from app.adapters import AdapterResult, check_adapter_guards, get_gpt_mode, work
 from app.chat_files import collect_files
 from app.chat_sessions import ChatSessionPool
 from app.coach import build_coach_explain_prompt, build_where_was_i_prompt, run_coach_call
+from app.code_room import inject_code_token_meta, register_code_room_routes
 from app.db import Database
 from app.models_catalog import (
     STRENGTH_ORDER,
@@ -182,9 +184,11 @@ def create_app(
     model_catalog: ModelCatalogCache | None = None,
     env_path: Path | None = None,
     voice_opener: Callable[..., Any] | None = None,
+    code_room_config: dict[str, Any] | None = None,
 ) -> FastAPI:
     # Computed ONCE at server startup so a running old server never claims to match edited code on disk.
     server_code_version = compute_code_version()
+    code_room_token = secrets.token_urlsafe(32)
     store = db or Database()
     effective_gpt_mode = get_gpt_mode(gpt_mode)
     agent_runner: AgentRunner = runner or CliAgentRunner(gpt_mode=effective_gpt_mode)
@@ -1135,8 +1139,12 @@ def create_app(
         return gate
 
     @app.get("/")
-    def index() -> FileResponse:
-        return FileResponse(STATIC_DIR / "index.html")
+    def index() -> HTMLResponse:
+        html = (STATIC_DIR / "index.html").read_text(encoding="utf-8")
+        return HTMLResponse(
+            inject_code_token_meta(html, code_room_token),
+            headers={"Cache-Control": "no-store"},
+        )
 
     @app.get("/manifest.webmanifest")
     def manifest() -> FileResponse:
@@ -2280,6 +2288,19 @@ def create_app(
             target_path=str(Path(body.path).expanduser()),
         )
         return {"allowed": False, "blocked_secret": False, "approval": ap}
+
+    register_code_room_routes(
+        app,
+        token=code_room_token,
+        config=code_room_config,
+        runner=agent_runner,
+        store=store,
+        usage_provider=quota_provider,
+        catalog_cache=catalog_cache,
+        effective_gpt_mode=effective_gpt_mode,
+        quota_error=quota_error,
+        resolve_model_and_effort=resolve_model_and_effort,
+    )
 
     return app
 

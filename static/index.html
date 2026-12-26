@@ -10,6 +10,7 @@
   <link rel="icon" type="image/png" sizes="48x48" href="/static/favicon-48.png?v=2" />
   <title>SplitDeck · Claude + Gemini + GPT</title>
   <link rel="stylesheet" href="/static/comic.css" />
+  <link rel="stylesheet" href="/static/code-room.css" />
   <style>
     @font-face {
       font-family: "Unbounded";
@@ -1725,6 +1726,7 @@
               <button id="btnViewList" type="button" class="view-switch-btn" data-view-mode="list" aria-pressed="false">List</button>
             </div>
             <button id="btnFocus" class="d plate hdr-btn" type="button" aria-pressed="false">Focus</button>
+            <button id="btnCode" class="d plate hdr-btn" type="button" aria-pressed="false">Code</button>
             <button id="btnCalm" class="d plate hdr-btn" type="button" aria-pressed="false">Calm mode</button>
             <button id="btnReading" class="d plate hdr-btn" type="button" aria-expanded="false">Reading</button>
             <button id="btnSound" class="d plate hdr-btn" type="button" aria-expanded="false">Sound</button>
@@ -2082,6 +2084,7 @@
           </div>
           <div class="comic-more-grid">
             <button id="comicMoreFocus" type="button" class="d pearl">Focus</button>
+            <button id="comicMoreCode" type="button" class="d pearl">Code</button>
             <button id="comicMoreReading" type="button" class="d pearl">Reading</button>
             <button id="comicMoreEnergy" type="button" class="d pearl">Energy</button>
             <button id="comicMoreSound" type="button" class="d plate">Sound</button>
@@ -2151,6 +2154,9 @@
             </div>
           </div>
         </section>
+
+        <!-- Code Practice Room -->
+        <section id="codeRoomView" class="code-room-view" aria-hidden="true" aria-label="Code practice room"></section>
 
         <!-- Slim Workflow Strip + Metallic Pill Composer (flush with main.bottom) -->
         <form id="chatForm" class="composer-wrap">
@@ -2337,6 +2343,7 @@
   <script src="/static/voice-fx.js"></script>
   <script src="/static/host-voice.js"></script>
   <script src="/static/comic.js"></script>
+  <script src="/static/code-room.js"></script>
   <script src="/static/app.js"></script>
 </body>
 </html>
