@@ -141,6 +141,28 @@ def test_normal_chat_becomes_fast_after_two_followups(tmp_path):
     assert follow_up(db.get_messages(pid) + [dict(sender="zilla", kind="chat", content="Another normal question")], False) == ""
 
 
+def test_web_followup_ignores_normal_chat_rounds():
+    from app.web import follow_up
+
+    normal_then_web = [
+        dict(sender="zilla", kind="chat", content="Private normal chat"),
+        dict(sender="claude", kind="chat", content="Private answer"),
+        dict(sender="system", kind="speaker_summary", content="Private summary"),
+        dict(sender="zilla", kind="chat", content="Latest moon news"),
+    ]
+    assert follow_up(normal_then_web, True) == ""
+
+    web_then_normal_then_web = [
+        dict(sender="zilla", kind="chat", content="Space news"),
+        dict(sender="gpt", kind="web", content="2026-12-23: Launch moved. https://nasa.gov"),
+        dict(sender="system", kind="speaker_summary", model="web-recap", content="Launch moved."),
+        dict(sender="zilla", kind="chat", content="Give me a bass idea"),
+        dict(sender="claude", kind="chat", content="Try a walking bass line."),
+        dict(sender="zilla", kind="chat", content="Weather in Paris"),
+    ]
+    assert follow_up(web_then_normal_then_web, True) == ""
+
+
 def test_warning_examples():
     from app.speaker import warnings_in, needs_warning
     for text, expected in json.loads(Path(__file__).with_name("warnings.json").read_text()).items():

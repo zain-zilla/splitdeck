@@ -104,9 +104,11 @@ def follow_up(messages, web):
         if start < 0:
             return ""
         tail = prior[start+1:]
-        host = next((m["content"] for m in reversed(tail) if m["kind"] == "speaker_summary"), "")
         answers = [m for m in tail if m["kind"] == "web"]
-        if not host and answers:
+        if not answers:
+            return ""
+        host = next((m["content"] for m in reversed(tail) if m["kind"] == "speaker_summary"), "")
+        if not host:
             host = web_summary(answers)
         lines = ["Previous question: " + prior[start]["content"], "Previous host: " + host]
     else:
