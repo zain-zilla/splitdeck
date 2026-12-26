@@ -161,7 +161,8 @@ async function checkRoomRules(width, height) {
 
     const card = document.getElementById("codeStepCard");
     const cardCs = getComputedStyle(card);
-    const editorCs = getComputedStyle(editor);
+    const hlCs = getComputedStyle(document.getElementById("codeHighlight"));
+    const stackCs = getComputedStyle(document.querySelector(".cr-editor-stack"));
     const codeRect = document.getElementById("codeEditorCard").getBoundingClientRect();
     const resRect = document.getElementById("codeResultCard").getBoundingClientRect();
     const hintRect = document.getElementById("codeHintCard").getBoundingClientRect();
@@ -175,7 +176,7 @@ async function checkRoomRules(width, height) {
       minBtnH,
       anyCutRight,
       cardContrast: contrast(cardCs.color, cardCs.backgroundColor),
-      editorContrast: contrast(editorCs.color, editorCs.backgroundColor),
+      editorContrast: contrast(hlCs.color, stackCs.backgroundColor),
       stepTop: stepRect.top,
       filesTop: filesRect.top,
       codeLeft: codeRect.left,
@@ -367,6 +368,148 @@ async function checkRoomRules(width, height) {
 
     await setViewport(1366, 860);
 
+    // 3b. Syntax colours (Alien, Punk, Cream), contrast >= 4.5:1 on base & marked line, bracket match, triple/unfinished quotes, 1000 lines perf & scroll lock
+    const p3b = await evalFn(() => {
+      const ed = document.getElementById("codeEditor");
+      const hl = document.getElementById("codeHighlight");
+      const sample = [
+        "# How long is one echo, in milliseconds?",
+        "import csv",
+        "",
+        "def delay_ms(bpm, note=1.0):",
+        '    """Turn a song\'s speed into a delay time.',
+        '    Multi-line docstring."""',
+        "    if bpm <= 0:",
+        '        raise ValueError("bpm must be above 0")',
+        "    quarter = 60000 / bpm",
+        "    return quarter * note",
+        "flag = True",
+        'print(f"{flag}: {delay_ms(120, 0.5)}")',
+        'unfinished = "still typing',
+      ].join("\n");
+      ed.focus();
+      ed.value = sample;
+      // Place cursor on line 4 right at '(' of delay_ms(
+      const parenIdx = sample.indexOf("(");
+      ed.setSelectionRange(parenIdx + 1, parenIdx + 1);
+      ed.dispatchEvent(new Event("input", { bubbles: true }));
+
+      function rgbToHex(str) {
+        const m = String(str || "").match(/rgba?\((\d+),\s*(\d+),\s*(\d+)/);
+        if (!m) return str;
+        return "#" + [m[1], m[2], m[3]].map((n) => Number(n).toString(16).padStart(2, "0")).join("");
+      }
+      function parseRgb(str) {
+        const m = String(str || "").match(/rgba?\((\d+),\s*(\d+),\s*(\d+)/);
+        return m ? [Number(m[1]), Number(m[2]), Number(m[3])] : [0, 0, 0];
+      }
+      function relLum([r, g, b]) {
+        const f = (v) => {
+          const s = v / 255;
+          return s <= 0.03928 ? s / 12.92 : Math.pow((s + 0.055) / 1.055, 2.4);
+        };
+        return 0.2126 * f(r) + 0.7152 * f(g) + 0.0722 * f(b);
+      }
+      function contrast(fg, bg) {
+        const l1 = relLum(parseRgb(fg));
+        const l2 = relLum(parseRgb(bg));
+        return (Math.max(l1, l2) + 0.05) / (Math.min(l1, l2) + 0.05);
+      }
+      function readPalette() {
+        const stackBg = getComputedStyle(document.querySelector(".cr-editor-stack")).backgroundColor;
+        const curLineBg = getComputedStyle(hl.querySelector(".cr-hl-line.is-current")).backgroundColor;
+        const classes = ["kw", "def", "builtin", "str", "num", "comment"];
+        const out = {};
+        for (const c of classes) {
+          const sp = hl.querySelector(".cr-tok-" + c);
+          const cs = getComputedStyle(sp);
+          out[c] = {
+            hex: rgbToHex(cs.color),
+            italic: cs.fontStyle,
+            weight: Number(cs.fontWeight),
+            cBase: contrast(cs.color, stackBg),
+            cMarked: contrast(cs.color, curLineBg),
+          };
+        }
+        return out;
+      }
+
+      const alienDark = readPalette();
+      const brackets = [...hl.querySelectorAll(".cr-tok-bracket")].map((n) => n.textContent);
+
+      // Check Punk dark palette
+      document.body.classList.remove("comic-theme-alien");
+      document.body.classList.add("comic-theme-punk");
+      const punkDark = readPalette();
+
+      // Check Cream paper contrast on Alien & Punk
+      document.body.dataset.paper = "cream";
+      const punkCream = readPalette();
+      document.body.classList.remove("comic-theme-punk");
+      document.body.classList.add("comic-theme-alien");
+      const alienCream = readPalette();
+
+      // Restore Alien dark
+      document.body.dataset.paper = "dark";
+
+      // 1,000-line + long-line performance & scroll sync test
+      const bigLines = [];
+      for (let i = 0; i < 1000; i++) {
+        bigLines.push(`def fn_${i}(x): return print("long_${"a".repeat(120)}_${i}", ${i}) # c${i}`);
+      }
+      const bigText = bigLines.join("\n");
+      const t0 = performance.now();
+      ed.value = bigText;
+      ed.dispatchEvent(new Event("input", { bubbles: true }));
+      const renderMs = performance.now() - t0;
+
+      // Single-line incremental edit in 1,000-line file
+      const t1 = performance.now();
+      ed.value = "# top edit\n" + bigText;
+      ed.dispatchEvent(new Event("input", { bubbles: true }));
+      const editMs = performance.now() - t1;
+
+      // Scroll vertical & horizontal sync check
+      ed.scrollTop = 420;
+      ed.scrollLeft = 180;
+      ed.dispatchEvent(new Event("scroll"));
+      const scrollOk = Math.abs(hl.scrollTop - ed.scrollTop) <= 1 && Math.abs(hl.scrollLeft - ed.scrollLeft) <= 1;
+
+      return { alienDark, punkDark, alienCream, punkCream, brackets, renderMs, editMs, scrollOk };
+    });
+
+    assert.equal(p3b.alienDark.kw.hex, "#a9f0dc");
+    assert.ok(p3b.alienDark.kw.weight >= 700, "Keywords must be bold");
+    assert.equal(p3b.alienDark.def.hex, "#ffd479");
+    assert.equal(p3b.alienDark.builtin.hex, "#9fc4ff");
+    assert.equal(p3b.alienDark.str.hex, "#ffb38a");
+    assert.equal(p3b.alienDark.num.hex, "#e3b3ff");
+    assert.equal(p3b.alienDark.comment.hex, "#93a8a1");
+
+    assert.equal(p3b.punkDark.kw.hex, "#ff7dba");
+    assert.equal(p3b.punkDark.def.hex, "#ffd166");
+    assert.equal(p3b.punkDark.builtin.hex, "#8fc7ff");
+    assert.equal(p3b.punkDark.str.hex, "#ffab70");
+    assert.equal(p3b.punkDark.num.hex, "#d0a4ff");
+    assert.equal(p3b.punkDark.comment.hex, "#ab98bb");
+
+    for (const [label, pal] of [
+      ["alienDark", p3b.alienDark],
+      ["punkDark", p3b.punkDark],
+      ["alienCream", p3b.alienCream],
+      ["punkCream", p3b.punkCream],
+    ]) {
+      for (const [tok, info] of Object.entries(pal)) {
+        assert.equal(info.italic, "normal", `${label}.${tok} must not be italic`);
+        assert.ok(info.cBase >= 4.5, `${label}.${tok} base contrast ${info.cBase.toFixed(2)} < 4.5`);
+        assert.ok(info.cMarked >= 4.5, `${label}.${tok} marked-line contrast ${info.cMarked.toFixed(2)} < 4.5`);
+      }
+    }
+    assert.deepEqual(p3b.brackets, ["(", ")"], "Bracket pair must be highlighted");
+    assert.equal(p3b.scrollOk, true, "Highlight layer must stay locked to textarea scroll");
+    assert.ok(p3b.renderMs < 500, `1,000-line highlight took ${p3b.renderMs.toFixed(1)}ms`);
+    assert.ok(p3b.editMs < 250, `1,000-line incremental edit took ${p3b.editMs.toFixed(1)}ms`);
+
     // 4. Test Calm mode disables transitions/animations inside Code room
     const calmOk = await evalFn(() => {
       document.body.classList.add("calm");
@@ -435,11 +578,18 @@ async function checkRoomRules(width, height) {
       const sel = ed.value.slice(ed.selectionStart, ed.selectionEnd);
       const detailsClosed = document.getElementById("codeResultDetails").open === false;
       const fullOut = document.getElementById("codeResultOutput").textContent || "";
-      return { sel, detailsClosed, hasTb: fullOut.includes("Traceback") };
+      const errGutterHasBar = document.querySelectorAll("#codeLineNumbers .cr-gutter-line")[1]?.classList.contains("has-error");
+      // Editing the error line must clear its red error bar
+      ed.value = "def calc(x):\n    return 10 / (x or 1)\n\nprint(calc(0))\n";
+      ed.dispatchEvent(new Event("input", { bubbles: true }));
+      const errBarCleared = !document.querySelectorAll("#codeLineNumbers .cr-gutter-line")[1]?.classList.contains("has-error");
+      return { sel, detailsClosed, hasTb: fullOut.includes("Traceback"), errGutterHasBar, errBarCleared };
     });
     assert.ok(jumped.sel.includes("return 10 / x"), `Expected selection on line 2, got: ${jumped.sel}`);
     assert.equal(jumped.detailsClosed, true, "Full traceback sits behind Details");
     assert.equal(jumped.hasTb, true, "Traceback inside Details");
+    assert.equal(jumped.errGutterHasBar, true, "Error line must show red bar in gutter");
+    assert.equal(jumped.errBarCleared, true, "Editing error line must clear red bar");
 
     // 7. Restore delay.py and press Test button to run pytest
     await evalFn(() => {

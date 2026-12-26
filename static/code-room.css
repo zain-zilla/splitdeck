@@ -384,8 +384,8 @@ body.code-room-mode #codeRoomView {
 .cr-editor-wrap {
   display: grid;
   grid-template-columns: auto minmax(0, 1fr);
-  background: var(--comic-code-bg);
-  color: var(--comic-code-ink);
+  background: var(--code-bg, var(--comic-code-bg));
+  color: var(--code-ink, var(--comic-code-ink));
   border: 1.5px solid var(--comic-table-border);
   border-radius: var(--comic-btn-radius);
   overflow: hidden;
@@ -395,43 +395,143 @@ body.code-room-mode #codeRoomView {
 
 .cr-gutter {
   user-select: none;
-  padding: 10px 8px 10px 10px;
-  background: var(--comic-table-head-bg);
-  color: var(--comic-paper-muted);
+  padding: 10px 0;
+  background: var(--code-gutter-bg, var(--comic-table-head-bg));
+  color: var(--code-gutter-ink, var(--comic-paper-muted));
   border-right: 1px solid var(--comic-table-border);
   font-family: var(--comic-mono-font);
   font-size: var(--cr-code-size, 17px);
   line-height: 1.5;
+  letter-spacing: 0;
+  font-variant-ligatures: none;
   text-align: right;
-  min-width: 44px;
+  min-width: 48px;
   overflow: hidden;
 }
 
 .cr-gutter-line {
   display: block;
+  padding: 0 10px 0 10px;
+  height: 1.5em;
 }
 
+.cr-gutter-line.is-current,
 .cr-gutter-line.active-line {
-  color: var(--comic-hot);
+  background: var(--code-line-bg, var(--comic-table-head-bg));
+  color: var(--code-ink, var(--comic-code-ink));
   font-weight: 700;
 }
 
+.cr-gutter-line.has-error {
+  box-shadow: inset 4px 0 0 var(--code-err-bar, var(--comic-c));
+}
+
+.cr-editor-stack {
+  position: relative;
+  min-width: 0;
+  min-height: 300px;
+  height: 100%;
+  background: var(--code-bg, var(--comic-code-bg));
+  overflow: hidden;
+}
+
+.cr-highlight,
 .cr-editor {
+  position: absolute;
+  inset: 0;
   width: 100%;
   height: 100%;
-  min-height: 300px;
-  padding: 10px 12px;
   margin: 0;
+  padding: 10px 12px;
   border: 0;
-  resize: none;
-  background: var(--comic-code-bg);
-  color: var(--comic-code-ink);
   font-family: var(--comic-mono-font);
   font-size: var(--cr-code-size, 17px);
   line-height: 1.5;
+  letter-spacing: 0;
+  font-variant-ligatures: none;
   tab-size: 4;
   white-space: pre;
+  box-sizing: border-box;
+}
+
+.cr-highlight {
+  pointer-events: none;
+  overflow: hidden;
+  background: transparent;
+  color: var(--code-ink, var(--comic-code-ink));
+  z-index: 1;
+}
+
+.cr-hl-content {
+  min-width: 100%;
+  width: max-content;
+  padding-bottom: 48px;
+  padding-right: 48px;
+}
+
+.cr-hl-line {
+  display: block;
+  min-height: 1.5em;
+  height: 1.5em;
+  margin: 0 -12px;
+  padding: 0 12px;
+}
+
+.cr-hl-line.is-current {
+  background: var(--code-line-bg, var(--comic-table-head-bg));
+}
+
+.cr-tok-kw {
+  color: var(--code-kw, var(--comic-hot));
+  font-weight: 700;
+  font-style: normal;
+}
+
+.cr-tok-def {
+  color: var(--code-def, var(--comic-code-ink));
+  font-style: normal;
+}
+
+.cr-tok-builtin {
+  color: var(--code-builtin, var(--comic-code-ink));
+  font-style: normal;
+}
+
+.cr-tok-str {
+  color: var(--code-str, var(--comic-code-ink));
+  font-style: normal;
+}
+
+.cr-tok-num {
+  color: var(--code-num, var(--comic-code-ink));
+  font-style: normal;
+}
+
+.cr-tok-comment {
+  color: var(--code-comment, var(--comic-paper-muted));
+  font-style: normal;
+}
+
+.cr-tok-bracket {
+  background: var(--code-bracket-bg, var(--comic-table-head-bg));
+  box-shadow: inset 0 0 0 1px var(--code-kw, var(--comic-edge));
+  border-radius: 3px;
+}
+
+.cr-editor {
+  resize: none;
+  background: transparent;
+  color: transparent;
+  -webkit-text-fill-color: transparent;
+  caret-color: var(--code-ink, var(--comic-code-ink));
   overflow: auto;
+  z-index: 2;
+}
+
+.cr-editor::selection {
+  background: var(--code-sel-bg, var(--read-hl-bg));
+  color: transparent;
+  -webkit-text-fill-color: transparent;
 }
 
 .cr-editor:focus {

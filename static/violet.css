@@ -47,6 +47,32 @@ body.comic-theme-punk[data-paper="dark"] {
   --comic-link-ink: var(--punk-lilac);
   --comic-inline-code-bg: var(--comic-btn-sec-bg);
   --read-hl-bg: rgba(197,139,255,.34);
+  --code-bg: #0b0314;
+  --code-ink: #fff1e2;
+  --code-line-bg: #2b1244;
+  --code-gutter-bg: #0b0314;
+  --code-gutter-ink: #ab98bb;
+  --code-err-bar: #ff4d5a;
+  --code-bracket-bg: #3c1a5e;
+  --code-sel-bg: rgba(255, 125, 186, 0.28);
+  --code-kw: #ff7dba;
+  --code-def: #ffd166;
+  --code-builtin: #8fc7ff;
+  --code-str: #ffab70;
+  --code-num: #d0a4ff;
+  --code-comment: #ab98bb;
+}
+body.comic-theme-punk[data-paper="cream"],
+body.comic-theme-punk[data-paper="white"],
+body.comic-theme-punk[data-paper="gray"] {
+  --code-kw: #9e1358;
+  --code-def: #7a4b00;
+  --code-builtin: #15468f;
+  --code-str: #943700;
+  --code-num: #5c2191;
+  --code-comment: #584866;
+  --code-bracket-bg: #e3d0f2;
+  --code-err-bar: #c92a35;
 }
 
 /* Only the static artwork gets displaced. */

@@ -709,5 +709,50 @@ def test_code_room_browser_phone(tmp_path: Path):
     _run_code_room_browser_test(tmp_path, "phone")
 
 
+def test_step3b_python_tokenizer_and_brackets():
+    import shutil
+    import subprocess
+    import pytest
+
+    node = shutil.which("node")
+    if not node:
+        pytest.skip("Node required for tokenizer unit test")
+
+    root = Path(__file__).resolve().parent.parent
+    js_path = root / "static" / "code-room.js"
+    script = f"""
+    const assert = require("node:assert/strict");
+    const cr = require({str(js_path)!r});
+    const code = [
+      '# comment with def and 123',
+      'def delay_ms(bpm, note=1.0):',
+      '    \"\"\"line 1',
+      '    line 2\"\"\"',
+      '    if bpm <= 0:',
+      '        raise ValueError("bad")',
+      '    return print(f"{{bpm}}: {{120}}")',
+      'unclosed = "abc',
+    ].join("\\n");
+    const lines = cr.tokenizePythonLines(code);
+    const kinds = (i) => lines[i].tokens.filter(t => t.kind).map(t => [t.kind, lines[i].text.slice(t.start, t.end)]);
+    assert.deepEqual(kinds(0), [["comment", "# comment with def and 123"]]);
+    assert.deepEqual(kinds(1), [["kw", "def"], ["def", "delay_ms"], ["num", "1.0"]]);
+    assert.deepEqual(kinds(2), [["str", '\"\"\"line 1']]);
+    assert.deepEqual(kinds(3), [["str", '    line 2\"\"\"']]);
+    assert.deepEqual(kinds(4), [["kw", "if"], ["num", "0"]]);
+    assert.deepEqual(kinds(5), [["kw", "raise"], ["builtin", "ValueError"], ["str", '"bad"']]);
+    assert.equal(kinds(6)[0][0], "kw");
+    assert.equal(kinds(6)[1][0], "builtin");
+    assert.ok(kinds(6).some(([k, v]) => k === "num" && v === "120"));
+    assert.deepEqual(kinds(7), [["str", '"abc']]);
+    const pair = cr.findMatchingBracket(lines, 1, lines[1].text.indexOf("(") + 1);
+    assert.ok(pair && pair[0].col === lines[1].text.indexOf("(") && pair[1].col === lines[1].text.indexOf(")"));
+    console.log("TOKENIZER_OK");
+    """
+    res = subprocess.run([node, "-e", script], capture_output=True, text=True, check=True, timeout=30)
+    assert "TOKENIZER_OK" in res.stdout
+
+
+
 
 

@@ -16,6 +16,303 @@
   const MAX_CODE_FONT = 26;
   const DEFAULT_CODE_FONT = 17;
 
+  // Python syntax highlighter (6 token kinds only; zero external libraries; builds pure text nodes)
+  const PY_KEYWORDS = new Set([
+    "def", "class", "if", "elif", "else", "for", "while", "return", "import", "from", "as",
+    "try", "except", "finally", "raise", "with", "pass", "break", "continue", "yield",
+    "lambda", "and", "or", "not", "in", "is", "global", "nonlocal", "assert", "del",
+    "async", "await", "match", "case",
+  ]);
+  const PY_CONST_NUMS = new Set(["True", "False", "None"]);
+  const PY_BUILTINS = new Set([
+    "print", "len", "range", "int", "float", "str", "bool", "list", "dict", "set", "tuple",
+    "open", "input", "type", "isinstance", "issubclass", "enumerate", "zip", "map", "filter",
+    "sum", "min", "max", "abs", "round", "sorted", "reversed", "any", "all", "chr", "ord",
+    "id", "dir", "help", "hasattr", "getattr", "setattr", "super", "object", "repr", "format",
+    "next", "iter", "bytes", "bytearray", "frozenset", "pow", "divmod", "hash", "hex", "bin",
+    "oct", "slice", "callable", "Exception", "BaseException", "ValueError", "TypeError",
+    "KeyError", "IndexError", "ZeroDivisionError", "FileNotFoundError", "RuntimeError",
+    "AttributeError", "AssertionError", "OSError", "StopIteration", "NotImplementedError",
+    "ImportError", "ModuleNotFoundError", "SyntaxError", "NameError", "TimeoutError",
+  ]);
+  const OPEN_BRACKETS = { "(": ")", "[": "]", "{": "}" };
+  const CLOSE_BRACKETS = { ")": "(", "]": "[", "}": "{" };
+
+  function pushTok(out, kind, start, end) {
+    if (end <= start) return;
+    const prev = out.length ? out[out.length - 1] : null;
+    if (prev && prev.kind === kind && prev.end === start) {
+      prev.end = end;
+    } else {
+      out.push({ kind, start, end });
+    }
+  }
+
+  function tokenizeExprSlice(line, startIdx, endIdx, out, expectDefRef) {
+    let i = startIdx;
+    let expectDef = Boolean(expectDefRef && expectDefRef.value);
+    while (i < endIdx) {
+      const ch = line[i];
+      if (ch === " " || ch === "\t") {
+        const s = i;
+        while (i < endIdx && (line[i] === " " || line[i] === "\t")) i++;
+        pushTok(out, null, s, i);
+        continue;
+      }
+      if (ch === "#") {
+        pushTok(out, "comment", i, endIdx);
+        i = endIdx;
+        break;
+      }
+      // String with optional prefix (r, f, b, u, rf, fr, rb, br)
+      let strPrefEnd = i;
+      if (/[rRfFbBuU]/.test(ch)) {
+        const p2 = line.slice(i, Math.min(endIdx, i + 2));
+        if (/^(?:rf|fr|rb|br)$/i.test(p2) && i + 2 < endIdx && (line[i + 2] === '"' || line[i + 2] === "'")) {
+          strPrefEnd = i + 2;
+        } else if (i + 1 < endIdx && (line[i + 1] === '"' || line[i + 1] === "'")) {
+          strPrefEnd = i + 1;
+        }
+      }
+      if (strPrefEnd < endIdx && (line[strPrefEnd] === '"' || line[strPrefEnd] === "'")) {
+        const quote = line[strPrefEnd];
+        const prefix = line.slice(i, strPrefEnd).toLowerCase();
+        const isF = prefix.includes("f");
+        const isTriple = line.slice(strPrefEnd, strPrefEnd + 3) === quote + quote + quote;
+        const delim = isTriple ? quote + quote + quote : quote;
+        const bodyStart = strPrefEnd + delim.length;
+        expectDef = false;
+        let j = bodyStart;
+        if (isF && !isTriple) {
+          pushTok(out, "str", i, bodyStart);
+          let segStart = bodyStart;
+          while (j < endIdx) {
+            if (line[j] === "\\" && j + 1 < endIdx) {
+              j += 2;
+              continue;
+            }
+            if (line[j] === quote) {
+              pushTok(out, "str", segStart, j + 1);
+              j++;
+              segStart = j;
+              break;
+            }
+            if (line[j] === "{" && line[j + 1] === "{") {
+              j += 2;
+              continue;
+            }
+            if (line[j] === "}" && line[j + 1] === "}") {
+              j += 2;
+              continue;
+            }
+            if (line[j] === "{") {
+              pushTok(out, "str", segStart, j);
+              let depth = 1;
+              let k = j + 1;
+              while (k < endIdx && depth > 0) {
+                if (line[k] === "{") depth++;
+                else if (line[k] === "}") depth--;
+                k++;
+              }
+              pushTok(out, null, j, j + 1);
+              const innerEnd = depth === 0 ? k - 1 : k;
+              tokenizeExprSlice(line, j + 1, innerEnd, out, { value: false });
+              if (depth === 0) pushTok(out, null, k - 1, k);
+              j = k;
+              segStart = j;
+              continue;
+            }
+            j++;
+          }
+          if (segStart < j) pushTok(out, "str", segStart, j);
+          i = j;
+          continue;
+        }
+        while (j < endIdx) {
+          if (line[j] === "\\" && j + 1 < endIdx) {
+            j += 2;
+            continue;
+          }
+          if (isTriple) {
+            if (line.slice(j, j + 3) === delim) {
+              j += 3;
+              pushTok(out, "str", i, j);
+              i = j;
+              break;
+            }
+          } else if (line[j] === quote) {
+            j += 1;
+            pushTok(out, "str", i, j);
+            i = j;
+            break;
+          }
+          j++;
+        }
+        if (j >= endIdx && i < endIdx) {
+          pushTok(out, "str", i, endIdx);
+          if (isTriple && expectDefRef) {
+            expectDefRef.triple = delim;
+          }
+          i = endIdx;
+        }
+        continue;
+      }
+
+      // Numbers (int, float, hex, bin, oct, scientific)
+      if ((ch >= "0" && ch <= "9") || (ch === "." && i + 1 < endIdx && line[i + 1] >= "0" && line[i + 1] <= "9")) {
+        const m = line.slice(i, endIdx).match(/^(?:0[xX][0-9a-fA-F_]+|0[bB][01_]+|0[oO][0-7_]+|(?:\d[\d_]*\.?\d*|\.\d[\d_]*)(?:[eE][+-]?\d[\d_]*)?[jJ]?)/);
+        if (m) {
+          pushTok(out, "num", i, i + m[0].length);
+          i += m[0].length;
+          expectDef = false;
+          continue;
+        }
+      }
+
+      // Identifiers / keywords / def names / builtins / True-False-None
+      if (/[A-Za-z_]/.test(ch)) {
+        let j = i + 1;
+        while (j < endIdx && /[A-Za-z0-9_]/.test(line[j])) j++;
+        const word = line.slice(i, j);
+        const prevChar = i > startIdx ? line[i - 1] : "";
+        let kind = null;
+        if (expectDef) {
+          kind = "def";
+          expectDef = false;
+        } else if (PY_KEYWORDS.has(word)) {
+          kind = "kw";
+          if (word === "def" || word === "class") expectDef = true;
+        } else if (PY_CONST_NUMS.has(word)) {
+          kind = "num";
+        } else if (PY_BUILTINS.has(word) && prevChar !== ".") {
+          kind = "builtin";
+        }
+        pushTok(out, kind, i, j);
+        i = j;
+        continue;
+      }
+
+      // Operators / punctuation
+      if (ch !== "(" && ch !== ":") expectDef = false;
+      pushTok(out, null, i, i + 1);
+      i++;
+    }
+    if (expectDefRef) expectDefRef.value = expectDef;
+  }
+
+  function tokenizePythonLine(line, startTriple) {
+    const out = [];
+    let endTriple = startTriple || "";
+    let idx = 0;
+    const len = line.length;
+    if (endTriple) {
+      let j = 0;
+      let closed = false;
+      while (j < len) {
+        if (line[j] === "\\" && j + 1 < len) {
+          j += 2;
+          continue;
+        }
+        if (line.slice(j, j + 3) === endTriple) {
+          j += 3;
+          closed = true;
+          break;
+        }
+        j++;
+      }
+      pushTok(out, "str", 0, j);
+      if (!closed) {
+        return { tokens: out, endTriple };
+      }
+      endTriple = "";
+      idx = j;
+    }
+    const ref = { value: false, triple: "" };
+    tokenizeExprSlice(line, idx, len, out, ref);
+    if (ref.triple) endTriple = ref.triple;
+    return { tokens: out, endTriple };
+  }
+
+  function tokenizePythonLines(text) {
+    const lines = String(text || "").split("\n");
+    const result = new Array(lines.length);
+    let triple = "";
+    for (let i = 0; i < lines.length; i++) {
+      const startTriple = triple;
+      const r = tokenizePythonLine(lines[i], startTriple);
+      result[i] = { text: lines[i], startTriple, endTriple: r.endTriple, tokens: r.tokens };
+      triple = r.endTriple;
+    }
+    return result;
+  }
+
+  function isCodePosInCode(lineTokens, col) {
+    for (const t of lineTokens) {
+      if (col >= t.start && col < t.end) {
+        return t.kind !== "str" && t.kind !== "comment";
+      }
+    }
+    return true;
+  }
+
+  function findMatchingBracket(linesData, cursorLine, cursorCol) {
+    if (!linesData || cursorLine < 0 || cursorLine >= linesData.length) return null;
+    const checkPositions = [];
+    if (cursorCol > 0) checkPositions.push({ line: cursorLine, col: cursorCol - 1 });
+    if (cursorCol < linesData[cursorLine].text.length) checkPositions.push({ line: cursorLine, col: cursorCol });
+
+    let origin = null;
+    let ch = "";
+    for (const pos of checkPositions) {
+      const c = linesData[pos.line].text[pos.col];
+      if ((OPEN_BRACKETS[c] || CLOSE_BRACKETS[c]) && isCodePosInCode(linesData[pos.line].tokens, pos.col)) {
+        origin = pos;
+        ch = c;
+        break;
+      }
+    }
+    if (!origin) return null;
+
+    if (OPEN_BRACKETS[ch]) {
+      const target = OPEN_BRACKETS[ch];
+      let depth = 0;
+      for (let li = origin.line; li < linesData.length; li++) {
+        const txt = linesData[li].text;
+        const toks = linesData[li].tokens;
+        const startC = li === origin.line ? origin.col : 0;
+        for (let ci = startC; ci < txt.length; ci++) {
+          const c = txt[ci];
+          if (c !== ch && c !== target) continue;
+          if (!isCodePosInCode(toks, ci)) continue;
+          if (c === ch) depth++;
+          else if (c === target) {
+            depth--;
+            if (depth === 0) return [origin, { line: li, col: ci }];
+          }
+        }
+      }
+    } else {
+      const target = CLOSE_BRACKETS[ch];
+      let depth = 0;
+      for (let li = origin.line; li >= 0; li--) {
+        const txt = linesData[li].text;
+        const toks = linesData[li].tokens;
+        const startC = li === origin.line ? origin.col : txt.length - 1;
+        for (let ci = startC; ci >= 0; ci--) {
+          const c = txt[ci];
+          if (c !== ch && c !== target) continue;
+          if (!isCodePosInCode(toks, ci)) continue;
+          if (c === ch) depth++;
+          else if (c === target) {
+            depth--;
+            if (depth === 0) return [origin, { line: li, col: ci }];
+          }
+        }
+      }
+    }
+    return null;
+  }
+
   function readCodeToken() {
     if (typeof document === "undefined") return "";
     const meta = document.querySelector('meta[name="splitdeck-code-token"]');
@@ -83,6 +380,11 @@
       lastResult: null,
       lastHintText: "",
       aiManuallyChosen: false,
+      currentLine: 1,
+      errorLine: null,
+      errorLineText: "",
+      hlLinesCache: [],
+      bracketPair: null,
       nodes: {},
     };
 
@@ -194,6 +496,7 @@
       if (state.nodes.btnFontDown) state.nodes.btnFontDown.disabled = clamped <= MIN_CODE_FONT;
       if (state.nodes.btnFontUp) state.nodes.btnFontUp.disabled = clamped >= MAX_CODE_FONT;
       if (persist) writeStore(STORAGE_FONT_SIZE, String(clamped));
+      syncEditorScroll();
     }
 
     function setBigCode(nextFlag) {
@@ -251,6 +554,16 @@
           jumpBtn.onclick = null;
         }
       }
+      if (data.error_line && (!data.error_file || data.error_file === state.openFile)) {
+        const lines = String((state.nodes.editor && state.nodes.editor.value) || "").split("\n");
+        const ln = Number(data.error_line);
+        state.errorLine = ln >= 1 && ln <= lines.length ? ln : null;
+        state.errorLineText = state.errorLine ? lines[state.errorLine - 1] : "";
+      } else {
+        state.errorLine = null;
+        state.errorLineText = "";
+      }
+      renderGutterMarks();
       if (resultPre) {
         resultPre.textContent = data.output || "(no output)";
       }
@@ -545,17 +858,281 @@
       }
     }
 
-    function updateLineNumbers(highlightLine) {
-      const { editor, gutter } = state.nodes;
-      if (!editor || !gutter) return;
-      const count = Math.max(1, String(editor.value || "").split("\n").length);
-      const frag = document.createDocumentFragment();
-      for (let i = 1; i <= count; i++) {
-        const cls = highlightLine === i ? "cr-gutter-line active-line" : "cr-gutter-line";
-        frag.appendChild(makeNode("span", { className: cls }, String(i)));
+    function getCursorLineCol() {
+      const editor = state.nodes.editor;
+      if (!editor) return { line: 0, col: 0 };
+      const val = String(editor.value || "");
+      const pos = editor.selectionStart ?? 0;
+      const before = val.slice(0, pos);
+      const nl = before.lastIndexOf("\n");
+      if (nl === -1) return { line: 0, col: pos };
+      let lineIdx = 0;
+      for (let i = 0; i <= nl; i++) {
+        if (before[i] === "\n") lineIdx++;
       }
-      gutter.replaceChildren(frag);
-      gutter.scrollTop = editor.scrollTop;
+      return { line: lineIdx, col: pos - nl - 1 };
+    }
+
+    function buildHighlightedLineNode(lineInfo, lineIdx, isCurrent, bracketCols) {
+      const div = document.createElement("div");
+      div.className = isCurrent ? "cr-hl-line is-current" : "cr-hl-line";
+      const text = lineInfo.text;
+      if (!text) {
+        div.appendChild(document.createTextNode("\u200b"));
+        return div;
+      }
+      const bSet = bracketCols && bracketCols.length ? new Set(bracketCols) : null;
+      const toks = lineInfo.tokens;
+      for (const tok of toks) {
+        if (!bSet) {
+          const piece = text.slice(tok.start, tok.end);
+          if (tok.kind) {
+            const sp = document.createElement("span");
+            sp.className = `cr-tok-${tok.kind}`;
+            sp.textContent = piece;
+            div.appendChild(sp);
+          } else {
+            div.appendChild(document.createTextNode(piece));
+          }
+          continue;
+        }
+        // Split token around any matched bracket column(s)
+        let cursor = tok.start;
+        for (let c = tok.start; c < tok.end; c++) {
+          if (bSet.has(c)) {
+            if (c > cursor) {
+              const before = text.slice(cursor, c);
+              if (tok.kind) {
+                const sp = document.createElement("span");
+                sp.className = `cr-tok-${tok.kind}`;
+                sp.textContent = before;
+                div.appendChild(sp);
+              } else {
+                div.appendChild(document.createTextNode(before));
+              }
+            }
+            const bSpan = document.createElement("span");
+            bSpan.className = tok.kind ? `cr-tok-${tok.kind} cr-tok-bracket` : "cr-tok-bracket";
+            bSpan.textContent = text[c];
+            div.appendChild(bSpan);
+            cursor = c + 1;
+          }
+        }
+        if (cursor < tok.end) {
+          const rest = text.slice(cursor, tok.end);
+          if (tok.kind) {
+            const sp = document.createElement("span");
+            sp.className = `cr-tok-${tok.kind}`;
+            sp.textContent = rest;
+            div.appendChild(sp);
+          } else {
+            div.appendChild(document.createTextNode(rest));
+          }
+        }
+      }
+      return div;
+    }
+
+    function bracketColsForLine(pair, lineIdx) {
+      if (!pair) return null;
+      const cols = [];
+      if (pair[0].line === lineIdx) cols.push(pair[0].col);
+      if (pair[1].line === lineIdx) cols.push(pair[1].col);
+      return cols.length ? cols : null;
+    }
+
+    function syncEditorScroll() {
+      const { editor, gutter, highlight } = state.nodes;
+      if (!editor) return;
+      if (gutter) gutter.scrollTop = editor.scrollTop;
+      if (highlight) {
+        highlight.scrollTop = editor.scrollTop;
+        highlight.scrollLeft = editor.scrollLeft;
+      }
+    }
+
+    function renderGutterMarks() {
+      const { gutter } = state.nodes;
+      if (!gutter) return;
+      const lineCount = Math.max(1, state.hlLinesCache.length || 1);
+      // Adjust gutter node count incrementally
+      while (gutter.childElementCount < lineCount) {
+        const idx = gutter.childElementCount + 1;
+        gutter.appendChild(makeNode("span", { className: "cr-gutter-line" }, String(idx)));
+      }
+      while (gutter.childElementCount > lineCount) {
+        gutter.removeChild(gutter.lastElementChild);
+      }
+      const children = gutter.children;
+      for (let i = 0; i < children.length; i++) {
+        const ln = i + 1;
+        const isCur = ln === state.currentLine;
+        const isErr = state.errorLine === ln;
+        children[i].classList.toggle("is-current", isCur);
+        children[i].classList.toggle("active-line", isCur);
+        children[i].classList.toggle("has-error", isErr);
+      }
+    }
+
+    function syncCursorAndBrackets() {
+      const { editor, hlContent } = state.nodes;
+      if (!editor || !hlContent || !state.hlLinesCache.length) return;
+      const pos = getCursorLineCol();
+      const prevLine = state.currentLine;
+      const nextLine = pos.line + 1;
+      const prevPair = state.bracketPair;
+      const isPython = !state.openFile || state.openFile.toLowerCase().endsWith(".py");
+      const nextPair = isPython ? findMatchingBracket(state.hlLinesCache, pos.line, pos.col) : null;
+
+      state.currentLine = nextLine;
+      state.bracketPair = nextPair;
+
+      // Update current line class on old/new line nodes
+      const children = hlContent.children;
+      if (prevLine !== nextLine) {
+        if (prevLine >= 1 && prevLine <= children.length) {
+          children[prevLine - 1].classList.remove("is-current");
+        }
+        if (nextLine >= 1 && nextLine <= children.length) {
+          children[nextLine - 1].classList.add("is-current");
+        }
+      }
+
+      // Only re-render lines whose bracket highlight changed
+      const affected = new Set();
+      if (prevPair) {
+        affected.add(prevPair[0].line);
+        affected.add(prevPair[1].line);
+      }
+      if (nextPair) {
+        affected.add(nextPair[0].line);
+        affected.add(nextPair[1].line);
+      }
+      const samePair =
+        (!prevPair && !nextPair) ||
+        (prevPair &&
+          nextPair &&
+          prevPair[0].line === nextPair[0].line &&
+          prevPair[0].col === nextPair[0].col &&
+          prevPair[1].line === nextPair[1].line &&
+          prevPair[1].col === nextPair[1].col);
+      if (!samePair) {
+        for (const li of affected) {
+          if (li >= 0 && li < state.hlLinesCache.length && li < children.length) {
+            const replacement = buildHighlightedLineNode(
+              state.hlLinesCache[li],
+              li,
+              li + 1 === state.currentLine,
+              bracketColsForLine(nextPair, li)
+            );
+            hlContent.replaceChild(replacement, children[li]);
+          }
+        }
+      }
+      renderGutterMarks();
+      syncEditorScroll();
+    }
+
+    function updateLineNumbers(highlightLine) {
+      const { editor, hlContent } = state.nodes;
+      if (!editor) return;
+      const val = String(editor.value || "");
+      const rawLines = val.split("\n");
+
+      // Clear error bar once the user changes that error line
+      if (state.errorLine !== null) {
+        const curErrText = rawLines[state.errorLine - 1];
+        if (curErrText === undefined || curErrText !== state.errorLineText) {
+          state.errorLine = null;
+          state.errorLineText = "";
+        }
+      }
+
+      const pos = getCursorLineCol();
+      state.currentLine = highlightLine ? Number(highlightLine) : pos.line + 1;
+      const isPython = !state.openFile || state.openFile.toLowerCase().endsWith(".py");
+
+      const prevCache = state.hlLinesCache;
+      const nextCache = new Array(rawLines.length);
+      let triple = "";
+      const changedIdx = [];
+      for (let i = 0; i < rawLines.length; i++) {
+        const lineText = rawLines[i];
+        const prev = prevCache[i];
+        if (isPython && prev && prev.text === lineText && prev.startTriple === triple) {
+          nextCache[i] = prev;
+          triple = prev.endTriple;
+        } else if (isPython) {
+          const r = tokenizePythonLine(lineText, triple);
+          nextCache[i] = { text: lineText, startTriple: triple, endTriple: r.endTriple, tokens: r.tokens };
+          triple = r.endTriple;
+          changedIdx.push(i);
+        } else {
+          if (prev && prev.text === lineText && prev.startTriple === "" && prev.endTriple === "") {
+            nextCache[i] = prev;
+          } else {
+            nextCache[i] = {
+              text: lineText,
+              startTriple: "",
+              endTriple: "",
+              tokens: lineText ? [{ kind: null, start: 0, end: lineText.length }] : [],
+            };
+            changedIdx.push(i);
+          }
+        }
+      }
+
+      const prevPair = state.bracketPair;
+      const nextPair = isPython ? findMatchingBracket(nextCache, state.currentLine - 1, pos.col) : null;
+      state.hlLinesCache = nextCache;
+      state.bracketPair = nextPair;
+
+      if (hlContent) {
+        if (hlContent.childElementCount === 0 || Math.abs(hlContent.childElementCount - nextCache.length) > 64) {
+          const frag = document.createDocumentFragment();
+          for (let i = 0; i < nextCache.length; i++) {
+            frag.appendChild(
+              buildHighlightedLineNode(nextCache[i], i, i + 1 === state.currentLine, bracketColsForLine(nextPair, i))
+            );
+          }
+          hlContent.replaceChildren(frag);
+        } else {
+          const toRebuild = new Set(changedIdx);
+          if (prevPair) {
+            toRebuild.add(prevPair[0].line);
+            toRebuild.add(prevPair[1].line);
+          }
+          if (nextPair) {
+            toRebuild.add(nextPair[0].line);
+            toRebuild.add(nextPair[1].line);
+          }
+          while (hlContent.childElementCount > nextCache.length) {
+            hlContent.removeChild(hlContent.lastElementChild);
+          }
+          while (hlContent.childElementCount < nextCache.length) {
+            const idx = hlContent.childElementCount;
+            hlContent.appendChild(
+              buildHighlightedLineNode(nextCache[idx], idx, idx + 1 === state.currentLine, bracketColsForLine(nextPair, idx))
+            );
+            toRebuild.delete(idx);
+          }
+          const children = hlContent.children;
+          for (const idx of toRebuild) {
+            if (idx >= 0 && idx < nextCache.length && idx < children.length) {
+              hlContent.replaceChild(
+                buildHighlightedLineNode(nextCache[idx], idx, idx + 1 === state.currentLine, bracketColsForLine(nextPair, idx)),
+                children[idx]
+              );
+            }
+          }
+          for (let i = 0; i < children.length; i++) {
+            children[i].classList.toggle("is-current", i + 1 === state.currentLine);
+          }
+        }
+      }
+
+      renderGutterMarks();
+      syncEditorScroll();
     }
 
     function renderFileTabs() {
@@ -671,6 +1248,9 @@
         state.openFile = data.name;
         state.openSha = data.sha256;
         state.dirty = false;
+        state.errorLine = null;
+        state.errorLineText = "";
+        state.hlLinesCache = [];
         if (state.nodes.editor) {
           state.nodes.editor.value = data.content || "";
           updateLineNumbers();
@@ -861,7 +1441,11 @@
       codeHead.append(openFileLabel, editorTools);
 
       const editorWrap = makeNode("div", { id: "codeEditorWrap", className: "cr-editor-wrap" });
-      const gutter = makeNode("div", { id: "codeLineNumbers", className: "cr-gutter", "aria-hidden": "true" }, "1");
+      const gutter = makeNode("div", { id: "codeLineNumbers", className: "cr-gutter", "aria-hidden": "true" });
+      const editorStack = makeNode("div", { className: "cr-editor-stack" });
+      const highlight = makeNode("div", { id: "codeHighlight", className: "cr-highlight", "aria-hidden": "true" });
+      const hlContent = makeNode("div", { id: "codeHighlightContent", className: "cr-hl-content" });
+      highlight.append(hlContent);
       const editor = makeNode("textarea", {
         id: "codeEditor",
         className: "cr-editor",
@@ -872,7 +1456,8 @@
         "aria-label": "Python code box",
         placeholder: "Type your own Python code here.",
       });
-      editorWrap.append(gutter, editor);
+      editorStack.append(highlight, editor);
+      editorWrap.append(gutter, editorStack);
 
       const runBar = makeNode("div", { id: "codeActionBar", className: "cr-row" });
       const btnRun = makeNode("button", { id: "btnCodeRun", type: "button", className: "cr-btn primary" }, "Run");
@@ -975,6 +1560,8 @@
         btnBigCode,
         editorWrap,
         gutter,
+        highlight,
+        hlContent,
         editor,
         btnRun,
         btnTest,
@@ -1087,9 +1674,10 @@
         updateLineNumbers();
         scheduleAutoSave();
       });
-      editor.addEventListener("scroll", () => {
-        if (state.nodes.gutter) state.nodes.gutter.scrollTop = editor.scrollTop;
-      });
+      editor.addEventListener("keyup", () => syncCursorAndBrackets());
+      editor.addEventListener("click", () => syncCursorAndBrackets());
+      editor.addEventListener("select", () => syncCursorAndBrackets());
+      editor.addEventListener("scroll", () => syncEditorScroll());
     }
 
     async function refreshStatus() {
@@ -1188,5 +1776,7 @@
   return {
     createCodeRoomController,
     readCodeToken,
+    tokenizePythonLines,
+    findMatchingBracket,
   };
 });
