@@ -7,6 +7,9 @@ let stoppedAgentsNotice = [];
 let answeringAgents = new Set();
 let energyOpen = false;
 let soundOpen = false;
+let readingOpen = false;
+let readingReturnFocus = null;
+let readingController = null;
 let mediaUpgraded = false;
 let lastUsageData = null;
 let modelCatalog = { claude: [], gemini: [], gpt: [], loading: false, loaded: false };
@@ -91,6 +94,10 @@ function syncLayoutMode() {
     if (soundBtn.parentElement !== soundSlot) {
       if (wide || viewMode === "comic") soundSlot.insertBefore(soundBtn, el("btnEnergy"));
       else soundSlot.appendChild(soundBtn);
+    }
+    const readBtn = el("btnReading");
+    if (readBtn && (readBtn.parentElement !== soundSlot || readBtn.nextElementSibling !== soundBtn)) {
+      soundSlot.insertBefore(readBtn, soundBtn);
     }
   }
   const viewSwitch = el("btnViewComic") && el("btnViewComic").parentElement;
@@ -201,6 +208,7 @@ function setEnergyOpen(flag) {
   energyOpen = Boolean(flag);
   if (energyOpen) {
     setSoundOpen(false);
+    setReadingOpen(false);
     closeModelPicker();
     if (comicView) comicView.setMoreOpen(false);
   }
@@ -224,6 +232,7 @@ function setSoundOpen(flag) {
   soundOpen = Boolean(flag);
   if (soundOpen) {
     setEnergyOpen(false);
+    setReadingOpen(false);
     closeModelPicker();
     if (comicView) comicView.setMoreOpen(false);
     loadVoiceStatus();
@@ -241,6 +250,40 @@ function setSoundOpen(flag) {
 
 function toggleSoundPanel() {
   setSoundOpen(!soundOpen);
+}
+
+function setReadingOpen(flag, { restoreFocus = false } = {}) {
+  const next = Boolean(flag);
+  if (next && !readingOpen) {
+    readingReturnFocus = document.activeElement;
+  }
+  readingOpen = next;
+  if (readingOpen) {
+    setEnergyOpen(false);
+    setSoundOpen(false);
+    closeModelPicker();
+    if (comicView) comicView.setMoreOpen(false);
+  }
+  const panel = el("readingPanel");
+  const btn = el("btnReading");
+  if (panel) {
+    panel.classList.toggle("open", readingOpen);
+    panel.setAttribute("aria-hidden", String(!readingOpen));
+  }
+  if (btn) {
+    btn.setAttribute("aria-expanded", String(readingOpen));
+  }
+  if (readingOpen) {
+    const closeBtn = el("btnCloseReading");
+    if (closeBtn) closeBtn.focus();
+  } else if (restoreFocus && readingReturnFocus && document.body.contains(readingReturnFocus)) {
+    try { readingReturnFocus.focus(); } catch { /* ignore */ }
+    readingReturnFocus = null;
+  }
+}
+
+function toggleReadingPanel() {
+  setReadingOpen(!readingOpen, { restoreFocus: readingOpen });
 }
 
 function closeDrawers() {
@@ -2149,6 +2192,9 @@ el("btnEnergy").onclick = toggleEnergy;
 el("btnCloseEnergy").onclick = () => setEnergyOpen(false);
 if (el("btnSound")) el("btnSound").onclick = toggleSoundPanel;
 if (el("btnCloseSound")) el("btnCloseSound").onclick = () => setSoundOpen(false);
+if (el("btnReading")) el("btnReading").onclick = toggleReadingPanel;
+if (el("btnCloseReading")) el("btnCloseReading").onclick = () => setReadingOpen(false, { restoreFocus: true });
+if (el("btnSoundOpenReading")) el("btnSoundOpenReading").onclick = () => setReadingOpen(true);
 if (el("btnStopSpeaking")) el("btnStopSpeaking").onclick = stopSpeaking;
 if (el("btnPanelStopSpeaking")) el("btnPanelStopSpeaking").onclick = stopSpeaking;
 if (el("chkVoiceEnabled")) {
@@ -2343,6 +2389,7 @@ document.addEventListener("keydown", (ev) => {
     closeDrawers();
     setEnergyOpen(false);
     setSoundOpen(false);
+    setReadingOpen(false, { restoreFocus: true });
     closeModelPicker();
     return;
   }
@@ -2433,6 +2480,7 @@ if (window.SplitDeckComic && typeof window.SplitDeckComic.createComicController 
     },
     toggleEnergy: () => toggleEnergy(),
     toggleSound: () => toggleSoundPanel(),
+    toggleReading: () => toggleReadingPanel(),
     toggleControl: () => toggleMapPanel(),
     toggleCalm: () => toggleCalm(),
     triggerPlan: () => triggerPlan(),
@@ -2447,7 +2495,11 @@ if (window.SplitDeckComic && typeof window.SplitDeckComic.createComicController 
   comicView.bindControls();
 }
 
-// Boot: still images paint immediately so chat is usable before heavy animated webps download
+// Boot: apply saved Reading settings immediately, then still images so chat is usable immediately
+if (window.SplitDeckReading && typeof window.SplitDeckReading.createReadingController === "function") {
+  readingController = window.SplitDeckReading.createReadingController();
+  readingController.bindPanel();
+}
 setViewMode(viewMode, { persist: false });
 syncLayoutMode();
 syncMediaMotion();

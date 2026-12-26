@@ -1836,6 +1836,7 @@
       }
 
       const moreActions = [
+        ["comicMoreReading", () => { setMoreOpen(false); if (ctx.toggleReading) ctx.toggleReading(); }],
         ["comicMoreEnergy", () => { setMoreOpen(false); ctx.toggleEnergy(); }],
         ["comicMoreSound", () => { setMoreOpen(false); ctx.toggleSound(); }],
         ["comicMoreControl", () => { setMoreOpen(false); ctx.toggleControl(); }],
