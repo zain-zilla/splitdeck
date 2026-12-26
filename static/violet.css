@@ -1,0 +1,232 @@
+@font-face {
+  font-family: "Rubik Dirt";
+  src: url("/static/look/rubik-dirt-latin-400-normal.woff2") format("woff2");
+}
+@font-face {
+  font-family: "Permanent Marker";
+  src: url("/static/look/permanent-marker-latin-400-normal.woff2") format("woff2");
+}
+
+body.comic-theme-punk {
+  --punk-line: #0b0314;
+  --punk-panel: #12051f;
+  --punk-cream: #fff1e2;
+  --punk-lilac: #d9a6ff;
+  --comic-ink: #0d0418;
+  --comic-edge: #ff759c;
+  --comic-c: #ff9142;
+  --comic-g: #8fb6ff;
+  --comic-p: #5fdca2;
+  --comic-h: #c58bff;
+  --comic-hot: #ff4fa0;
+  --comic-hot-ink: #16020a;
+  --comic-pill-bg: rgba(18,5,31,.9);
+  --comic-pill-border: rgba(214,170,255,.45);
+  --comic-pill-ink: var(--punk-cream);
+  --comic-panel-bg-color: var(--punk-panel);
+  --comic-shell: /static/look/shell_punk2.webp;
+  --comic-reader-crop: url("/static/look/shell_punk2.webp");
+  --comic-backdrop-image: linear-gradient(rgba(16,4,30,.86),rgba(16,4,30,.74)), var(--comic-reader-crop);
+  --comic-host-image: url("/static/look/punk_host.webp");
+  --comic-btn-radius: 5px;
+  --comic-tag-radius: 3px;
+  --comic-panel-border-w: 6px;
+  --comic-now-radius: 4px;
+  --rough-corner: 8;
+  --comic-display-font: var(--comic-body-font);
+  --font-display: var(--comic-body-font);
+}
+body.comic-theme-punk[data-paper="dark"] {
+  --comic-paper: #150a20;
+  --comic-paper-ink: var(--punk-cream);
+  --comic-paper-muted: #e8c9bd;
+  --comic-btn-sec-bg: #2a1440;
+  --comic-btn-sec-ink: var(--punk-cream);
+  --comic-table-head-bg: var(--comic-btn-sec-bg);
+  --comic-input-bg: var(--punk-panel);
+  --comic-link-ink: var(--punk-lilac);
+  --comic-inline-code-bg: var(--comic-btn-sec-bg);
+  --read-hl-bg: rgba(197,139,255,.34);
+}
+
+/* Only the static artwork gets displaced. */
+.comic-theme-punk .comic-outline { stroke: var(--punk-line); filter: url(#rough); }
+.comic-theme-punk .comic-tint { mix-blend-mode: multiply; opacity: .22; }
+.comic-theme-punk .comic-paper { filter: url(#rough) drop-shadow(6px 7px 0 var(--punk-line)); }
+.comic-theme-punk:not([data-paper="dark"]) .comic-paper { stroke: var(--punk-line); }
+.comic-theme-punk .comic-panel-head { filter: none; }
+.comic-theme-punk :is(.comic-name-tag,.comic-tag-picker) {
+  font: 400 18px/1.2 "Permanent Marker", var(--comic-body-font);
+  letter-spacing: .03em;
+  border: 2.5px solid var(--punk-line);
+  transform: rotate(-1.8deg);
+  box-shadow: 3px 3px 0 var(--punk-line);
+}
+.comic-theme-punk [data-seat="gemini"] .comic-tag-picker { transform: rotate(1.6deg); }
+.comic-theme-punk .comic-tag-usage { font-family: var(--comic-body-font); }
+.comic-theme-punk .comic-host-img {
+  width: min(40%,340px);
+  height: min(330px,100%);
+  object-fit: contain;
+  object-position: center bottom;
+}
+body.comic-theme-punk .deck-header #projTitle {
+  font: 400 27px/1.3 "Rubik Dirt", var(--comic-body-font);
+  letter-spacing: .01em;
+  background: none;
+  color: var(--punk-cream);
+}
+body.comic-theme-punk .deck-header .hdr-btn,
+body.comic-theme-punk #comicRoot .comic-btn,
+body.comic-theme-punk .view-switch-btn {
+  font: 700 15px/1.2 var(--comic-body-font);
+  border-radius: var(--comic-btn-radius);
+  border-width: 2px;
+}
+.comic-theme-punk .view-switch { background: var(--comic-pill-bg); border-radius: 7px; }
+.comic-theme-punk .comic-caption { border-radius: 6px; }
+.comic-theme-punk .comic-panel-head .comic-panel-play { border-color: var(--punk-cream); }
+@media(max-width:520px) {
+  body.comic-theme-punk .deck-header #projTitle { font-size: 19px; }
+}
+
+.comic-theme-punk .comic-panel-head .comic-tag-group { max-width: calc(100% - 52px); }
+.comic-theme-punk .comic-tag-meta { line-height: 1.2; letter-spacing: normal; }
+.comic-theme-punk .comic-name-tag { min-height: 44px; }
+.comic-theme-punk .comic-panel-head .comic-tag-picker { white-space: nowrap; }
+@media(max-width:720px) {
+  .comic-theme-punk .comic-stage { scrollbar-width: none; }
+  .comic-theme-punk .comic-tag-picker { padding-inline: 9px; gap: 6px; }
+  .comic-theme-punk .comic-tag-meta { font-size: 13px; white-space: normal; }
+  .comic-theme-punk .comic-panel[data-seat="host"] .comic-avatar-wrap { width: 38%; }
+}
+
+/* Shared surfaces, including List and Focus */
+body.comic-theme-punk {
+  --deck-shell: var(--comic-reader-crop);
+  --deck-frame: none;
+  --bg: var(--punk-line);
+  --text: var(--punk-cream);
+  --muted: #decbe8;
+  --claude: var(--comic-c);
+  --gemini: var(--comic-g);
+  --gpt: var(--comic-p);
+  --all: var(--text);
+  --punk-control: #291339;
+  --punk-bar: rgba(16,5,28,.95);
+  --comic-panel-radius: 8px;
+  --comic-bubble-radius: 8px;
+  --comic-code-bg: var(--punk-line);
+  --comic-code-ink: var(--punk-cream);
+  --comic-now-shadow: none;
+}
+body.comic-theme-punk.view-list:not(.focus-mode) .panel-wrap {
+  background: var(--punk-bar);
+  border-image: none;
+}
+body.comic-theme-punk.focus-mode #layout { background-color: var(--punk-line) !important; }
+.comic-theme-punk .host-img { content: var(--comic-host-image); object-fit: contain; }
+body.comic-theme-punk .grown,
+.comic-theme-punk :is(.questions-line, .focus-approval-line, .sound-section, .what-read-box, .action-strip, .msg.speaker_summary) {
+  background: var(--punk-panel);
+  color: var(--text);
+  border-color: var(--comic-pill-border);
+  border-radius: 8px;
+  box-shadow: none;
+}
+.comic-theme-punk :is(.msg-body, .focus-card, .questions-drawer, .comic-reader-bubble) {
+  border-radius: 8px;
+  background: var(--comic-paper);
+  color: var(--comic-paper-ink);
+}
+.comic-theme-punk .questions-drawer { border-color: var(--comic-h); }
+.comic-theme-punk .comic-reader-frame::before { background: var(--comic-backdrop-image) center / cover; }
+.comic-theme-punk :is(.sender-name,.focus-speaker,.comic-reader-speaker) {
+  font-family: "Permanent Marker", var(--comic-body-font);
+}
+.comic-theme-punk :is(button.plate, .read-opt-btn:not(.active), .tools-label, select, .comic-more-row select, input[type="number"], .target-select) {
+  color: var(--text);
+  background: var(--punk-control);
+  border: 1px solid var(--comic-pill-border);
+  box-shadow: none;
+  border-radius: 6px;
+  min-height: 44px;
+}
+.comic-theme-punk :is(.deck-header button.hdr-btn, .comic-btn.dark-pill) {
+  background: var(--comic-pill-bg);
+  color: var(--text);
+}
+.comic-theme-punk :is(button.pearl, #btnSend, #btnWeb[aria-pressed="true"], .view-switch-btn.active) {
+  background: var(--comic-hot);
+  color: var(--comic-hot-ink);
+  border-color: var(--comic-hot);
+  box-shadow: none;
+}
+.comic-theme-punk :is(button,select,input) { accent-color: var(--comic-hot); }
+.comic-theme-punk :is(.grown, .action-strip) button { min-height: 44px; min-width: 44px; }
+body.comic-theme-punk #chatForm .composer-pill {
+  background: var(--punk-bar);
+  border: 2px solid var(--punk-lilac);
+  border-radius: 8px;
+}
+body.comic-theme-punk #btnSend { border-radius: 8px; }
+.comic-theme-punk #btnWeb {
+  background: var(--punk-control);
+  border-color: var(--punk-lilac);
+  border-radius: 8px;
+}
+body.comic-theme-punk #comicTargetBtn { font-size: 15px; border-radius: 6px; }
+.comic-theme-punk #webProgress { color: var(--punk-lilac); }
+.comic-theme-punk .comic-caption-label { font-size: 13px; }
+.comic-theme-punk #webFilesHint { margin: 0; color: var(--muted); }
+
+/* Keep the shadow outside the span that clips the title for ellipsis. */
+.title-light { display: contents; }
+body.comic-theme-punk {
+  --punk-pink-light: 0 0 8px var(--comic-hot), 0 0 22px rgba(255,79,160,.68);
+  --punk-violet-light: 0 0 6px #b15cff, 0 0 20px rgba(154,61,255,.55);
+  --punk-title-light: rgba(255,79,160,.8);
+  --punk-host-light: #c26bff;
+  --punk-logo-light: rgba(255,79,160,.53);
+  --punk-host-halo: #9a3dff;
+}
+.comic-theme-punk .title-light {
+  display: block;
+  min-width: 0;
+  filter: drop-shadow(0 0 3px var(--comic-hot)) drop-shadow(0 0 9px var(--punk-title-light));
+}
+.comic-theme-punk #topLogo {
+  content: url("/static/look/logo_punk.webp");
+  filter: drop-shadow(0 0 3px var(--punk-logo-light)) drop-shadow(0 0 8px var(--punk-logo-light));
+}
+.comic-theme-punk :is(.comic-host-img,.comic-reader-host-img,.host-img) {
+  filter: drop-shadow(0 0 5px var(--comic-hot)) drop-shadow(0 0 16px var(--punk-host-halo));
+}
+.comic-theme-punk .comic-panel[data-seat="host"] .comic-paper {
+  stroke: var(--punk-lilac);
+  filter: url(#rough) drop-shadow(0 0 5px var(--punk-host-light)) drop-shadow(0 0 16px var(--punk-host-halo));
+}
+body.comic-theme-punk #chatForm .composer-pill { box-shadow: var(--punk-violet-light); }
+body.comic-theme-punk #chatForm #btnSend,
+body.comic-theme-punk .deck-header #btnViewComic.active,
+body.comic-theme-punk .deck-header #btnViewList.active { box-shadow: var(--punk-pink-light); }
+.comic-theme-punk .orb-halo { display: none; }
+.comic-theme-punk :is(.sender-dot.pulse,.comic-panel.entering,.msg) { animation: none; }
+
+.comic-theme-punk[data-speaking-seat="claude"] { --voice-light: var(--comic-c); }
+.comic-theme-punk[data-speaking-seat="gemini"] { --voice-light: var(--comic-g); }
+.comic-theme-punk[data-speaking-seat="gpt"] { --voice-light: var(--comic-p); }
+.comic-theme-punk[data-speaking-seat="claude"] [data-seat="claude"] .comic-paper,
+.comic-theme-punk[data-speaking-seat="gemini"] [data-seat="gemini"] .comic-paper,
+.comic-theme-punk[data-speaking-seat="gpt"] [data-seat="gpt"] .comic-paper {
+  filter: url(#rough) drop-shadow(0 0 5px var(--voice-light)) drop-shadow(0 0 14px var(--voice-light));
+}
+.comic-theme-punk .msg.claude { --voice-light: var(--comic-c); }
+.comic-theme-punk .msg.gemini { --voice-light: var(--comic-g); }
+.comic-theme-punk .msg.gpt { --voice-light: var(--comic-p); }
+.comic-theme-punk .reading-now .msg-body,
+.comic-theme-punk[data-speaking-seat="claude"] :is(.focus-card,.comic-reader-frame)[data-seat="claude"],
+.comic-theme-punk[data-speaking-seat="gemini"] :is(.focus-card,.comic-reader-frame)[data-seat="gemini"],
+.comic-theme-punk[data-speaking-seat="gpt"] :is(.focus-card,.comic-reader-frame)[data-seat="gpt"] {
+  box-shadow: 0 0 14px var(--voice-light);
+}

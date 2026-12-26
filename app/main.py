@@ -11,7 +11,7 @@ import secrets
 import threading
 import time
 import re
-from concurrent.futures import ThreadPoolExecutor, as_completed
+from concurrent.futures import ThreadPoolExecutor, as_completed, wait
 from pathlib import Path
 from typing import Any, Callable, Literal
 
@@ -61,7 +61,7 @@ from app.runners import (
     capture_folder_manifest,
     diff_folder_manifests_detailed,
 )
-from app.web import present_web, web_prompt, web_summary, follow_up
+from app.web import WEB_LABEL, present_web, web_prompt, web_summary, follow_up
 from app.speaker import needs_gate_warning, needs_warning, preserve_warning, run_speaker_summary, warnings_in
 from app.usage import CliUsageProvider, UsageProvider, parse_claude_rate_limit_event, exhausted_until, chat_failure
 from app.voice import (
@@ -136,6 +136,7 @@ class ChatInput(BaseModel):
     target: str | None = Field(default=None, pattern="^(claude|gemini|gpt|all|both|note)$")
     use_tools: bool = False
     web: bool = False
+    web_answer_id: int | None = None
 
 
 class MissingAnswer(BaseModel):
@@ -731,6 +732,7 @@ def create_app(
         *,
         use_tools: bool = False,
         web: bool = False,
+        excerpt: str = "",
         on_delta: Callable[[str], None] | None = None,
         cancel_event: threading.Event | None = None,
         max_msg_id: int | None = None,
@@ -750,7 +752,7 @@ def create_app(
         chat_seen = state["chat_last_seen_msg_id"]
         chat_sess = state["chat_session_id"]
         seen_up_to = max((m["id"] for m in all_msgs), default=chat_seen)
-        context = "" if use_tools else follow_up(all_msgs, web)
+        context = excerpt if use_tools else follow_up(all_msgs, web)
         can_use_pool = (
             not use_tools and not web and not context
             and persistent_pool is not None
@@ -758,7 +760,7 @@ def create_app(
         )
         model, effort = resolve_model_and_effort(
             agent,
-            "chat",
+            "web" if web and agent == "gemini" else "chat",
             hint_text or proj["brief"],
             proj.get("model_prefs"),
             catalog_cache.get_catalog(),
@@ -940,6 +942,9 @@ def create_app(
         if web:
             prompt = context + web_prompt(hint_text)
             delta_chars = full_chars = len(prompt)
+        elif excerpt:
+            prompt = "\nQuestion: " + hint_text
+            delta_chars = full_chars = len(prompt)
         elif not chat_sess:
             prompt, delta_chars, full_chars = build_recap_prompt(
                 agent=agent,
@@ -964,13 +969,18 @@ def create_app(
             full_chars += len(context)
         gpt_tools = agent == "gpt" and use_tools
         files = {}
-        if gpt_tools:
+        if gpt_tools or excerpt:
+            name_label = "GPT" if agent == "gpt" else agent.title()
             try:
                 missing_files: list[str] = []
-                files = collect_files(Path(proj["folder"]), hint_text, missing=missing_files)
+                folder = Path(proj["folder"])
+                files = collect_files(folder, hint_text, missing=missing_files)
+                if excerpt and not files:
+                    from app.chat_files import search_project
+                    files = search_project(folder, hint_text)
             except (ValueError, OSError) as exc:
                 reason = str(exc) if isinstance(exc, ValueError) else "project folder inaccessible"
-                error = f"GPT could not read the request. All files skipped: {reason}. Nothing sent."
+                error = f"{name_label} could not read the request. All files skipped: {reason}. Nothing sent."
                 msg = store.add_message(pid, "system", error, kind="error")
                 return {"ok": False, "agent": agent, "message": msg, "text": "", "error": error, "is_fake": False}
             prompt += (
@@ -993,7 +1003,7 @@ def create_app(
         try:
             res = run_one_shot(prompt, chat_sess, "web" if web else "web_context" if context else "chat_tools" if gpt_tools else "chat")
             if files:
-                label = "Shared with GPT" if res.ok else "GPT file request failed"
+                label = f"Shared with {name_label}" if res.ok else f"{name_label} file request failed"
                 store.add_message(pid, "system", label + ": " + ", ".join(files), kind="notice")
         finally:
             store.update_project(pid, active_agent="", active_model="")
@@ -1983,11 +1993,23 @@ def create_app(
             proj["last_chat_target"] = target
         return target, clean_text
 
+    def selected_web_answer(pid: int, body: ChatInput) -> str:
+        if body.web_answer_id is None:
+            return ""
+        if body.use_tools and not body.web:
+            for msg in store.get_messages(pid):
+                if msg["id"] == body.web_answer_id and msg["kind"] == "web" and msg["sender"] in VALID_AGENTS:
+                    answer = present_web(msg)
+                    if answer["sources"]:
+                        return WEB_LABEL + "\n" + answer["content"][:1200] + "\n"
+        raise HTTPException(400, "Select a sourced answer in this project and turn Web off.")
+
     # --- Live Streaming Chat (NDJSON) — detached worker thread finishes and saves even if window closes ---
     @app.post("/api/projects/{project_id}/chat/stream")
     def post_chat_stream(project_id: int, body: ChatInput) -> StreamingResponse:
         proj = require_project(project_id)
         target, clean_text = _resolve_and_remember_chat_target(proj, body.text, body.target)
+        excerpt = selected_web_answer(project_id, body)
         web = body.web
         use_tools = body.use_tools and not web
 
@@ -2035,6 +2057,7 @@ def create_app(
                         }
                     )
 
+            early_recap = None
             if len(targets) == 1:
                 ag = targets[0]
                 try:
@@ -2042,7 +2065,7 @@ def create_app(
                         proj,
                         ag,
                         hint_text=clean_text,
-                        use_tools=use_tools, web=web,
+                        use_tools=use_tools, web=web, excerpt=excerpt,
                         on_delta=_make_delta_cb(ag),
                         cancel_event=cancel_ev,
                     )
@@ -2060,7 +2083,7 @@ def create_app(
                             proj,
                             ag,
                             clean_text,
-                            use_tools=use_tools, web=web,
+                            use_tools=use_tools, web=web, excerpt=excerpt,
                             on_delta=_make_delta_cb(ag),
                             cancel_event=cancel_ev,
                             max_msg_id=cutoff_id,
@@ -2084,6 +2107,12 @@ def create_app(
                             remaining.remove(ag)
                             update_project_round(project_id, list(remaining))
                         _emit_turn_result(ag, res)
+                        if (web and target == "all" and len(replies) == 2 and remaining
+                                and proj.get("auto_summary", 1) and any(r["ok"] for r in replies)):
+                            pending = [f for f, name in fut_map.items() if name in remaining]
+                            if wait(pending, timeout=5).not_done and not cancel_ev.is_set():
+                                early_recap = web_recap(project_id, [r["message"] for r in replies if r["ok"]])
+                                emit({"type": "speaker_summary", **early_recap})
 
             was_stopped = cancel_ev.is_set() or any(r.get("stopped") for r in replies)
             speaker_ok = True
@@ -2100,9 +2129,18 @@ def create_app(
                     emit({"type": "notice", "message": notice_msg})
 
                 if web and proj.get("auto_summary", 1) and any(r["ok"] for r in replies):
-                    recap = web_recap(project_id, [r["message"] for r in replies if r["ok"]])
-                    emit({"type": "speaker_summary", **recap})
-                if not web and bool(proj.get("auto_summary", 1)):
+                    if early_recap is None:
+                        recap = web_recap(project_id, [r["message"] for r in replies if r["ok"]])
+                        emit({"type": "speaker_summary", **recap})
+                    elif replies[-1]["ok"]:
+                        from app.speaker import needs_warning, preserve_warning, warnings_in
+
+                        saved = early_recap["message"]
+                        late = present_web(replies[-1]["message"])["content"]
+                        revised = preserve_warning(saved["content"], needs_warning(late), warnings_in(late))
+                        if revised != saved["content"]:
+                            store.update_web_recap(project_id, saved["id"], revised)
+                if not web and not excerpt and bool(proj.get("auto_summary", 1)):
                     speaker = (proj.get("speaker") or DEFAULT_SPEAKER).strip().lower()
                     update_project_round(project_id, [f"{speaker} (speaker)"])
                     emit({"type": "thinking_speaker", "speaker": speaker})
@@ -2144,7 +2182,7 @@ def create_app(
 
         cancel_ev = acquire_project_round(project_id, "chat", targets or ["note"])
         try:
-            user_msg = store.add_message(project_id, "zilla", body.text.strip(), kind="chat")
+            user_msg = store.add_message(project_id, "zilla", body.text.strip(), kind="chat", model="web-files" if excerpt else "")
             threading.Thread(target=worker, daemon=True).start()
         except BaseException:
             release_project_round(project_id)
@@ -2164,13 +2202,14 @@ def create_app(
     def post_chat(project_id: int, body: ChatInput) -> dict[str, Any]:
         proj = require_project(project_id)
         target, clean_text = _resolve_and_remember_chat_target(proj, body.text, body.target)
+        excerpt = selected_web_answer(project_id, body)
         web = body.web
         use_tools = body.use_tools and not web
         wait_list = list(VALID_AGENTS) if target == "all" else (["claude", "gemini"] if target == "both" else [target])
         cancel_ev = acquire_project_round(project_id, "chat", wait_list)
 
         def work() -> dict[str, Any]:
-            user_msg = store.add_message(project_id, "zilla", body.text.strip(), kind="chat")
+            user_msg = store.add_message(project_id, "zilla", body.text.strip(), kind="chat", model="web-files" if excerpt else "")
             cutoff_id = user_msg["id"]
 
             if target == "note":
@@ -2179,8 +2218,8 @@ def create_app(
             if target == "both":
                 # Backwards-compatible v0.1 parallel turn for Claude + Gemini
                 with ThreadPoolExecutor(max_workers=2) as pool:
-                    f_c = pool.submit(execute_chat_turn, proj, "claude", clean_text, use_tools=use_tools, web=web, cancel_event=cancel_ev, max_msg_id=cutoff_id)
-                    f_g = pool.submit(execute_chat_turn, proj, "gemini", clean_text, use_tools=use_tools, web=web, cancel_event=cancel_ev, max_msg_id=cutoff_id)
+                    f_c = pool.submit(execute_chat_turn, proj, "claude", clean_text, use_tools=use_tools, web=web, excerpt=excerpt, cancel_event=cancel_ev, max_msg_id=cutoff_id)
+                    f_g = pool.submit(execute_chat_turn, proj, "gemini", clean_text, use_tools=use_tools, web=web, excerpt=excerpt, cancel_event=cancel_ev, max_msg_id=cutoff_id)
                     r_c, r_g = f_c.result(), f_g.result()
                 return {"ok": r_c["ok"] and r_g["ok"], "target": "both"}
 
@@ -2189,7 +2228,7 @@ def create_app(
                 replies: list[dict[str, Any]] = []
                 with ThreadPoolExecutor(max_workers=3) as pool:
                     futs = [
-                        (ag, pool.submit(execute_chat_turn, proj, ag, clean_text, use_tools=use_tools, web=web, cancel_event=cancel_ev, max_msg_id=cutoff_id))
+                        (ag, pool.submit(execute_chat_turn, proj, ag, clean_text, use_tools=use_tools, web=web, excerpt=excerpt, cancel_event=cancel_ev, max_msg_id=cutoff_id))
                         for ag in VALID_AGENTS
                     ]
                     for ag, fut in futs:
@@ -2219,7 +2258,7 @@ def create_app(
 
                     if web and proj.get("auto_summary", 1) and any(r["ok"] for r in replies):
                         web_recap(project_id, [r["message"] for r in replies if r["ok"]])
-                    if not web and bool(proj.get("auto_summary", 1)):
+                    if not web and not excerpt and bool(proj.get("auto_summary", 1)):
                         # Separate speaker summary step (non-fatal if speaker fails)
                         speaker_res = run_speaker_summary(
                             store=store,
@@ -2238,7 +2277,7 @@ def create_app(
                     "speaker_ok": speaker_ok,
                 }
 
-            res = execute_chat_turn(proj, target, hint_text=clean_text, use_tools=use_tools, web=web, cancel_event=cancel_ev)
+            res = execute_chat_turn(proj, target, hint_text=clean_text, use_tools=use_tools, web=web, excerpt=excerpt, cancel_event=cancel_ev)
             return {"ok": res["ok"], "stopped": bool(res.get("stopped")), "target": target}
 
         return finish_round(project_id, work)

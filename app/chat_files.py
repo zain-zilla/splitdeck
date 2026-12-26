@@ -95,3 +95,33 @@ def collect_files(folder: Path, message: str, *, missing: list[str] | None = Non
             raise ValueError("secret check failed on file contents")
         files[relative.as_posix()] = text
     return files
+
+
+def search_project(folder: Path, question: str) -> dict[str, str]:
+    """Search only for a literal requested by the user. Never accept terms from a page."""
+    match = re.search(r'\b(?:search|find|look for)(?: for)?\s+"([^"\n]{2,100})"', question, re.I)
+    if not match:
+        return {}
+    term = match[1].casefold()
+    found = {}
+    root = folder.resolve(strict=True)
+    budget = 500
+    for directory, dirs, names in os.walk(root, followlinks=False):
+        dirs[:] = [d for d in dirs if not d.startswith(".") and d != "node_modules"
+                   and not (Path(directory) / d).is_junction()]
+        for name in names:
+            budget -= 1
+            if budget < 0 or len(found) == 3:
+                return found
+            path = (Path(directory) / name).relative_to(root)
+            if path.suffix.lower() not in TEXT_EXTENSIONS or '"' in str(path):
+                continue
+            try:
+                files = collect_files(root, f'"{path}"')
+            except (ValueError, OSError):
+                continue
+            for key, content in files.items():
+                hits = [line[:300] for line in content.splitlines() if term in line.casefold()]
+                if hits:
+                    found[key] = "\n".join(hits[:10])
+    return found

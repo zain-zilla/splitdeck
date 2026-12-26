@@ -168,6 +168,17 @@ function syncMediaMotion() {
   if (focusController) focusController.render();
 }
 
+const lookControl = el("deckLook");
+lookControl.value = document.body.classList.contains("comic-theme-punk") ? "punk" : "alien";
+lookControl.onchange = () => {
+  const punk = lookControl.value === "punk";
+  document.body.classList.toggle("comic-theme-alien", !punk);
+  document.body.classList.toggle("comic-theme-punk", punk);
+  writeStorage("splitdeck.look", lookControl.value);
+  syncMediaMotion();
+  comicView?.redrawArt();
+};
+
 function setViewMode(mode, { persist = true } = {}) {
   viewMode = mode === "list" ? "list" : "comic";
   if (persist) writeStorage("splitdeck.view", viewMode);
@@ -728,7 +739,17 @@ const COACH_TEST_LINES = {
   },
 };
 
+function setAnswerGlow(target, seq) {
+  if (seq !== voicePlaySeq) return;
+  document.querySelector(".msg.reading-now")?.classList.remove("reading-now");
+  delete document.body.dataset.speakingSeat;
+  const seat = target?.closest("[data-seat]")?.dataset.seat;
+  if (["claude", "gemini", "gpt"].includes(seat)) document.body.dataset.speakingSeat = seat;
+  target?.closest(".msg:not(.speaker_summary)")?.classList.add("reading-now");
+}
+
 function syncVoiceUI() {
+  if (!voiceSpeaking) setAnswerGlow(null, voicePlaySeq);
   const chk = el("chkVoiceEnabled");
   if (chk) chk.checked = Boolean(voiceEnabled);
   const vol = el("voiceVolume");
@@ -945,6 +966,7 @@ async function speakWithLocalBrowserVoice(cleanedText, seq, { rate = 1.0, target
       readAlongController.start({ container: targetEl, spoken: cleanedText });
       readAlongController.attachUtterance(utt, utt.rate);
     }
+    utt.onstart = () => setAnswerGlow(targetEl, seq);
     utt.onend = () => {
       if (seq === voicePlaySeq) {
         if (readAlongController) readAlongController.stop();
@@ -1161,6 +1183,10 @@ async function speakText(rawText, { manual = false, speaker = "host", style = nu
           applyVoicePlaybackRate(audio, { setDirectVolume: !useHostFx });
         }
       }, { once: true });
+      audio.addEventListener("playing", () => setAnswerGlow(resolveLiveTarget(), seq));
+      for (const event of ["pause", "waiting", "ended"]) {
+        audio.addEventListener(event, () => setAnswerGlow(null, seq));
+      }
       audio.onended = () => {
         if (seq !== voicePlaySeq) return;
         if (readAlongController) readAlongController.stop();
@@ -1515,6 +1541,7 @@ async function selectProject(id) {
   stopSpeaking();
   const view = ++selection;
   stopActiveRoundPoll();
+  if (currentProjectId !== id) clearWebAnswer();
   currentProjectId = id;
   currentState = null;
   syncModelTriggers();
@@ -1688,7 +1715,7 @@ function createMessageElement(m) {
   body.className = "msg-body";
   renderSafeBody(body, shownText, false);
   SplitDeckFormat.appendDetails(body, m.details);
-  SplitDeckFormat.appendSources(body, m.sources, m.total_ms);
+  SplitDeckFormat.appendSources(body, m.sources, m.total_ms, m.id, m.sender);
 
   article.appendChild(head);
   article.appendChild(body);
@@ -2347,7 +2374,29 @@ async function runRound(path, label) {
   }
 }
 
+let selectedAnswerId = null;
+function clearWebAnswer() {
+  if (selectedAnswerId == null) return;
+  selectedAnswerId = null;
+  el("withAnswer").hidden = true;
+  el("chkUseTools").checked = el("comicMoreUseTools").checked = false;
+}
+el("withAnswer").querySelector("button").onclick = clearWebAnswer;
+
+function selectWebAnswer(id, seat) {
+  if (focusController?.isActive()) focusController.leave({ restoreFocus: false });
+  comicView?.closeReader({ restoreFocus: false });
+  selectedAnswerId = id;
+  setWeb(false);
+  el("chkUseTools").checked = el("comicMoreUseTools").checked = true;
+  const name = {claude:"Claude", gemini:"Gemini", gpt:"GPT"}[seat];
+  el("withAnswer").querySelector("span").textContent = "With the web answer from " + name;
+  el("withAnswer").hidden = false;
+  el("chatInput").focus();
+}
+
 function setWeb(enabled) {
+  if (enabled) clearWebAnswer();
   el("btnWeb").setAttribute("aria-pressed", String(enabled));
   el("btnWeb").title = enabled ? "Web search on" : "Search the web";
   el("comicMoreWeb").checked = enabled;
@@ -2358,6 +2407,7 @@ const webOn = () => el("btnWeb").getAttribute("aria-pressed") === "true";
 el("btnWeb").onclick = () => setWeb(!webOn());
 el("chkUseTools").addEventListener("change", () => {
   if (el("chkUseTools").checked) setWeb(false);
+  else clearWebAnswer();
 });
 
 async function sendLiveChat(txt, target, draft = txt, useTools = false, web = webOn()) {
@@ -2369,6 +2419,8 @@ async function sendLiveChat(txt, target, draft = txt, useTools = false, web = we
   const feed = el("feed");
   const msgList = el("messagesList");
   stoppedAgentsNotice = [];
+  const web_answer_id = useTools && !web && target !== "note" ? selectedAnswerId : null;
+  if (web_answer_id) clearWebAnswer();
   const progress = el("webProgress");
   const started = performance.now();
   progress.hidden = !web || target === "note";
@@ -2382,7 +2434,7 @@ async function sendLiveChat(txt, target, draft = txt, useTools = false, web = we
     const res = await fetch(`/api/projects/${currentProjectId}/chat/stream`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ text: txt, target, use_tools: Boolean(useTools && !web), web }),
+      body: JSON.stringify({ text: txt, target, use_tools: Boolean(useTools && !web), web, web_answer_id }),
     });
 
     if (res.status === 409) {

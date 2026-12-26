@@ -4,7 +4,7 @@
    CSS variables on `.comic-theme-alien` so Stage 2 (Punk) swaps cleanly.
    ============================================================================ */
 
-.comic-theme-alien {
+.comic-theme-alien, .comic-theme-punk {
   --comic-ink: #07100f;
   --comic-paper: #141918;
   --comic-paper-ink: #eef3f1;
@@ -75,7 +75,7 @@ body[data-paper="cream"] {
   --comic-link-ink: #0b5241;
   --read-hl-bg: rgba(111, 227, 174, 0.34);
 }
-body[data-paper="gray"] {
+body[data-paper="white"], body[data-paper="gray"] {
   --comic-paper: #e3e6e5;
   --comic-paper-ink: #161a19;
   --comic-paper-muted: #343c3a;
@@ -92,6 +92,7 @@ body[data-paper="gray"] {
   --comic-link-ink: #0a4c3c;
   --read-hl-bg: rgba(95, 212, 160, 0.36);
 }
+body[data-paper="white"] { --comic-paper: #fff; }
 body[data-paper="dark"] {
   --comic-paper: #141918;
   --comic-paper-ink: #eef3f1;
@@ -2168,4 +2169,22 @@ body.focus-mode *::after {
   min-height: 44px;
   color: var(--comic-paper-ink);
   text-decoration: underline;
+}
+
+#withAnswer:not([hidden]) {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding-inline: 12px;
+  font-size: 15px;
+}
+#withAnswer button, .web-sources button {
+  min-height: 44px;
+  min-width: 44px;
+  color: var(--comic-paper-ink);
+  background: var(--comic-paper);
+  border: 1px solid currentColor;
+  border-radius: 6px;
+  font: inherit;
+  cursor: pointer;
 }

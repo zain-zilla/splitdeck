@@ -382,6 +382,8 @@ def resolve_model_and_effort(
 
     if agent == "gemini":
         if chosen_model == "auto":
+            if phase == "web" and chosen_strength == "auto":
+                return "gemini-4-neon-low", ""
             cli_effort = "" if chosen_strength == "auto" else chosen_strength
             return "gemini-default", cli_effort
 

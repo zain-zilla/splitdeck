@@ -440,7 +440,7 @@ def chat_failure(agent: str, error: str, reset: float = 0) -> str:
             if match:
                 clock = match[1]
         return f"{name} is out of usage." + (f" Back at {clock}." if clock else "")
-    if re.search(r"login|sign in|logged in|authentication|401|not connected", error, re.I):
+    if re.search(r"login|sign in|logged in|authenticat|401|not connected", error, re.I):
         return f"Please sign in to {name}."
     if re.search(r"network|connect|timeout|timed out|dns", error, re.I):
         return f"Could not reach {name}. Check your connection."

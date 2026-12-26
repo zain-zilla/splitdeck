@@ -297,7 +297,7 @@
           lastBodyText = nextText;
           if (window.SplitDeckFormat && typeof window.SplitDeckFormat.renderFormattedText === "function") {
             window.SplitDeckFormat.renderFormattedText(bodyEl, nextText);
-            window.SplitDeckFormat.appendSources(bodyEl, cur.message?.sources, cur.message?.total_ms);
+            window.SplitDeckFormat.appendSources(bodyEl, cur.message?.sources, cur.message?.total_ms, cur.message?.id, cur.seat);
           } else {
             bodyEl.textContent = nextText;
           }
