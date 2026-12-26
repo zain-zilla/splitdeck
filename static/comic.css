@@ -868,7 +868,11 @@ body.view-comic #btnSend svg {
   display: none;
 }
 .comic-reader-frame[data-seat="coach"] .comic-reader-host-col { grid-row: 1 / 3; }
-.comic-reader-frame[data-seat="coach"] .comic-reader-bubble { grid-row: 1; }
+.comic-reader-frame[data-seat="coach"] .comic-reader-bubble {
+  grid-row: 1;
+  align-self: end;
+  max-height: 100%;
+}
 .comic-reader-frame[data-seat="coach"] .comic-reader-foot { grid-row: 2; }
 .comic-reader-frame[data-seat="coach"] .comic-reader-tail {
   top: 45%;
