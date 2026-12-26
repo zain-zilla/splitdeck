@@ -382,7 +382,7 @@
       display: flex;
       align-items: center;
       justify-content: space-between;
-      flex-wrap: wrap;
+      flex-wrap: nowrap;
       gap: 6px;
       padding: 8px 12px;
       background: linear-gradient(180deg, rgba(5, 7, 8, 0.86) 0%, rgba(5, 7, 8, 0.45) 75%, rgba(5, 7, 8, 0) 100%);
@@ -392,18 +392,32 @@
       align-items: center;
       gap: 8px;
       min-width: 0;
-      flex: 1 1 auto;
+      flex: 1 1 0;
     }
     .proj-trigger {
       display: inline-flex;
       align-items: center;
-      gap: 6px;
+      gap: 8px;
       min-height: 44px;
-      padding: 4px 10px;
+      padding: 0 8px 0 4px;
       border-radius: 16px;
       text-align: left;
       min-width: 0;
       max-width: 100%;
+    }
+    .top-logo {
+      display: block;
+      flex: none;
+      height: 74px;
+      width: auto;
+      box-shadow: none;
+      filter: none;
+      border: 0;
+      background: none;
+      padding: 0;
+      margin: 0;
+      animation: none;
+      transition: none;
     }
     .proj-trigger:hover { background: rgba(230, 238, 234, 0.08); }
     #projTitle {
@@ -413,6 +427,7 @@
       text-overflow: ellipsis;
       white-space: nowrap;
       display: block;
+      min-width: 0;
     }
     .proj-caret {
       font-size: 12px;
@@ -422,7 +437,8 @@
     .header-actions {
       display: flex;
       align-items: center;
-      flex-wrap: wrap;
+      flex-wrap: nowrap;
+      flex: none;
       gap: 6px;
     }
     .hdr-btn {
@@ -1326,9 +1342,6 @@
         flex-wrap: nowrap;
         gap: 4px;
       }
-      .proj-trigger {
-        padding: 4px 6px;
-      }
       .hdr-btn {
         min-height: 44px;
         padding: 0 8px;
@@ -1343,6 +1356,30 @@
         min-height: 44px;
       }
       #projTitle { font-size: 15px; }
+    }
+    @media (min-width: 681px) {
+      .deck-header {
+        padding: 1px 12px;
+      }
+      .proj-trigger {
+        padding: 0 8px 0 4px;
+      }
+    }
+    @media (max-width: 680px) {
+      .top-logo {
+        height: 42px;
+      }
+      .proj-trigger {
+        padding: 1px 4px;
+        gap: 4px;
+      }
+      body.view-list .deck-header .hdr-btn {
+        padding: 0 7px;
+        font-size: 12px;
+      }
+      body.view-list #projTitle {
+        font-size: 14px;
+      }
     }
 
     /* ============================================================
@@ -1538,13 +1575,21 @@
         left: auto;
         right: auto;
         z-index: 6;
-        padding: 10px 18px 8px;
+        padding: 1px 0;
+        gap: 3px;
         background: transparent;
       }
-      #projTitle { font-size: 26px; }
-      .hdr-btn { min-height: 44px; padding: 0 18px; }
-      .proj-trigger { min-height: 44px; }
+      #projTitle { font-size: 15px; }
+      .hdr-btn { min-height: 44px; padding: 0 5px; font-size: 11px; gap: 3px; }
+      body.view-list .view-switch-btn { padding: 0 5px; font-size: 11px; }
+      body.view-list .view-switch { gap: 2px; }
+      .proj-trigger { min-height: 44px; padding: 0 3px 0 0; gap: 4px; }
+      .header-actions { gap: 3px; }
       .slim-btn, .tools-label, .target-select { min-height: 44px; }
+      @media (max-width: 1180px), (max-width: 1360px) and (min-height: 920px) {
+        body.view-list .deck-header { flex-wrap: wrap; }
+        body.view-list .header-left { flex: 1 0 100%; }
+      }
 
       .phone-orbs { display: none; }
       .feed { padding: 8px 22px 0; }
@@ -1650,6 +1695,7 @@
         <header class="deck-header">
           <div class="header-left">
             <button id="btnProjects" type="button" class="proj-trigger" aria-label="Open projects">
+              <img id="topLogo" class="top-logo" src="/static/look/logo_top.webp" width="148" height="192" alt="" />
               <span id="projTitle" class="d metaltext">Select a project</span>
               <span class="proj-caret" aria-hidden="true">▾</span>
             </button>

@@ -107,8 +107,13 @@ async function realClick(selector, label) {
 }
 
 async function pressKey(key) {
-  await cmd("Input.dispatchKeyEvent", { type: "keyDown", key });
-  await cmd("Input.dispatchKeyEvent", { type: "keyUp", key });
+  const vk = key === "Enter" ? 13 : key === "Escape" ? 27 : 0;
+  const base = { key, code: key, windowsVirtualKeyCode: vk, nativeVirtualKeyCode: vk };
+  await cmd("Input.dispatchKeyEvent", { type: "rawKeyDown", ...base });
+  if (key === "Enter") {
+    await cmd("Input.dispatchKeyEvent", { type: "char", text: "\r", unmodifiedText: "\r", ...base });
+  }
+  await cmd("Input.dispatchKeyEvent", { type: "keyUp", ...base });
 }
 
 (async () => {
@@ -120,7 +125,7 @@ async function pressKey(key) {
 
   await cmd("Page.navigate", { url });
   await waitFor(
-    () => typeof currentProjectId !== "undefined" && Boolean(currentProjectId && document.getElementById("comicGrid")),
+    () => typeof currentProjectId !== "undefined" && !busy && Boolean(currentProjectId && currentState && document.getElementById("comicGrid")),
     "initial project loaded"
   );
 
