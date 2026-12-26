@@ -14,15 +14,17 @@
     claude: "/static/look/orb_claude_still.webp",
     gemini: "/static/look/orb_gemini_still.webp",
     gpt: "/static/look/orb_gpt_still.webp",
-    all: "/static/look/orb_all_still.webp",
-    note: "/static/look/orb_all_still.webp",
+    get all() { return document.body.classList.contains("comic-theme-punk") ?
+      "/static/look/orb_team_punk.webp" : "/static/look/orb_team_alien.webp"; },
+    get note() { return this.all; },
   };
   const ORB_ANIM = {
     claude: "/static/look/orb_claude.webp",
     gemini: "/static/look/orb_gemini.webp",
     gpt: "/static/look/orb_gpt.webp",
-    all: "/static/look/orb_all.webp",
-    note: "/static/look/orb_all.webp",
+    get all() { return document.body.classList.contains("comic-theme-punk") ?
+      "/static/look/orb_team_punk.webp" : "/static/look/orb_team_alien.webp"; },
+    get note() { return this.all; },
   };
 
   const SEAT_NAMES = {

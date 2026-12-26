@@ -2304,3 +2304,21 @@ body.comic-theme-alien #comicGrid.comic-grid { gap:0; overflow:clip; }
 #faceButtons { display:flex; align-items:center; flex-wrap:wrap; gap:5px; }
 #faceButtons button { min-height:44px; padding:6px 9px; border:1px solid currentColor; border-radius:8px; color:var(--text); }
 #faceStatus { flex-basis:60%; }
+
+/* One transparent, drop-shaped All button. The canvas includes the margin for glow. */
+#layout .orb-btn[data-orb-target="all"] .orb {
+  width:100%; height:100%; transform:translate(-50%,-50%); transition:none;
+}
+body .orb-btn[data-orb-target="all"] .orb::before { content:none; }
+body .orb-btn[data-orb-target="all"] img.team-still { animation:none; object-fit:contain; }
+#layout .phone-orb-btn[data-orb-target="all"] .org {
+  width:clamp(52px,8vw,66px); height:auto; aspect-ratio:662/858;
+  background:none; box-shadow:none; border-radius:0;
+}
+body.compact-host #layout .phone-orb-btn[data-orb-target="all"] .org { width:52px; height:auto; }
+#teamLogo {
+  display:block; position:absolute; left:50%; top:50%; transform:translate(-50%,-50%);
+  width:161.29%; height:auto; aspect-ratio:1/1.2; pointer-events:none;
+}
+.eyes-ready .team-still { opacity:0; }
+#comicTargetBtn img[src*="orb_team_"] { object-fit:contain; border-radius:0; }

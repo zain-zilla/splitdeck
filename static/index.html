@@ -275,7 +275,6 @@
       .phone-orbs { padding: 8px 8px 4px; }
       .phone-orb-btn .org { width: 48px; height: 48px; }
       .phone-orb-btn .orb { width: 66px; height: 66px; }
-      .phone-orb-btn[data-orb-target="all"] .orb { width: 48px; height: 48px; }
     }
     .host-btn {
       position: absolute;
@@ -666,12 +665,7 @@
       --orb-u: 1.08;
       --orb-h: 1.15;
     }
-    .phone-orb-btn[data-orb-target="all"] .orb {
-      width: 58px;
-      height: 58px;
-    }
     body.compact-host .phone-orb-btn .orb { width: 66px; height: 66px; }
-    body.compact-host .phone-orb-btn[data-orb-target="all"] .orb { width: 48px; height: 48px; }
     .phone-orb-btn .orb-name {
       display: block;
       font-size: 13px;
@@ -1539,23 +1533,14 @@
       .wide-orb-btn .orb-label .orb-pct { color: #dbe6e1; font-size: 13px; }
 
       .core-orb-btn {
-        position: absolute;
-        left: calc(188 * var(--s));
-        top: calc(190 * var(--s));
-        width: calc(64 * var(--s));
-        height: calc(64 * var(--s));
-        border-radius: 50%;
-        z-index: 4;
-      }
-      .core-orb-btn.active {
-        box-shadow: 0 0 0 2px #e6eeea, 0 0 26px rgba(230, 238, 234, 0.5);
-      }
-      .core-orb-btn .orb {
-        width: calc(88 * var(--s));
-        height: calc(88 * var(--s));
-        --orb-s: 0.72;
-        --orb-u: 1.12;
-        --orb-h: 1.25;
+        position:absolute;
+        left:calc(220 * var(--s));
+        top:calc(245 * var(--s));
+        transform:translate(-50%,-50%);
+        width:clamp(60px,calc(84 * var(--s)),110px);
+        aspect-ratio:662/858;
+        z-index:1;
+        padding:0;
       }
 
       .host-bar {
@@ -1723,7 +1708,7 @@
 
         <button type="button" class="orb-btn core-orb-btn" data-orb-target="all" aria-pressed="false" aria-label="Talk to all three">
           <span class="orb" data-orb-wrap="all" aria-hidden="true">
-            <img class="orb-img" data-agent="all" src="/static/look/orb_all_still.webp" data-still="/static/look/orb_all_still.webp" data-anim="/static/look/orb_all.webp" alt="" />
+            <img class="team-still" data-agent="all" src="/static/look/orb_team_alien.webp" alt="" />
           </span>
         </button>
       </div>
@@ -1810,7 +1795,7 @@
             <button type="button" class="orb-btn phone-orb-btn" data-orb-target="all" aria-pressed="false" style="--orb-c:#e6eeea; --orb-glow:rgba(230,238,234,.55);">
               <span class="org" aria-hidden="true">
                 <span class="orb" data-orb-wrap="all">
-                  <img class="orb-img" data-agent="all" src="/static/look/orb_all_still.webp" data-still="/static/look/orb_all_still.webp" data-anim="/static/look/orb_all.webp" alt="" />
+                  <img class="team-still" data-agent="all" src="/static/look/orb_team_alien.webp" alt="" />
                 </span>
               </span>
               <span class="d orb-name" style="color:#e6eeea;">All</span>
@@ -2392,6 +2377,7 @@
   <script src="/static/comic.js"></script>
   <script src="/static/code-room.js"></script>
   <script src="/static/host-face.js"></script>
+  <script src="/static/team-logo.js"></script>
   <script src="/static/app.js"></script>
 
 </body>

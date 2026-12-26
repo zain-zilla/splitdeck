@@ -720,6 +720,15 @@ async function checkViewportRules(width, height) {
     formatModelPrefPill("gemini", {model:"gemini-4-neon",strength:"high"});
   const bounds = picker.getBoundingClientRect();
   const core = document.querySelector(".core-orb-btn").getBoundingClientRect();
+  const logo = document.querySelector(wideExpected ? ".core-orb-btn .team-still" : ".phone-orb-btn .team-still");
+  const logoBox = logo.getBoundingClientRect();
+  if (logoBox.width < (wideExpected ? 59.5 : 51.5) || logoBox.height < logoBox.width * 1.28)
+    issues.push("All logo is too small at " + width + "x" + height);
+  if (wideExpected) for (const item of document.querySelectorAll(".wide-orb-slot :is(.orb-label,.orb-model-trigger)")) {
+    const r = item.getBoundingClientRect();
+    if (r.right > core.left && r.left < core.right && r.bottom > core.top && r.top < core.bottom)
+      issues.push("All covers " + item.innerText + " at " + width + "x" + height);
+  }
   if (bounds.height < 32 || picker.scrollWidth > picker.clientWidth || picker.scrollHeight > picker.clientHeight ||
       document.elementFromPoint(bounds.x + bounds.width/2, bounds.y + bounds.height/2) !== picker ||
       (!wideExpected && picker.textContent !== "Neon · high") ||
@@ -872,6 +881,27 @@ async function main() {
     }
   }
 
+  errors.push(...await evaluate(async () => {
+    const issues = [];
+    const saved = currentChatTarget();
+    mediaUpgraded = true;
+    calmPref = false;
+    syncMediaMotion();
+    pickTarget("all");
+    await new Promise(r=>setTimeout(r,300));
+    const cv = el("teamLogo");
+    if (!cv || cv.dataset.mode !== "pick" || getComputedStyle(cv).pointerEvents !== "none") return ["All logo not active"];
+    for (const [agents,bits] of [[["gemini","claude","gpt"],"111"],[["claude","gpt"],"011"],[["claude"],"010"],[[],"000"]]) {
+      answeringAgents = new Set(agents);
+      syncOrbStates();
+      if (cv.dataset.busy !== bits || cv.dataset.mode !== (agents.length ? "work" : "done")) issues.push("Wrong team eyes "+bits);
+    }
+    await new Promise(r=>setTimeout(r,2150));
+    if (cv.dataset.mode !== "pick") issues.push("Smile did not end");
+    if (performance.getEntriesByType("resource").some(e=>e.name.includes("orb_all"))) issues.push("Swirl loaded");
+    pickTarget(saved);
+    return issues;
+  }));
   // Run full functional rounds + C2 assertions at standard laptop size (1280x860)
   await command("Emulation.setDeviceMetricsOverride",{width:1280,height:860,deviceScaleFactor:1,mobile:false});
   errors.push(...await evaluate(rounds));

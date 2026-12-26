@@ -113,6 +113,7 @@ function syncLayoutMode() {
     el("approvalList").childElementCount;
   const compact = !wide && (window.innerHeight < 760 || keyboardOpen || Boolean(stacked));
   document.body.classList.toggle("compact-host", compact);
+  teamBadge.sync();
 }
 
 function shouldUseStill() {
@@ -159,6 +160,7 @@ function syncMediaMotion() {
 
   syncHostImages();
   hostFace.refresh();
+  teamBadge.sync();
 
   const still = shouldUseStill();
   document.querySelectorAll(".orb-img").forEach((img) => {
@@ -452,6 +454,7 @@ function syncHostLine() {
 }
 
 function syncOrbStates() {
+  teamBadge.sync();
   const target = currentChatTarget();
   const isAll = target === "all";
 
