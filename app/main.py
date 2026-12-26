@@ -63,7 +63,7 @@ from app.runners import (
     capture_folder_manifest,
     diff_folder_manifests_detailed,
 )
-from app.web import WEB_LABEL, present_web, web_prompt, web_summary, follow_up
+from app.web import resolve_google_links, WEB_LABEL, present_web, web_prompt, web_summary, follow_up
 from app.speaker import needs_gate_warning, needs_warning, preserve_warning, run_speaker_summary, warnings_in
 from app.usage import CliUsageProvider, UsageProvider, parse_claude_rate_limit_event, exhausted_until, chat_failure
 from app.voice import (
@@ -1112,6 +1112,8 @@ def create_app(
             }
 
         formatted = strip_missing_prefix(_format_reply_text(res.text, is_fake))
+        if web and not research and agent == "gemini":
+            formatted = resolve_google_links(formatted)
         if research:
             from app.web import URL
             formatted = URL.sub("", formatted) + research["references"]
@@ -1773,8 +1775,9 @@ def create_app(
         }
 
     def web_recap(pid, answers):
+        question = next((m["content"] for m in reversed(store.get_messages(pid)) if m["sender"] == "zilla"), "")
         # No page text goes to a second tool-enabled agent. Report attribution only.
-        msg = store.add_message(pid, "system", web_summary(answers), kind="speaker_summary", model="web-recap")
+        msg = store.add_message(pid, "system", web_summary(answers, question), kind="speaker_summary", model="web-recap")
         return {"ok": True, "message": msg, "speaker": "host"}
 
     @app.post("/api/projects/{project_id}/summarise")
@@ -2158,7 +2161,8 @@ def create_app(
             links = []
             if query:
                 stage("Searching the web... 2 of 3")
-                result = present_web({"content": ask(web_prompt(query), "web")})
+                raw = ask(web_prompt(query), "web")
+                result = present_web({"content": resolve_google_links(raw) if targets[0] == "gemini" else raw})
                 evidence = result["content"]
                 links = [s["url"] for s in result["sources"]]
             stage("Writing the answer... 3 of 3")
@@ -2293,7 +2297,7 @@ def create_app(
 
                         saved = early_recap["message"]
                         late = present_web(replies[-1]["message"])["content"]
-                        revised = preserve_warning(saved["content"], needs_warning(late), warnings_in(late))
+                        revised = web_summary([r["message"] for r in replies if r["ok"]], clean_text)
                         if revised != saved["content"]:
                             store.update_web_recap(project_id, saved["id"], revised)
                 if not web and not excerpt and bool(proj.get("auto_summary", 1)):

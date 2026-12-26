@@ -506,3 +506,19 @@ def test_combined_isolation(tmp_path):
     reply = next(e["message"] for e in events if e["type"] == "agent_reply")
     assert "demo.txt" in reply["content"] and reply["sources"][0]["site"] == "example.org"
     assert not events[-1]["state"]["approvals"]
+
+
+def test_topic_before_date_and_google_headers():
+    from app.web import web_summary, resolve_google_links
+    rows = [dict(sender="claude", content="2026-12-23 Quest Simulator update. https://example.com"),
+            dict(sender="gpt", content="2026-12-01 Quest 3 software update for developers. https://example.org")]
+    assert "developers" in web_summary(rows, "Newest Quest 3 software update for developers?")
+    with patch("http.client.HTTPSConnection") as conn:
+        response = conn.return_value.getresponse.return_value
+        response.status = 302
+        response.getheader.return_value = "https://developer.example.org/news"
+        result = resolve_google_links("https://vertexaisearch.cloud.google.com/path " * 4)
+        assert result.count("developer.example.org") == 3
+        assert conn.call_count == 3
+        conn.return_value.request.assert_called_with("HEAD", "/path")
+        response.read.assert_not_called()

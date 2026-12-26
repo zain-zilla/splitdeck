@@ -28,6 +28,40 @@ def human_date(match):
     return f"{value.day} {value:%B %Y}"
 
 
+GOOGLE = "vertexaisearch.cloud.google.com"
+
+
+def resolve_google_links(raw):
+    """Inspect only the Google response headers. Never request the destination."""
+    from http.client import HTTPSConnection, HTTPException
+    from time import monotonic
+
+    deadline = monotonic() + 3
+    remaining = 3
+
+    def resolve(match):
+        nonlocal remaining
+        url = match[0]
+        if not remaining or monotonic() >= deadline:
+            return url
+        remaining -= 1
+        conn = HTTPSConnection(GOOGLE, timeout=max(.01, deadline - monotonic()))
+        try:
+            conn.request("HEAD", url.split(GOOGLE, 1)[1])
+            response = conn.getresponse()
+            if response.status in (301, 302, 303, 307, 308):
+                location = response.getheader("Location", "")
+                if URL.fullmatch(location) and urlsplit(location).hostname:
+                    return location
+        except (HTTPException, OSError, ValueError):
+            pass
+        finally:
+            conn.close()
+        return url
+
+    return re.sub(r"https://vertexaisearch\.cloud\.google\.com/[^\s<>()\[\]\"']+", resolve, raw)
+
+
 def present_web(msg: dict, question: str = "") -> dict:
     raw = msg["content"]
     sources = []
@@ -43,7 +77,7 @@ def present_web(msg: dict, question: str = "") -> dict:
                 continue
         except ValueError:
             continue
-        site = host.removeprefix("www.")
+        site = "Google result" if host == GOOGLE else host.removeprefix("www.")
         if site not in seen:
             sources.append({"site": site, "url": url})
             seen.add(site)
@@ -77,10 +111,29 @@ def web_summary(answers: list[dict], question: str = "") -> str:
     if not rows or all(m["content"] == SEARCH_FAILED_TEXT for m in rows):
         return SEARCH_FAILED_TEXT
     names = {"claude": "Claude", "gemini": "Gemini", "gpt": "GPT"}
+    ignored = set("what which when where does how newest latest today the is are and for from with that this new in it of on to a".split())
+
+    def terms(text):
+        return {w.rstrip("s") for w in re.findall(r"\w+", text.lower()) if w not in ignored}
+
+    important = terms(question)
+
     def rank(m):
         cited = bool(m["sources"])
         dated = DATED.search(m["content"]) or re.search(r"\b\d{1,2} (?:January|February|March|April|May|June|July|August|September|October|November|December)\b", m["content"], re.I)
-        return (m["content"] == SEARCH_FAILED_TEXT, m["content"].startswith("Not fully confirmed."), not cited, cited and not dated, m.get("total_ms") or float("inf"))
+        relevance = len(important & terms(m["content"]))
+        from datetime import datetime
+        stamp = 0
+        if dated:
+            for fmt in ("%d %B %Y", "%d %b %Y", "%B %d, %Y", "%b %d, %Y", "%Y/%m/%d", "%m/%d/%Y"):
+                try:
+                    stamp = datetime.strptime(dated[0], fmt).toordinal()
+                    break
+                except ValueError:
+                    continue
+        return (m["content"] == SEARCH_FAILED_TEXT, -relevance,
+                m["content"].startswith("Not fully confirmed."), not cited, -len(m["sources"]),
+                -stamp, not dated, m.get("total_ms") or float("inf"))
 
     def join(group):
         return ", ".join(group[:-1]) + " and " + group[-1] if len(group) > 1 else group[0]
@@ -103,7 +156,10 @@ def web_summary(answers: list[dict], question: str = "") -> str:
     body = "\n".join(cleaned) or body
     parts = [re.sub(r"^\s*(?:[-*•+]|\d+[.)])\s+", "", p).strip()
              for p in re.split(r"(?<=[.!?])\s+|\n+", body.strip()) if p.strip()]
-    lead = " ".join(parts[:2])
+    labels = []
+    while len(parts) > 1 and re.fullmatch(r"(?:Not fully confirmed|Partially verified|Unverified|News date not confirmed)[.:]?", parts[0], re.I):
+        labels.append(parts.pop(0))
+    lead = " ".join(labels + parts[:2])
     lead = re.sub(r"\bwe all agree\b[:,]?\s*", "", lead, flags=re.I)
     if not lead.endswith((".", "!", "?")):
         lead += "."

@@ -152,7 +152,8 @@
       };
     }
 
-    const [first, second] = sentenceEnds(text);
+    const labels = text.match(/^(?:(?:Not fully confirmed|Partially verified|Unverified|News date not confirmed)[.:]\s+)+/i)?.[0] || "";
+    const [first, second] = sentenceEnds(text.slice(labels.length)).map(end => end && end + labels.length);
     let end = second || text.length;
     if (end > maxChars && first <= maxChars) end = first;
     let preview = text.slice(0, end);

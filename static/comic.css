@@ -2246,6 +2246,7 @@ body.focus-mode *::after {
   font-size: 15px;
 }
 #withAnswer button, .web-sources button {
+  padding: 6px 12px;
   min-height: 44px;
   min-width: 44px;
   color: var(--comic-paper-ink);
