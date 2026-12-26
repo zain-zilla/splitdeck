@@ -288,7 +288,7 @@ class ClaudeChatWorker:
                         text="",
                         model=reported or self.model,
                         strength=self.effort,
-                        error=err_txt[:400],
+                        error=err_txt,
                         rate_limit_info=rate_limit_event,
                         total_ms=int((time.perf_counter() - t0) * 1000),
                     )
@@ -536,12 +536,12 @@ class CodexChatWorker:
                 if msg.get("error"):
                     err_m = str((msg["error"] or {}).get("message") or "codex turn error")
                     if is_codex_auth_error(err_m):
-                        err_m = "GPT not connected — please sign in with ChatGPT (`codex login`)."
+                        err_m = f"GPT not connected — {err_m}"
                     return ChatTurnResult(
                         ok=False,
                         text="",
                         model=self.model,
-                        error=err_m[:400],
+                        error=err_m,
                         total_ms=int((time.perf_counter() - t0) * 1000),
                     )
                 turn_obj = ((msg.get("result") or {}).get("turn")) or {}
@@ -590,7 +590,7 @@ class CodexChatWorker:
                         model=reported_m,
                         strength=self.effort or "low",
                         usage=usage,
-                        error=err_m[:400],
+                        error=err_m,
                         total_ms=int((time.perf_counter() - t0) * 1000),
                     )
                 return ChatTurnResult(
@@ -789,7 +789,7 @@ class GeminiChatWorker:
                         text="",
                         model=reported_m,
                         strength=reported_s,
-                        error=err_m[:400],
+                        error=err_m,
                         total_ms=int((time.perf_counter() - t0) * 1000),
                     )
                 text = str(res.get("response") or "").strip() or "".join(chunks).strip()

@@ -348,7 +348,7 @@ class ClaudeAdapter:
                 model=model,
                 strength=effort,
                 duration_ms=ms,
-                error=f"claude exit {proc.returncode}: {(proc.stderr or proc.stdout).strip()[:400]}",
+                error=f"claude exit {proc.returncode}: {cli_failure(proc.stdout, proc.stderr)}",
             )
 
         raw = proc.stdout.strip()
@@ -400,6 +400,9 @@ class ClaudeAdapter:
 
         effective_model = extract_claude_reported_model(model_events, model)
         if result_event is not None:
+            if result_event.get("is_error"):
+                return AdapterResult(ok=False, text="", model=effective_model, duration_ms=duration_ms,
+                                     error=cli_failure(raw, ""), rate_limit_info=rate_limit_event)
             usage = result_event.get("usage") or {}
             text = str(result_event.get("result") or "").strip() or "\n".join(assistant_texts).strip()
             return AdapterResult(
@@ -541,7 +544,7 @@ class GeminiAdapter:
         ms = int((time.perf_counter() - started) * 1000)
         out = proc.stdout.strip()
         if proc.returncode != 0 or not out:
-            err = (proc.stderr or out or "empty response").strip()[:400]
+            err = cli_failure(out, proc.stderr)
             return AdapterResult(ok=False, text=out, model=reported_model, strength=reported_strength, duration_ms=ms, error=f"agy exit {proc.returncode}: {err}")
         return AdapterResult(ok=True, text=out, model=reported_model, strength=reported_strength, session_id=session_id, duration_ms=ms)
 
@@ -585,6 +588,26 @@ def parse_codex_jsonl(raw_stdout: str, fallback_session_id: str = "") -> tuple[s
 
     text = "\n\n".join(messages).strip()
     return text, thread_id, usage
+
+
+def cli_failure(stdout: str, stderr: str) -> str:
+    plain = []
+    for line in reversed(((stderr or "") + "\n" + (stdout or "")).splitlines()):
+        try:
+            event = json.loads(line)
+        except ValueError:
+            if line.strip() and not line.lstrip().lower().startswith("warning"):
+                plain.append(line.strip())
+            continue
+        if not isinstance(event, dict):
+            continue
+        if event.get("type") in ("result", "error") or event.get("error"):
+            reason = event.get("error") or event.get("errors") or event.get("result") or event.get("message")
+            if isinstance(reason, dict):
+                reason = reason.get("message") or reason
+            if reason:
+                return str(reason)
+    return plain[0] if plain else "No error message returned"
 
 
 def codex_failure(stdout: str, stderr: str) -> str:
@@ -746,7 +769,7 @@ class CodexAdapter:
                     text="",
                     model=model or "gpt-default",
                     duration_ms=ms,
-                    error="GPT not connected — please sign in with ChatGPT (`codex login`).",
+                    error=f"GPT not connected — {combined_err}",
                 )
             return AdapterResult(
                 ok=False,

@@ -209,3 +209,25 @@ def test_host_text_details():
     ]
     assert web_summary(failed_all) == "Web search failed. I couldn't verify an answer."
     assert web_summary([dict(sender="gpt", content="", total_ms=1)]) == "Web search failed. I couldn't verify an answer."
+
+
+def test_login_reason_in_chat_and_web(tmp_path):
+    from subprocess import CompletedProcess
+    reason = "Failed to authenticate: this login reached its time limit and cannot be renewed."
+    db = Database(tmp_path / "auth.db")
+    runner = CliAgentRunner(registry=AdapterRegistry(gpt_mode="codex"))
+    client = TestClient(create_app(db=db, runner=runner))
+    for web in (True, False):
+        for agent, name in [("claude", "Claude"), ("gemini", "Gemini"), ("gpt", "GPT")]:
+            pid = db.create_project(name, str(tmp_path), [], "")["id"]
+            event = ({"type":"result", "is_error":True, "result":reason} if agent == "claude"
+                     else {"type":"error", "error":{"message":reason}})
+            out = json.dumps({"type":"system", "init":"x"*500}) + "\n" + json.dumps(event)
+            with patch("app.adapters.shutil.which", return_value="fake"), patch(
+                "app.adapters._run_cli", return_value=CompletedProcess([], 1, out, "Warning: init")
+            ):
+                data = client.post(f"/api/projects/{pid}/chat", json={
+                    "target":agent, "text":"test", "web":web}).json()
+            error = next(m for m in data["state"]["messages"] if m["kind"] == "error")
+            assert error["content"] == f"Please sign in to {name}."
+            assert reason in error["details"]
