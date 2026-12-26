@@ -78,7 +78,7 @@ def test_web_provenance_date_and_failure():
     assert [s["site"] for s in result["sources"]] == ["a.org", "b.org", "c.org"]
     assert "http" not in result["content"]
     assert present_web({"content": "Only memory."})["content"].startswith("Unverified.")
-    assert "date not confirmed" in present_web({"content": "News. https://example.org"})["content"]
+    assert "date not confirmed" in present_web({"content": "News. https://example.org"}, "Latest news")["content"]
     assert "search failed" in present_web({"content": "SEARCH_FAILED"})["content"]
 
 
@@ -111,3 +111,11 @@ def test_warning_examples():
     from app.speaker import warnings_in, needs_warning
     for text, expected in json.loads(Path(__file__).with_name("warnings.json").read_text()).items():
         assert (needs_warning(text) or bool(warnings_in(text))) == expected, text
+
+
+def test_dates_only_for_news():
+    from app.web import present_web
+    for question in ["news", "latest", "today", "new with", "update", "price", "facts"]:
+        shown = present_web({"content":"A report. https://example.org"}, question)["content"]
+        assert ("News date not confirmed." in shown) == (question not in ["price","facts"])
+    assert present_web({"content":"2026-12-23: Launch. https://example.org"}, "news")["content"] == "23 December 2026 Launch."

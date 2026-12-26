@@ -20,7 +20,15 @@ def web_prompt(question: str) -> str:
     )
 
 
-def present_web(msg: dict) -> dict:
+def human_date(match):
+    try:
+        value = date.fromisoformat(match[1])
+    except ValueError:
+        return match[0]
+    return f"{value.day} {value:%B %Y}"
+
+
+def present_web(msg: dict, question: str = "") -> dict:
     raw = msg["content"]
     sources = []
     seen = set()
@@ -44,10 +52,12 @@ def present_web(msg: dict) -> dict:
     text = re.sub(r"\[([^\]]+)\]\(https?://[^)]*\)", r"\1", raw, flags=re.I)
     text = URL.sub("", text)
     text = re.sub(r"(?im)^\s*(?:[-*#\d. ]*|(?:\*\*)?sources?:?(?:\*\*)?)\s*$", "", text).strip()
+    text = re.sub(r"\b(\d{4}-\d\d-\d\d)\b:?", human_date, text)
+    news = re.search(r"\b(?:news|latest|today|new with|updates?)\b", question, re.I)
     if not text or "SEARCH_FAILED" in text:
         text = "Web search failed. I couldn't verify an answer."
         sources = []
-    elif not sources or not DATED.search(text):
+    elif not sources or (news and not DATED.search(text)):
         text = ("Unverified. " if not sources else "News date not confirmed. ") + text
     return {**msg, "content": text, "sources": sources}
 
@@ -55,7 +65,7 @@ def present_web(msg: dict) -> dict:
 def web_summary(answers: list[dict], question: str = "") -> str:
     from app.speaker import needs_warning, preserve_warning, warnings_in
 
-    rows = [present_web(m) for m in answers]
+    rows = [present_web(m, question) for m in answers]
     names = {"claude": "Claude", "gemini": "Gemini", "gpt": "GPT"}
     def rank(m):
         cited = bool(m["sources"])

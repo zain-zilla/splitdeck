@@ -198,9 +198,9 @@ def create_app(
             reset = exhausted_until(parse_claude_rate_limit_event(store.get_provider_limit(agent)))
         return chat_failure(agent, "", reset) if reset > time.time() else ""
 
-    def public_message(msg):
+    def public_message(msg, question=''):
         if msg and msg["kind"] == "web":
-            return present_web(msg)
+            return present_web(msg, question)
         if not msg or msg["kind"] not in ("error", "speaker_error"):
             return msg
         match = re.match(r"(?:(CLAUDE|GEMINI|GPT) did not answer[^:]*|Speaker summary \((\w+)\) failed):\s*(.*)", msg["content"], re.S | re.I)
@@ -1776,12 +1776,19 @@ def create_app(
 
         return finish_round(project_id, work)
 
+    def public_history(project_id):
+        question = ""
+        for msg in store.get_messages(project_id):
+            if msg["sender"] == "zilla":
+                question = msg["content"]
+            yield public_message(msg, question)
+
     @app.get("/api/projects/{project_id}")
     def project_state(project_id: int) -> dict[str, Any]:
         proj = require_project(project_id)
         return {
             "project": public_project(proj),
-            "messages": [public_message(m) for m in store.get_messages(project_id)],
+            "messages": list(public_history(project_id)),
             "missing_cards": store.list_missing_cards(project_id),
             "approvals": store.list_approvals(project_id),
             "stats": store.get_stats(project_id),
@@ -2014,7 +2021,7 @@ def create_app(
                             "type": "agent_reply",
                             "agent": ag_name,
                             "ok": res["ok"],
-                            "message": public_message(res["message"]),
+                            "message": public_message(res["message"], clean_text),
                             "error": res.get("error", ""),
                             "model_override_active": bool(res.get("model_override_active")),
                         }
