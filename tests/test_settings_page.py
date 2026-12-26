@@ -97,6 +97,29 @@ def test_settings_assets_and_index_only_two_lines() -> None:
     assert html.index("/static/app.js") < html.index("/static/settings.js")
 
 
+def test_settings_pure_helpers_unit() -> None:
+    if not shutil.which("node"):
+        pytest.skip("Node required for JS unit test")
+    root = Path(__file__).resolve().parent.parent
+    script = """
+    const assert = require("node:assert/strict");
+    const S = require("./static/settings.js");
+    assert.equal(S.SECTIONS.length, 7);
+    assert.equal(S.STORAGE_SECTION, "splitdeck.settings.section");
+    assert.equal(S.computePercentLeft({ windows: [{ status: "ok", percent_left: 51 }, { status: "ok", percent_left: 28 }] }), 28);
+    assert.equal(S.computePercentLeft({ windows: [{ status: "not available", percent_left: null }] }), null);
+    assert.equal(S.computePercentLeft(null), null);
+    assert.equal(S.detectAiLoginWarning("claude", {}, { messages: [{ sender: "claude", kind: "error", content: "Please sign in to Claude." }] }), "Log in again");
+    assert.equal(S.detectAiLoginWarning("claude", {}, { messages: [{ sender: "claude", kind: "error", content: "Please sign in to Claude." }, { sender: "claude", kind: "chat", content: "All good now." }] }), "");
+    assert.equal(S.detectAiLoginWarning("gemini", { providers: { gemini: { note: "" } } }, { messages: [] }), "");
+    assert.equal(S.detectAiLoginWarning("gpt", { providers: { gpt: { needs_login: true } } }, { messages: [] }), "Log in again");
+    assert.equal(S.mapCodeFontToKey("15"), "small");
+    assert.equal(S.mapCodeFontToKey("17"), "normal");
+    assert.equal(S.mapCodeFontToKey("21"), "big");
+    """
+    subprocess.run(["node", "-e", script], cwd=str(root), check=True, timeout=30)
+
+
 def test_settings_sections_and_one_truth_browser(tmp_path: Path) -> None:
     browser = _find_browser()
     if not browser or not shutil.which("node"):

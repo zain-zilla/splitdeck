@@ -1214,7 +1214,7 @@
 
     function renderCodeSection(main) {
       // 1. Practice folder (saved ONLY when pressing Save, validated by server, protects unsaved code)
-      const form = makeNode("div", { className: "st-inline-form" });
+      const form = makeNode("div", { className: "st-inline-form st-folder-form" });
       const folderInput = makeNode("input", {
         id: "settingsCodeFolderInput",
         type: "text",
@@ -1668,7 +1668,13 @@
 
     function open({ triggerEl = null, section = null } = {}) {
       buildShell();
-      state.returnFocusEl = triggerEl || document.activeElement || null;
+      if (triggerEl) {
+        state.returnFocusEl = triggerEl;
+      } else if (!state.open) {
+        const active = document.activeElement;
+        state.returnFocusEl =
+          active && (!state.nodes.root || !state.nodes.root.contains(active)) ? active : null;
+      }
       closeUnderlyingOverlaysQuietly();
 
       const savedSec = section || readStore(STORAGE_SECTION, state.section);
@@ -1714,8 +1720,19 @@
       }
       const target = state.returnFocusEl;
       state.returnFocusEl = null;
-      if (restoreFocus && target && document.body.contains(target)) {
-        try { target.focus(); } catch { /* ignore */ }
+      if (restoreFocus) {
+        const isVisible = (el) =>
+          Boolean(el && document.body.contains(el) && (!state.nodes.root || !state.nodes.root.contains(el)) && el.getClientRects().length > 0);
+        const focusTarget = isVisible(target)
+          ? target
+          : isVisible(state.nodes.btnHeader)
+            ? state.nodes.btnHeader
+            : isVisible($("btnComicMore"))
+              ? $("btnComicMore")
+              : null;
+        if (focusTarget) {
+          try { focusTarget.focus(); } catch { /* ignore */ }
+        }
       }
     }
 
