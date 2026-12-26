@@ -278,8 +278,16 @@ async function checkRoomRules(width, height) {
       assert.equal(closed, "none", `${rowId} must hide again when ${btnSel} clicked`);
     }
 
-    // Verify default AI picked the one with MOST usage left (gemini has 15% used = 85% left!)
-    await waitFor(() => document.getElementById("codeAiSelect")?.value === "gemini", "default AI is gemini (most usage left)");
+    // Verify default AI picked the one with MOST usage left (Gemini 84 %) and shows percentage next to name
+    await waitFor(
+      () => {
+        const sel = document.getElementById("codeAiSelect");
+        if (!sel || sel.value !== "gemini") return false;
+        const opt = sel.options[sel.selectedIndex];
+        return opt && opt.textContent === "Gemini 84 %";
+      },
+      "default AI is Gemini 84 %"
+    );
 
     // Back to talk preserves chat
     await clickSel("#btnCodeBack", "Back to talk");

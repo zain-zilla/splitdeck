@@ -336,6 +336,33 @@
     }
   }
 
+  const AI_LABELS = { claude: "Claude", gemini: "Gemini", gpt: "GPT" };
+
+  function getAgentPercentLeft(usageData, ag) {
+    const providers = usageData && usageData.providers;
+    if (!providers || typeof providers !== "object") return null;
+    const p = providers[ag];
+    if (!p || !Array.isArray(p.windows) || !p.windows.length) return null;
+    const lefts = p.windows
+      .filter((w) => w && w.status === "ok" && typeof w.percent_left === "number" && Number.isFinite(w.percent_left))
+      .map((w) => Math.max(0, Math.min(100, Math.round(w.percent_left))));
+    if (!lefts.length) return null;
+    return Math.min(...lefts);
+  }
+
+  function pickBestUsageAgent(usageData) {
+    let bestAgent = "";
+    let bestLeft = -1;
+    for (const ag of ["claude", "gemini", "gpt"]) {
+      const left = getAgentPercentLeft(usageData, ag);
+      if (left !== null && left > bestLeft) {
+        bestLeft = left;
+        bestAgent = ag;
+      }
+    }
+    return bestAgent || "claude";
+  }
+
   function makeNode(tag, attrs, text) {
     const node = document.createElement(tag);
     if (attrs) {
@@ -641,33 +668,19 @@
       }
     }
 
-    function pickBestUsageAgent(usageData) {
-      const providers = usageData && usageData.providers;
-      if (!providers || typeof providers !== "object") return "claude";
-      let bestAgent = "";
-      let bestRemaining = -1;
-      for (const ag of ["claude", "gemini", "gpt"]) {
-        const p = providers[ag];
-        if (!p || !Array.isArray(p.windows) || !p.windows.length) continue;
-        const pcts = p.windows
-          .map((w) => (w && typeof w.percent === "number" ? w.percent : null))
-          .filter((v) => v !== null);
-        if (!pcts.length) continue;
-        const used = Math.max(0, Math.min(100, Math.max(...pcts)));
-        const remaining = 100 - used;
-        if (remaining > bestRemaining) {
-          bestRemaining = remaining;
-          bestAgent = ag;
-        }
-      }
-      return bestAgent || "claude";
-    }
-
     function applyDefaultBestAi() {
-      if (state.aiManuallyChosen || !state.nodes.hintAiSelect) return;
+      const select = state.nodes.hintAiSelect;
+      if (!select) return;
       const usageData = ctx && typeof ctx.getUsage === "function" ? ctx.getUsage() : null;
-      const best = pickBestUsageAgent(usageData);
-      state.nodes.hintAiSelect.value = best;
+      for (const opt of Array.from(select.options)) {
+        const ag = opt.value;
+        const base = AI_LABELS[ag] || ag;
+        const left = getAgentPercentLeft(usageData, ag);
+        opt.textContent = left !== null ? `${base} ${left} %` : base;
+      }
+      if (!state.aiManuallyChosen) {
+        select.value = pickBestUsageAgent(usageData);
+      }
     }
 
     function getSelectedLineInfo() {
@@ -1778,5 +1791,7 @@
     readCodeToken,
     tokenizePythonLines,
     findMatchingBracket,
+    getAgentPercentLeft,
+    pickBestUsageAgent,
   };
 });

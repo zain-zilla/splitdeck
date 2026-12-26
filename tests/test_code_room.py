@@ -373,9 +373,13 @@ def test_step3_run_test_stdin_error_line_timeout_stop_cap_and_safety(tmp_path: P
 
 
 def test_step4_hints_no_tools_multiline_redaction_and_best_usage(tmp_path: Path):
+    import json
+    import shutil
+    import subprocess
     from app.adapters import AdapterRegistry, AdapterResult
-    from app.code_room import HIDDEN_SOLUTION_MSG, pick_agent_most_usage_left, redact_multiline_code_blocks
+    from app.code_room import HIDDEN_SOLUTION_MSG, redact_multiline_code_blocks
     from app.runners import CliAgentRunner
+    from app.usage import format_quota_window
 
     calls = []
     next_reply = {"text": ""}
@@ -395,14 +399,39 @@ def test_step4_hints_no_tools_multiline_redaction_and_best_usage(tmp_path: Path)
     runner = CliAgentRunner(registry=registry)
     client, headers, _, _, _, _ = _make_code_client(tmp_path, runner=runner)
 
-    # 1. Best usage picker chooses AI with most usage left (lowest used %)
-    assert pick_agent_most_usage_left({
-        "providers": {
-            "claude": {"windows": [{"percent": 82}]},
-            "gemini": {"windows": [{"percent": 15}]},
-            "gpt": {"windows": [{"percent": 40}]},
+    # 1. Best usage picker in JS uses real format_quota_window percent_left shape (smallest per AI, highest across AIs)
+    import app.code_room as cr_mod
+    assert not hasattr(cr_mod, "pick_agent_most_usage_left"), "Unused Python copy should be removed"
+    node = shutil.which("node")
+    if node:
+        js_path = Path(__file__).resolve().parent.parent / "static" / "code-room.js"
+        real_usage = {
+            "providers": {
+                "claude": {"windows": [format_quota_window("5-hour", 5, None), format_quota_window("weekly", 40, None)]},
+                "gemini": {"windows": [format_quota_window("5-hour", 84, None), format_quota_window("daily", 92, None)]},
+                "gpt": {"windows": [format_quota_window("5-hour", 95, None), format_quota_window("weekly", 30, None)]},
+            }
         }
-    }) == "gemini"
+        res = subprocess.run(
+            [
+                node,
+                "-e",
+                (
+                    f"const assert=require('node:assert/strict'), cr=require({str(js_path)!r});"
+                    f"const u={json.dumps(real_usage)};"
+                    "assert.equal(cr.getAgentPercentLeft(u,'claude'),5);"
+                    "assert.equal(cr.getAgentPercentLeft(u,'gemini'),84);"
+                    "assert.equal(cr.getAgentPercentLeft(u,'gpt'),30);"
+                    "assert.equal(cr.pickBestUsageAgent(u),'gemini');"
+                    "console.log('USAGE_PICK_OK');"
+                ),
+            ],
+            capture_output=True,
+            text=True,
+            check=True,
+            timeout=30,
+        )
+        assert "USAGE_PICK_OK" in res.stdout
 
     # 2. Check mode: receives step, file, result, question; uses ZERO tools (role="web_context", empty work_dir/session/extra_dirs)
     next_reply["text"] = (
@@ -617,12 +646,14 @@ def _run_code_room_browser_test(tmp_path: Path, mode: str) -> None:
                 model=f"pretend-{self.name}",
             )
 
+    from app.usage import format_quota_window
+
     class FakeUsage:
         def get_gemini_limits(self):
-            return {"available": True, "source": "fake", "windows": [{"label": "5h", "percent": 15, "resets_at": None}]}
+            return {"available": True, "source": "fake", "windows": [format_quota_window("5-hour", 84, None)]}
 
         def get_gpt_limits(self):
-            return {"available": True, "source": "fake", "windows": [{"label": "5h", "percent": 50, "resets_at": None}]}
+            return {"available": True, "source": "fake", "windows": [format_quota_window("5-hour", 50, None)]}
 
     voice_calls: list[dict] = []
     env_file = tmp_path / ".env"

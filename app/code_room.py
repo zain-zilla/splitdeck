@@ -802,31 +802,6 @@ def build_code_hint_prompt(body: HintCodeInput) -> str:
     )
 
 
-def pick_agent_most_usage_left(usage_payload: dict[str, Any] | None) -> str:
-    """Chooses claude/gemini/gpt with the highest remaining usage (lowest used percent)."""
-    providers = (usage_payload or {}).get("providers") if isinstance(usage_payload, dict) else None
-    if not isinstance(providers, dict):
-        return "claude"
-    best_agent = ""
-    best_remaining = -1.0
-    for ag in ("claude", "gemini", "gpt"):
-        pdata = providers.get(ag)
-        if not isinstance(pdata, dict):
-            continue
-        windows = pdata.get("windows")
-        if not isinstance(windows, list) or not windows:
-            continue
-        pcts = [float(w["percent"]) for w in windows if isinstance(w, dict) and isinstance(w.get("percent"), (int, float))]
-        if not pcts:
-            continue
-        used = max(0.0, min(100.0, max(pcts)))
-        remaining = 100.0 - used
-        if remaining > best_remaining:
-            best_remaining = remaining
-            best_agent = ag
-    return best_agent or "claude"
-
-
 def append_daily_note_line(vault_root: Path, raw_line: str, today: date | None = None) -> dict[str, Any]:
     """
     Appends ONE plain-text bullet line to the end of today's note in `05 Daily`.
