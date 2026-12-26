@@ -460,6 +460,13 @@ class Database:
             row = conn.execute("SELECT * FROM messages WHERE id = ?", (mid,)).fetchone()
         return dict(row)
 
+    def update_web_recap(self, project_id: int, message_id: int, content: str) -> None:
+        with self.connect() as conn:
+            conn.execute(
+                "UPDATE messages SET content=? WHERE project_id=? AND id=? AND model='web-recap'",
+                (content, project_id, message_id),
+            )
+
     def get_messages(self, project_id: int, after_id: int = 0) -> list[dict[str, Any]]:
         with self.connect() as conn:
             rows = conn.execute(

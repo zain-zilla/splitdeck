@@ -10,7 +10,7 @@ import queue
 import threading
 import time
 import re
-from concurrent.futures import ThreadPoolExecutor, as_completed
+from concurrent.futures import ThreadPoolExecutor, as_completed, wait
 from pathlib import Path
 from typing import Any, Callable, Literal
 
@@ -2027,6 +2027,7 @@ def create_app(
                         }
                     )
 
+            early_recap = None
             if len(targets) == 1:
                 ag = targets[0]
                 try:
@@ -2076,6 +2077,12 @@ def create_app(
                             remaining.remove(ag)
                             update_project_round(project_id, list(remaining))
                         _emit_turn_result(ag, res)
+                        if (web and target == "all" and len(replies) == 2 and remaining
+                                and proj.get("auto_summary", 1) and any(r["ok"] for r in replies)):
+                            pending = [f for f, name in fut_map.items() if name in remaining]
+                            if wait(pending, timeout=5).not_done and not cancel_ev.is_set():
+                                early_recap = web_recap(project_id, [r["message"] for r in replies if r["ok"]])
+                                emit({"type": "speaker_summary", **early_recap})
 
             was_stopped = cancel_ev.is_set() or any(r.get("stopped") for r in replies)
             speaker_ok = True
@@ -2092,8 +2099,17 @@ def create_app(
                     emit({"type": "notice", "message": notice_msg})
 
                 if web and proj.get("auto_summary", 1) and any(r["ok"] for r in replies):
-                    recap = web_recap(project_id, [r["message"] for r in replies if r["ok"]])
-                    emit({"type": "speaker_summary", **recap})
+                    if early_recap is None:
+                        recap = web_recap(project_id, [r["message"] for r in replies if r["ok"]])
+                        emit({"type": "speaker_summary", **recap})
+                    elif replies[-1]["ok"]:
+                        from app.speaker import needs_warning, preserve_warning, warnings_in
+
+                        saved = early_recap["message"]
+                        late = present_web(replies[-1]["message"])["content"]
+                        revised = preserve_warning(saved["content"], needs_warning(late), warnings_in(late))
+                        if revised != saved["content"]:
+                            store.update_web_recap(project_id, saved["id"], revised)
                 if not web and bool(proj.get("auto_summary", 1)):
                     speaker = (proj.get("speaker") or DEFAULT_SPEAKER).strip().lower()
                     update_project_round(project_id, [f"{speaker} (speaker)"])

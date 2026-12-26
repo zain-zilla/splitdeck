@@ -250,3 +250,43 @@ def test_gemini_fast_web_only():
     assert resolve("gemini", "chat", "", {}) == ("gemini-default", "")
     prefs = {"gemini": {"model": "gemini-4-carbon-high", "strength": "auto"}}
     assert resolve("gemini", "web", "", prefs) == ("gemini-4-carbon-high", "")
+
+
+def test_web_recap_before_late_warning(tmp_path):
+    import threading
+    from concurrent.futures import wait
+
+    released = threading.Event()
+
+    class Adapter:
+        is_fake = False
+
+        def __init__(self, name):
+            self.name = name
+
+        def send(self, **kwargs):
+            if self.name == "gemini":
+                assert released.wait(10)
+                return AdapterResult(ok=True, text="NOT SAFE. Warning: fuel leak. https://example.net", model="test")
+            return AdapterResult(ok=True, text="Launch planned. https://example.org", model="test")
+
+    def grace(futures, timeout):
+        assert timeout == 5 and len(futures) == 1
+        result = wait(futures, timeout=0)
+        released.set()
+        return result
+
+    db = Database(tmp_path / "late.db")
+    pid = db.create_project("late", str(tmp_path), [], "")["id"]
+    adapters = {name: Adapter(name) for name in ("claude", "gemini", "gpt")}
+    runner = CliAgentRunner(registry=AdapterRegistry(adapters=adapters))
+    client = TestClient(create_app(db=db, runner=runner))
+    with patch("app.main.wait", side_effect=grace):
+        response = client.post(f"/api/projects/{pid}/chat/stream", json={"target":"all","text":"test","web":True})
+    events = [json.loads(line) for line in response.iter_lines()]
+    order = [e["type"] for e in events if e["type"] in ("agent_reply", "speaker_summary")]
+    assert order == ["agent_reply", "agent_reply", "speaker_summary", "agent_reply"]
+    msgs = events[-1]["state"]["messages"]
+    assert len([m for m in msgs if m["kind"] == "web"]) == 3
+    summaries = [m for m in msgs if m["kind"] == "speaker_summary"]
+    assert len(summaries) == 1 and "NOT SAFE" in summaries[0]["content"]
