@@ -75,9 +75,7 @@ class _FakeWorker:
             text=self.reply,
             model=self.model,
             session_id=f"sess-{self.agent}",
-            input_tokens=10,
-            output_tokens=14,
-            cached_input_tokens=0,
+            usage={"input_tokens": 10, "output_tokens": 14},
             first_word_ms=10,
             total_ms=20,
         )
