@@ -70,7 +70,7 @@ def _make_demo_runner(
                 return AdapterResult(ok=False, text="", model=model, error="speaker crashed")
             return AdapterResult(
                 ok=True,
-                text="What each said: team replied.\nDisagreements: none.\nDecided: nothing decided yet.\nNext: choose a direction.",
+                text="We don't agree yet. Claude wants simplicity. Gemini wants warm colours. Please choose a direction.",
                 usage={"input_tokens": 50, "cache_read_tokens": 0, "output_tokens": 30},
                 model=model,
             )
@@ -108,10 +108,8 @@ def _make_demo_runner(
             return AdapterResult(
                 ok=True,
                 text=(
-                    "What each said: Claude wants a simple menu; Gemini suggests warm colours; GPT noted a checklist.\n"
-                    "Where they disagree: minimal vs warm theme.\n"
-                    "What was decided: nothing decided yet.\n"
-                    "What you need to do: pick the theme."
+                    "We don't agree yet. Claude wants a simple menu. Gemini suggests warm colours. "
+                    "Please pick the theme."
                 ),
                 usage={"input_tokens": 60, "cache_read_tokens": 0, "output_tokens": 45},
                 model=model,
@@ -314,11 +312,15 @@ def test_all_chat_default_no_mention_speaker_summary_and_failure_resilience(tmp_
     summaries = [m for m in msgs if m["kind"] == "speaker_summary"]
     assert len(summaries) == 1
     assert summaries[0]["sender"] == "claude"
-    assert "nothing decided yet" in summaries[0]["content"]
+    assert summaries[0]["content"].startswith("We don't agree yet.")
     # Verify speaker prompt explicitly instructs never inventing a decision
     sp_calls = [c for c in adapters["claude"].calls if c["role"] == "speaker_summary"]
     assert len(sp_calls) == 1
-    assert "nothing decided yet" in sp_calls[0]["prompt"]
+    prompt = sp_calls[0]["prompt"].lower()
+    for rule in ("we don't agree yet", "we decided", "everyone who answered", "90 words",
+                 "no headings", "no lists", "first two sentences", "you don't need to do anything.",
+                 "not safe", "fake gpt", "costs", "never approve", "do not invent"):
+        assert rule in prompt
 
     # 2. If one AI fails/times out on @all, the other two STILL show and we clearly say which one didn't answer
     db2 = Database(tmp_path / "chat2.db")

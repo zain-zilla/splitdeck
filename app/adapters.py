@@ -800,11 +800,8 @@ class FakeGPTAdapter:
             text = "[FAKE GPT] Simulated fix complete (no real model called)."
         elif role == "speaker_summary":
             text = (
-                "[FAKE GPT] Speaker summary:\n"
-                "- What each said: Claude, Gemini, and GPT shared their replies.\n"
-                "- Disagreements: none noted in this simulated turn.\n"
-                "- Decided: nothing decided yet.\n"
-                "- What you need to do: pick the next step or click Plan."
+                "We don't agree yet. This is a [FAKE GPT] simulation. "
+                "Please check the original replies before deciding."
             )
         else:
             text = "[FAKE GPT] Canned GPT reply (GPT_MODE=fake). Ready to review when Codex is connected."

@@ -82,13 +82,13 @@
     return { text: s, removedBlock };
   }
 
-  function sentenceEnds(text) {
+  function sentenceEnds(text, limit = 2) {
     const ends = [];
     for (const m of text.matchAll(/[.!?]+(?=\s|$)/g)) {
       const end = m.index + m[0].length;
       if (/(?:^|\s)(?:e\.g|i\.e|\d+)\.$/i.test(text.slice(0, end))) continue;
       ends.push(end);
-      if (ends.length === 2) break;
+      if (ends.length === limit) break;
     }
     return ends;
   }
@@ -133,6 +133,25 @@
       truncated: Boolean(cut || removedBlock),
       isCodeOnly: false,
     };
+  }
+
+  function hostPreview(summary, verdict = "") {
+    const {text, removedBlock} = stripCodeAndTables(summary);
+    const legacy = text.match(/\bwhat you need to do\b\s*:?\s*(.+)$/i);
+    const talk = legacy?.[1] || text;
+    const prefix = verdict && !talk.startsWith(verdict + ".") ? verdict + ". " : "";
+    const ends = sentenceEnds(talk, Infinity);
+    if (ends.at(-1) !== talk.length) ends.push(talk.length);
+    const sentences = ends.map((end, i) => talk.slice(ends[i-1] || 0, end).trim());
+    const last = sentences.pop();
+    const intro = sentences.slice(0, 2).join(" ");
+    const budget = 220 - prefix.length;
+    const space = budget - last.length - 1;
+    const start = intro && space > 12 ? makeShortPreview(intro, space).preview : "";
+    const preview = prefix + (start ? start + " " : "") + (last.length > budget ? makeShortPreview(last, budget).preview : last);
+    const lead = prefix.trim() || preview.slice(0, sentenceEnds(preview)[0] || 0);
+    return {preview, lead, rest:preview.slice(lead.length).trim(), truncated:removedBlock || !!legacy ||
+      preview !== prefix + text};
   }
 
   function createEmptyLiveTurn() {
@@ -339,7 +358,10 @@
     const parts = [];
     const verdict = gate.match(/^(?:NOT SAFE|SAFE(?: TO MERGE)?)\b/i)?.[0];
     if (gate) parts.push(verdict ? verdict + "." : gate);
-    if (summary) parts.push(summary.content);
+    if (summary) {
+      if (verdict && summary.content.startsWith(verdict + ".")) parts.pop();
+      parts.push(summary.content);
+    }
     if (round.speakerThinking) parts.push("Writing the summary…");
     if (round.speakerError) parts.push(round.speakerError.content || "Speaker summary failed.");
     parts.push(...notices);
@@ -363,6 +385,7 @@
     panels.push({
       seat: "host", title: summary ? "Host summary" : "Host", kind,
       messageId: typeof summary?.id === "number" ? summary.id : null,
+      summary: summary?.content, verdict,
       fullText: parts.join("\n\n"), model: summary?.model || "", strength: summary?.strength || "",
       solo: !seats.length,
       thinking: Boolean(round.speakerThinking && parts.length === 1),
@@ -863,7 +886,8 @@
       if (!old || old.fullText !== panel.fullText || old.thinking !== panel.thinking) {
         const preview = panel.thinking
           ? { preview: panel.fullText, lead: panel.fullText, rest: "", truncated: false }
-          : makeShortPreview(panel.fullText);
+          : panel.summary ? hostPreview(panel.summary, panel.verdict) : makeShortPreview(panel.fullText);
+        if (panel.summary && stripCodeAndTables(panel.fullText).text !== preview.preview) preview.truncated = true;
         if (refs.preview?.preview !== preview.preview) setSayContent(say, preview);
         refs.preview = preview;
       }
@@ -960,7 +984,7 @@
         btnPlay.setAttribute("aria-label", `Play ${panel.title} answer aloud`);
         btnPlay.onclick = (ev) => {
           ev.stopPropagation();
-          ctx.speakText(refs.panel.fullText, { manual: true });
+          ctx.speakText(refs.panel.summary ? refs.preview.preview : refs.panel.fullText, { manual: true });
         };
         btnPlay.textContent = "▶";
         btnPlay.classList.add("comic-panel-play");
@@ -1898,6 +1922,7 @@
   return {
     FIXED_AI_ORDER,
     makeShortPreview,
+    hostPreview,
     groupMessagesIntoRounds,
     determineBigAgent,
     buildRoundPanels,

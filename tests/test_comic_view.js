@@ -463,6 +463,21 @@ function checkFixes() {
       comicView.closeReader();
       check("2b", plain(spoken.pop()) === expected && plain(spoken.pop()) === expected, "speech " + verdict);
     }
+    const summary = "We agreed to test. Gemini will check the mix. Claude will compare levels. Please approve the test.";
+    show(msg("system","gate_verdict","MERGE GATE: NOT SAFE"), msg("claude","speaker_summary",summary));
+    const bubble = panel("host").querySelector(".comic-say");
+    const short = "NOT SAFE. We agreed to test. Gemini will check the mix. Please approve the test.";
+    check("host", bubble.innerText === short, "team preview includes last action");
+    panel("host").querySelector("[data-comic-play]").click();
+    check("host", spoken.pop() === short, "speech matches preview");
+    panel("host").querySelector("[data-read-all]").click();
+    check("host", el("comicReaderBody").innerText.includes(summary), "complete talk in reader");
+    comicView.closeReader();
+    show(msg("claude","speaker_summary","## What each one said\nEveryone replied.\n## What you need to do\nChoose a folder."));
+    check("host", panel("host").querySelector(".comic-say").innerText.startsWith("Choose a folder."), "legacy action first");
+    show(msg("claude","speaker_summary","We agreed. " + "More details here ".repeat(30) + "today. Please choose a folder."));
+    const long = panel("host").querySelector(".comic-say").innerText;
+    check("host", long.length <= 220 && long.endsWith("Please choose a folder."), "reserve action space");
   } finally {
     speakText = originalSpeak;
   }
