@@ -2165,7 +2165,7 @@ body.focus-mode *::after {
 .web-sources a {
   display: inline-flex;
   align-items: center;
-  min-height: 32px;
+  min-height: 44px;
   color: var(--comic-paper-ink);
   text-decoration: underline;
 }

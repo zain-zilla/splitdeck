@@ -869,6 +869,7 @@ async function main() {
       if (busy || !webOn() || !/\d+\.\ds/.test(el("webProgress").innerText)) issues.push("elapsed time or Web state");
       const panel = name => grid.querySelector('.comic-panel[data-seat="' + name + '"]');
       const links = [...grid.querySelectorAll(".web-sources a")];
+      if (innerWidth <= 520 && links.some(a => a.getBoundingClientRect().height < 44)) issues.push("phone source targets under 44px");
       if (links.length !== 3 || links.some(a => !a.checkVisibility() || !a.href.startsWith("https:"))) issues.push("clickable sources");
       if (!panel("gemini")?.innerText.includes("No sources given")) issues.push("missing source label");
       if (/worked this time|check NASA|available now/.test(grid.innerText)) issues.push("preamble in preview");
