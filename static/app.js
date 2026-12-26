@@ -664,6 +664,19 @@ function syncSoundsUI() {
   if (vol) vol.value = String(s.getVolume());
 }
 
+const COACH_TEST_LINES = {
+  big_brother: {
+    label: "Big brother",
+    text: "Okay, you wandered off. Happens to the best of us. One button left, man. Hit it.",
+    tagLen: "[relaxed, teasing, quick] ".length,
+  },
+  dry_calm: {
+    label: "Dry and calm",
+    text: "The computer is upset about one missing bracket. Line 12. Let us give it what it wants.",
+    tagLen: "[calm, dry, amused] ".length,
+  },
+};
+
 function syncVoiceUI() {
   const chk = el("chkVoiceEnabled");
   if (chk) chk.checked = Boolean(voiceEnabled);
@@ -675,6 +688,20 @@ function syncVoiceUI() {
   if (spd) spd.value = voiceSpeed.toFixed(2);
   const spdLbl = el("voiceSpeedValue");
   if (spdLbl) spdLbl.textContent = `${voiceSpeed.toFixed(2).replace(/0$/, "")}x`;
+  const cStyle = el("coachStyle");
+  if (cStyle) cStyle.value = coachStylePref;
+  const cAuto = el("chkCoachAutoSpeak");
+  if (cAuto) cAuto.checked = Boolean(coachAutoSpeak);
+  const btnBb = el("btnTestCoachBigBrother");
+  if (btnBb) {
+    const bbChars = COACH_TEST_LINES.big_brother.text.length + COACH_TEST_LINES.big_brother.tagLen;
+    btnBb.textContent = `Test Big brother (${bbChars} chars)`;
+  }
+  const btnDry = el("btnTestCoachDryCalm");
+  if (btnDry) {
+    const dryChars = COACH_TEST_LINES.dry_calm.text.length + COACH_TEST_LINES.dry_calm.tagLen;
+    btnDry.textContent = `Test Dry and calm (${dryChars} chars)`;
+  }
   const hc = el("hostCharacter");
   if (hc) hc.disabled = voiceChoice !== "my_voice";
   const hcHint = el("hostCharacterHint");
@@ -2143,6 +2170,30 @@ if (el("voiceChoice")) {
 if (el("voiceSpeed")) {
   el("voiceSpeed").value = voiceSpeed.toFixed(2);
   el("voiceSpeed").oninput = () => setVoiceSpeed(el("voiceSpeed").value);
+}
+if (el("coachStyle")) {
+  el("coachStyle").value = coachStylePref;
+  el("coachStyle").onchange = () => {
+    const val = el("coachStyle").value;
+    coachStylePref = ["auto", "big_brother", "dry_calm"].includes(val) ? val : "auto";
+    writeStorage("splitdeck.coach.style", coachStylePref);
+    syncVoiceUI();
+  };
+}
+if (el("chkCoachAutoSpeak")) {
+  el("chkCoachAutoSpeak").checked = Boolean(coachAutoSpeak);
+  el("chkCoachAutoSpeak").onchange = () => {
+    coachAutoSpeak = Boolean(el("chkCoachAutoSpeak").checked);
+    writeStorage("splitdeck.coach.autoSpeak", coachAutoSpeak ? "1" : "0");
+  };
+}
+if (el("btnTestCoachBigBrother")) {
+  el("btnTestCoachBigBrother").onclick = () =>
+    speakText(COACH_TEST_LINES.big_brother.text, { manual: true, speaker: "coach", style: "big_brother" });
+}
+if (el("btnTestCoachDryCalm")) {
+  el("btnTestCoachDryCalm").onclick = () =>
+    speakText(COACH_TEST_LINES.dry_calm.text, { manual: true, speaker: "coach", style: "dry_calm" });
 }
 if (el("voiceVolume")) {
   el("voiceVolume").oninput = () => {

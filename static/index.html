@@ -541,7 +541,7 @@
       flex: 1 1 130px;
       accent-color: #86ebc7;
     }
-    .sound-row input[type="number"], #hostVoiceSettings, #voiceTone {
+    .sound-row input[type="number"], #hostVoiceSettings, #voiceTone, #voiceChoice, #coachStyle {
       width: 110px;
       min-height: 36px;
       padding: 4px 8px;
@@ -552,7 +552,7 @@
       font-family: var(--font-mono);
       font-size: 13px;
     }
-    #voiceTone { width: auto; }
+    #voiceTone, #voiceChoice, #coachStyle { width: auto; min-height: 44px; }
     #hostVoiceSettings {
       display: block;
       width: 100%;
@@ -1750,7 +1750,7 @@
               </select>
             </label>
             <label class="sound-row">
-              <span>Speed <span id="voiceSpeedValue" class="hint">1.1x</span></span>
+              <span>Speed (Host &amp; Coach) <span id="voiceSpeedValue" class="hint">1.1x</span></span>
               <input id="voiceSpeed" type="range" min="1.0" max="1.3" step="0.05" value="1.1" aria-label="Voice speed" />
             </label>
             <label class="sound-row">
@@ -1784,6 +1784,31 @@
               <button id="btnPanelStopSpeaking" type="button" class="d danger" style="min-height:36px; padding:0 12px;" disabled>Stop speaking</button>
             </div>
             <div id="voiceWhatRead" class="what-read-box">Nothing read yet.</div>
+          </div>
+
+          <div class="sound-section" id="coachSection">
+            <div class="usage-name">
+              <span>Coach</span>
+              <span class="badge live">Coach 12</span>
+            </div>
+            <label class="sound-row">
+              <span>Coach style</span>
+              <select id="coachStyle" aria-label="Coach style">
+                <option value="auto" selected>Auto</option>
+                <option value="big_brother">Big brother</option>
+                <option value="dry_calm">Dry and calm</option>
+              </select>
+            </label>
+            <div class="hint">Auto: Dry and calm for "Explain it to me", Big brother for "Where was I?".</div>
+            <label class="sound-row" style="cursor:pointer;">
+              <span>Speak by itself after I press</span>
+              <input id="chkCoachAutoSpeak" type="checkbox" checked />
+            </label>
+            <div class="coach-test-row" style="display:flex; flex-direction:column; gap:8px; margin-top:8px;">
+              <button id="btnTestCoachBigBrother" type="button" class="d plate" style="min-height:44px; padding:8px 12px; text-align:left;">Test Big brother (106 chars)</button>
+              <button id="btnTestCoachDryCalm" type="button" class="d plate" style="min-height:44px; padding:8px 12px; text-align:left;">Test Dry and calm (107 chars)</button>
+            </div>
+            <div id="coachTestCharsNote" class="hint" style="margin-top:6px;">Each test sends one fixed line (character count includes style tag).</div>
           </div>
 
           <div class="sound-section" id="soundsSection">
