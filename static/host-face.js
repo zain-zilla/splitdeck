@@ -195,6 +195,63 @@ const F={
     }
   }
 
+  const poses = new Map();
+  let currentPose = "rest", oldPose = "rest", changed = 0;
+  const opening = performance.now();
+  function loadPoses() {
+    if (poses.size) return;
+    const rest = new Image();
+    poses.set("rest",rest);
+    rest.onload = () => {
+      for (const key of ["wave","thumb","palm","shrug","rock","shut","only_c","only_g","only_p"]) {
+        const image = new Image();
+        poses.set(key,image);
+        image.onload = () => { if (hostChoice === "mask" && visible) frame(); };
+        image.src = "/static/look/robot/"+key+".webp";
+      }
+      frame();
+    };
+    rest.src = "/static/look/robot/rest.webp";
+  }
+
+  function drawRobot(key,t,still,L,now) {
+    const voice = {claude:"only_c",gemini:"only_g",gpt:"only_p"}[speaking];
+    const gesture = {happy:"thumb",roll:"palm",conf:"shrug",music:"rock",love:"rock"}[key];
+    const greeting = !still && now-opening < 4000 && !blocked && key==="rest";
+    const blink = !still && t>blinkAt && t<blinkAt+.17;
+    const pose = voice || gesture || (greeting ? "wave" : blink ? "shut" : "rest");
+    if (pose !== currentPose && poses.get(pose)?.naturalWidth) {
+      oldPose = currentPose;
+      currentPose = pose;
+      changed = now;
+    }
+    canvas.dataset.pose = currentPose;
+    const mix = still ? 1 : Math.min(1,(now-changed)/150);
+    const breath = still ? 1 : 1+.009*Math.sin(t*1.25);
+    ctx.translate(472,1110+(still?0:5*Math.sin(t*1.25)));
+    ctx.scale(1,breath);
+    ctx.translate(-472,-1120);
+    if (mix<1) {
+      ctx.globalAlpha = 1-mix;
+      ctx.drawImage(poses.get(oldPose),0,0);
+      ctx.globalCompositeOperation = "lighter";
+    }
+    ctx.globalAlpha = mix;
+    ctx.drawImage(poses.get(currentPose)?.naturalWidth ? poses.get(currentPose) : portrait,0,0);
+    ctx.globalCompositeOperation = "source-over";
+    if (speaking) {
+      ctx.globalAlpha = .25+L*.7;
+      for (const x of [213,750]) {
+        const glow = ctx.createRadialGradient(x,442,0,x,442,125);
+        glow.addColorStop(0,COL[look()][speaking] || COL[look()].host);
+        glow.addColorStop(1,"transparent");
+        ctx.fillStyle = glow;
+        ctx.fillRect(x-125,317,250,250);
+      }
+    }
+    return mix<1;
+  }
+
   function frame() {
     clearTimeout(timer);
     if (canvas.hidden || !visible || document.hidden || !portrait?.isConnected || !portrait.naturalWidth) return;
@@ -213,15 +270,20 @@ const F={
     ctx.translate((canvas.width-944*scale)/2,canvas.height-1120*scale);
     ctx.scale(scale,scale);
     const volume = still ? .6 : speaking ? loudness() : 0;
-    drawHood(f,t,still,volume);
+    const robot = hostChoice === "mask";
+    const blending = robot && drawRobot(key,t,still,volume,now);
+    if (!robot) drawHood(f,t,still,volume);
     ctx.restore();
-    if (!still) timer = setTimeout(frame,speaking || t>blinkAt-.1 ? 42 : key==="rest" ? 110 : 65);
+    if (!still) {
+      const interval = blending || speaking || t>blinkAt-.2 ? 42 : key==="rest" || key==="sleep" ? 190 : 80;
+      timer = setTimeout(frame,interval);
+    }
   }
 
   function resize() {
     if (!portrait || !portrait.offsetWidth) return;
     const w = portrait.offsetWidth, h = portrait.offsetHeight;
-    const width = Math.min(560,w*2), height = Math.round(width*h/w);
+    const width = Math.min(420,Math.round(w*1.5)), height = Math.round(width*h/w);
     if (canvas.width !== width || canvas.height !== height) {
       canvas.width = width;
       canvas.height = height;
@@ -240,15 +302,17 @@ const F={
 
   function refresh() {
     const reader = byId("comicReader");
-    const next = reader.offsetWidth ? reader.querySelector(".comic-reader-host-img") :
+    const next = document.body.classList.contains("code-room-mode") ? null : reader.offsetWidth ? reader.querySelector(".comic-reader-host-img") :
       document.body.classList.contains("focus-mode") ? byId("focusHost") :
-      document.body.classList.contains("view-list") ? byId("hostHood") :
+      document.body.classList.contains("view-list") ? byId(hostChoice === "mask" ? "hostMask" : "hostHood") :
       document.querySelector("#comicGrid .comic-host-img");
     const key = face();
     canvas.dataset.face = key;
     canvas.setAttribute("aria-label",F[key].n);
+    canvas.title = F[key].n;
     byId("faceStatus").textContent = F[key].n;
     if (portrait !== next) {
+      clearTimeout(timer);
       portrait?.classList.remove("face-base");
       observer.disconnect();
       size.disconnect();
@@ -263,11 +327,10 @@ const F={
       size.observe(portrait);
     }
     if (!portrait) return;
-    const src = hostChoice === "mask" ? "/static/look/mask_host.webp" : "/static/look/"+look()+"_blank.webp";
+    if (hostChoice === "mask") loadPoses();
+    const src = hostChoice === "mask" ? "/static/look/robot/rest.webp" : "/static/look/"+look()+"_blank.webp";
     if (portrait.getAttribute("src") !== src) portrait.src = src;
-    canvas.hidden = hostChoice === "mask";
-    portrait.classList.toggle("face-base",!canvas.hidden);
-    if (!canvas.hidden) resize();
+    resize();
   }
   const watch = new MutationObserver(refresh);
   watch.observe(document.body,{attributes:true,attributeFilter:["class"]});

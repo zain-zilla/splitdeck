@@ -1,4 +1,4 @@
-const CACHE_NAME = "splitdeck-shell-punk-code-v1";
+const CACHE_NAME = "splitdeck-living-host-v1";
 const SHELL_ASSETS = [
   "/static/look/logo_top.webp",
   "/static/look/logo_punk.webp",

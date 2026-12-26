@@ -293,7 +293,7 @@ async function checkMoreMenu() {
     const bubble = host.querySelector(".comic-bubble").getBoundingClientRect();
     if (r.height !== 44 || r.width !== 44 || (r.bottom > bubble.top && r.left < bubble.right))
       issues.push("Host swap size or overlap " + JSON.stringify({width:innerWidth, r, bubble}));
-    for (const image of ["mask_host.webp","alien_blank.webp"]) {
+    for (const image of ["robot/rest.webp","alien_blank.webp"]) {
       click(swap);
       const avatar = host.querySelector(".comic-host-img");
       await avatar.decode();
@@ -668,7 +668,7 @@ function checkFixes(warnings) {
   currentState.missing_cards = [];
   show();
   el("comicMoreSwapHost").click();
-  check(13, panel("host").querySelector("img").src.endsWith("/mask_host.webp"), "mask selected");
+  check(13, panel("host").querySelector("img").src.endsWith("/robot/rest.webp"), "mask selected");
   el("comicMoreSwapHost").click();
   comicView.startLiveTurn("note");
   comicView.onLiveEvent({type:"user_message",target:"note",message:{...question,id:12345}});
@@ -1099,6 +1099,17 @@ async function main() {
     focusController.leave({restoreFocus:false});
   });
   await checkLook("punk", errors);
+  await evaluate(async () => {
+    swapHost();
+    const canvas = document.querySelector(".living-face");
+    for (const [seat,pose] of [["claude","only_c"],["gemini","only_g"],["gpt","only_p"]]) {
+      hostFace.speak(seat);
+      for (let i=0; i<30 && canvas.dataset.pose !== pose; i++) await new Promise(r=>setTimeout(r,50));
+      if (canvas.dataset.pose !== pose) throw Error("Punk robot eye "+seat+" got "+canvas.dataset.pose);
+    }
+    hostFace.speak("");
+    swapHost();
+  });
   await evaluate(() => {
     const grid = el("comicGrid");
     const paper = grid.querySelector(".comic-paper");

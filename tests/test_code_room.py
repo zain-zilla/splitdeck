@@ -33,7 +33,7 @@ def test_step1_code_room_shell_token_and_css_variables(tmp_path: Path):
 
     # 3. Cache name bumped in sw.js and new assets included
     sw = (root / "static" / "sw.js").read_text(encoding="utf-8")
-    assert "splitdeck-shell-punk-code-v1" in sw
+    assert "splitdeck-living-host-v1" in sw
     assert "/static/look/logo_top.webp" in sw and "/static/look/logo_punk.webp" in sw
     assert "/static/code-room.css" in sw and "/static/code-room.js" in sw
 

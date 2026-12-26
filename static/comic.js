@@ -628,9 +628,8 @@
 
     const $ = (id) => document.getElementById(id);
 
-    const hostImage = () => document.body.classList.contains("comic-theme-punk")
-      ? "/static/look/punk_blank.webp"
-      : ctx.getHost() === "mask" ? "/static/look/mask_host.webp" : "/static/look/alien_blank.webp";
+    const hostImage = () => ctx.getHost() === "mask" ? "/static/look/robot/rest.webp" :
+      document.body.classList.contains("comic-theme-punk") ? "/static/look/punk_blank.webp" : "/static/look/alien_blank.webp";
 
     function currentRounds() {
       const appState = ctx.getState();
