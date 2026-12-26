@@ -180,6 +180,9 @@
     const ends = sentenceEnds(talk, Infinity);
     if (ends.at(-1) !== talk.length) ends.push(talk.length);
     const sentences = ends.map((end, i) => talk.slice(ends[i-1] || 0, end).trim());
+    if (text.length <= 220 && /gave (sources|none)\./.test(text) && !legacy && !verdict && !unsafe) {
+      return {preview:text, lead:"", rest:text, truncated:removedBlock};
+    }
     const last = sentences.pop();
     const intro = sentences.slice(0, 2).join(" ");
     function fit(prefix) {

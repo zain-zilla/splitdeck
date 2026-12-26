@@ -59,7 +59,7 @@ from app.runners import (
     capture_folder_manifest,
     diff_folder_manifests_detailed,
 )
-from app.web import present_web, web_prompt
+from app.web import present_web, web_prompt, web_summary
 from app.speaker import needs_gate_warning, needs_warning, preserve_warning, run_speaker_summary, warnings_in
 from app.usage import CliUsageProvider, UsageProvider, parse_claude_rate_limit_event, exhausted_until, chat_failure
 from app.voice import (
@@ -1705,15 +1705,7 @@ def create_app(
 
     def web_recap(pid, answers):
         # No page text goes to a second tool-enabled agent. Report attribution only.
-        names = {"claude": "Claude", "gemini": "Gemini", "gpt": "GPT"}
-        cited = [names[m["sender"]] for m in answers if present_web(m)["sources"]]
-        missing = [names[m["sender"]] for m in answers if names[m["sender"]] not in cited]
-        lines = []
-        if cited:
-            lines.append("Sources from " + ", ".join(cited) + ".")
-        if missing:
-            lines.append("No sources from " + ", ".join(missing) + ".")
-        msg = store.add_message(pid, "system", " ".join(lines), kind="speaker_summary")
+        msg = store.add_message(pid, "system", web_summary(answers), kind="speaker_summary", model="web-recap")
         return {"ok": True, "message": msg, "speaker": "host"}
 
     @app.post("/api/projects/{project_id}/summarise")

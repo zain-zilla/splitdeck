@@ -80,3 +80,14 @@ def test_web_provenance_date_and_failure():
     assert present_web({"content": "Only memory."})["content"].startswith("Unverified.")
     assert "date not confirmed" in present_web({"content": "News. https://example.org"})["content"]
     assert "search failed" in present_web({"content": "SEARCH_FAILED"})["content"]
+
+
+def test_host_news():
+    from app.web import web_summary
+    news = "NASA moved the next Moon flight to March. That is from 23 December."
+    rows = [dict(sender="gpt", content="Slow. https://gpt.org", total_ms=4),
+            dict(sender="claude", content=news + " Extra. https://nasa.gov", total_ms=6),
+            dict(sender="gemini", content="Fast.", total_ms=1)]
+    assert web_summary(rows) == news + " GPT and Claude gave sources. Gemini gave none."
+    assert web_summary(rows[::2]).startswith("Slow.")
+    assert web_summary(rows[2:]).startswith("Unverified. Fast.")
