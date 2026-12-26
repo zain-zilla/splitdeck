@@ -572,6 +572,29 @@
       }
     }
 
+    function addReadAll(text, actions) {
+      const more = document.createElement("button");
+      more.type = "button";
+      more.className = "comic-btn secondary";
+      more.textContent = "Read all";
+      more.setAttribute("aria-expanded", "false");
+      more.onclick = () => {
+        const open = text.classList.toggle("expanded");
+        more.setAttribute("aria-expanded", String(open));
+        more.textContent = open ? "Show less" : "Read all";
+        text.scrollTop = 0;
+      };
+      actions.appendChild(more);
+      state.barObserver ??= new ResizeObserver(entries => {
+        for (const {target} of entries) {
+          if (!target.classList.contains("expanded")) {
+            target.nextElementSibling.firstElementChild.hidden = target.scrollHeight <= target.clientHeight + 1;
+          }
+        }
+      });
+      state.barObserver.observe(text);
+    }
+
     function renderNowBar() {
       const bar = $("comicNowBar");
       if (!bar) return;
@@ -584,7 +607,7 @@
         missing.map(m => [m.id, m.raised_by, m.question])]);
       if (key === state.barKey) return;
       state.barKey = key;
-      state.approvalObserver?.disconnect();
+      state.barObserver?.disconnect();
       bar.replaceChildren();
       if (total === 0) {
         bar.classList.remove("has-items");
@@ -625,26 +648,7 @@
         btnNo.textContent = "Reject";
         btnNo.onclick = () => ctx.decideApproval(ap.id, "rejected");
 
-        const more = document.createElement("button");
-        more.type = "button";
-        more.className = "comic-btn secondary";
-        more.textContent = "Read all";
-        more.setAttribute("aria-expanded", "false");
-        more.onclick = () => {
-          const open = text.classList.toggle("expanded");
-          more.setAttribute("aria-expanded", String(open));
-          more.textContent = open ? "Show less" : "Read all";
-          text.scrollTop = 0;
-        };
-        actions.appendChild(more);
-        state.approvalObserver ??= new ResizeObserver(entries => {
-          for (const {target} of entries) {
-            if (!target.classList.contains("expanded")) {
-              target.nextElementSibling.firstElementChild.hidden = target.scrollHeight <= target.clientHeight + 1;
-            }
-          }
-        });
-        state.approvalObserver.observe(text);
+        addReadAll(text, actions);
         actions.appendChild(btnOk);
         actions.appendChild(btnNo);
         row.appendChild(actions);
@@ -684,6 +688,7 @@
           ctx.resolveMissing(card.id, val);
         };
 
+        addReadAll(text, actions);
         actions.appendChild(inp);
         actions.appendChild(btnSave);
         row.appendChild(actions);

@@ -135,12 +135,12 @@ async function checkSize(width, height) {
   const c = document.querySelector('.comic-panel[data-seat="claude"]');
   const outline = c.querySelector(".comic-outline")?.points;
   if (!outline || outline[2].y === outline[3].y ||
-      (width >= 907 ? outline[1].x === outline[2].x : outline[1].x !== outline[2].x)) {
+      (width > 720 ? outline[1].x === outline[2].x : outline[1].x !== outline[2].x)) {
     issues.push("Fix 8 - missing slanted panel outline at " + width + "x" + height);
   }
   const orb = c.querySelector("img");
   const host = document.querySelector(".comic-host-img");
-  if (orb.width < (width < 500 ? 80 : 125) || host.height < (width < 500 ? 175 : 290)) issues.push("Fix 9 - small cast");
+  if (orb.width < (width < 500 ? 80 : width < 880 ? 84 : 125) || host.height < (width < 500 ? 175 : 290)) issues.push("Fix 9 - small cast");
   if (!c.querySelector(".comic-bubble path[d*='Q']") || document.querySelector('[data-seat="gpt"] .comic-say').clientWidth > 680) issues.push("Fix 10 - tail or reading width at " + width + "x" + height);
   if (width === 390) {
     const cap = el("comicCaptionText");
@@ -151,6 +151,74 @@ async function checkSize(width, height) {
     cap.click();
     comicView.render();
   }
+  return issues;
+}
+
+async function checkRealWindow() {
+  const issues = [];
+  const stage = document.querySelector(".comic-stage");
+  const grid = el("comicGrid");
+  const paint = () => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
+  const hit = node => {
+    const r = node.getBoundingClientRect();
+    return node.contains(document.elementFromPoint(r.x+r.width/2,r.y+r.height/2));
+  };
+  const original = currentState.messages;
+  const approvals = currentState.approvals;
+  currentState.messages = [
+    {sender:"zilla",kind:"chat",content:"Can we export the mix now?"},
+    {sender:"claude",kind:"chat",content:"The vocals sound clear. I would lower the room echo before exporting the final mix."},
+    {sender:"gemini",kind:"chat",content:"The levels look good. I can check the new mix on headphones once the echo is lower."},
+    {sender:"gpt",kind:"chat",content:"Turn the room setting down from 47 to 10. That should keep the voice clear on small speakers."},
+    {sender:"claude",kind:"speaker_summary",content:"We agree the echo needs to come down. Gemini will check the mix on headphones. Please approve the change."}
+  ];
+  comicView.render();
+  await paint();
+  await Promise.all(grid.getAnimations({subtree:true}).filter(a => a.animationName === "comicPanelIn").map(a => a.finished.catch(() => {})));
+  if (innerWidth === 829) {
+    const [left,right] = grid.children;
+    if (left.offsetTop !== right.offsetTop || stage.scrollHeight > stage.clientHeight + 1)
+      issues.push("829px round overflow " + (stage.scrollHeight-stage.clientHeight));
+    for (const node of [left,right]) {
+      if (node.querySelector(".comic-say").clientWidth < 200) issues.push("829px narrow text");
+    }
+  }
+  for (const name of ["hood","mask"]) {
+    const img = grid.querySelector(".comic-host-img");
+    await img.decode();
+    stage.scrollTop = stage.scrollHeight;
+    await paint();
+    const a = img.getBoundingClientRect();
+    for (const other of grid.querySelectorAll('.comic-panel:not([data-seat="host"]) :is(.comic-bubble,button:not([hidden]))')) {
+      const b = other.getBoundingClientRect();
+      if (a.left < b.right && a.right > b.left && a.top < b.bottom && a.bottom > b.top)
+        issues.push(name + " overlaps " + other.className + " at " + innerWidth);
+    }
+    el("comicMoreSwapHost").click();
+  }
+  currentState.approvals = [];
+  currentState.missing_cards = [{id:100,raised_by:"Claude",question:"Which folder should we use for the new exports? ".repeat(15)}];
+  comicView.render();
+  await paint();
+  const row = document.querySelector("[data-missing-id]");
+  const question = row.querySelector(".comic-now-text");
+  const more = [...row.querySelectorAll("button")].find(b => b.innerText === "Read all");
+  const h = question.offsetHeight;
+  if (!more || !hit(more) || h > 2*parseFloat(getComputedStyle(question).lineHeight)+1) issues.push("Missing question clamp " + innerWidth);
+  const input = row.querySelector("input");
+  input.value = "exports";
+  for (let i=0;i<2;i++) {
+    if (!hit(input) || !hit(row.querySelector("[data-comic-save-missing]")) || input.value !== "exports") issues.push("Missing controls clipped " + innerWidth);
+    more?.click();
+    await paint();
+    if (!i && question.offsetHeight <= h) issues.push("Question did not expand");
+  }
+  currentState.messages = original;
+  currentState.approvals = approvals;
+  currentState.missing_cards = [];
+  comicView.render();
+  stage.scrollTop = 0;
+  await paint();
   return issues;
 }
 
@@ -611,6 +679,7 @@ async function main() {
     });
     await new Promise((r) => setTimeout(r, 160));
     errors.push(...await evaluate(checkMoreMenu));
+    errors.push(...await evaluate(checkRealWindow));
     const sizeIssues = await evaluate(new Function(`return (${checkSize.toString()})(${w}, ${h})`));
     errors.push(...sizeIssues);
     // Keep the long/code/URL checks above. For visual comparison use the
@@ -620,10 +689,10 @@ async function main() {
         window.testMessages = currentState.messages;
         currentState.messages = [
           {sender:"zilla",kind:"chat",content:"Is the mix ready?"},
-          {sender:"claude",kind:"chat",content:"It's ready. All the tests passed.", model:"claude-opus-4"},
-          {sender:"gemini",kind:"chat",content:"Yes. The voice starts in half a second.", model:"gemini-4-neon-high"},
+          {sender:"claude",kind:"chat",content:"The vocals sound clear. I would lower the room echo before exporting the final mix.", model:"claude-opus-4"},
+          {sender:"gemini",kind:"chat",content:"The levels look good. I can check the new mix on headphones once the echo is lower.", model:"gemini-4-neon-high"},
           {sender:"gpt",kind:"chat",content:"Wait. Turn the echo down first. The room is at 47, and 10 is enough."},
-          {sender:"claude",kind:"speaker_summary",content:"Two say ready. One says fix the echo."}
+          {sender:"claude",kind:"speaker_summary",content:"We agree the echo needs to come down. Gemini will check the mix on headphones. Please approve the change."}
         ];
         comicView.render({forceRebuild:true});
         document.querySelector(".comic-stage").scrollTop = 0;

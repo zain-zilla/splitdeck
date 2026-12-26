@@ -324,13 +324,16 @@ body.view-comic #btnSend svg {
   overflow-wrap: anywhere;
 }
 
-[data-approval-id] .comic-now-text:not(.expanded) {
+.comic-now-text:not(.expanded) {
   display: -webkit-box;
   -webkit-box-orient: vertical;
   -webkit-line-clamp: 3;
   overflow: hidden;
 }
 
+[data-missing-id] .comic-now-text:not(.expanded) { -webkit-line-clamp: 2; }
+[data-missing-id] .comic-now-actions { flex-wrap: nowrap; }
+[data-missing-id] .comic-now-input { min-width: 0; }
 .comic-now-text.expanded {
   max-height: min(12dvh, 8em);
   overflow-y: auto;
@@ -503,7 +506,7 @@ body.view-comic #btnSend svg {
   padding-block: 2px;
 }
 
-@media (min-width: 880px) {
+@media (min-width: 721px) {
   .comic-grid.paired { grid-template-columns: repeat(2,minmax(0,1fr)); }
   .comic-grid.paired.big-claude { grid-template-columns: minmax(0,1fr) minmax(420px,42%); }
   .comic-grid.paired.big-gemini { grid-template-columns: minmax(420px,42%) minmax(0,1fr); }
@@ -543,7 +546,7 @@ body.view-comic #btnSend svg {
 .comic-panel[data-seat="host"] {
   --panel-accent: var(--comic-h);
   grid-column: 1/-1;
-  min-height: 218px;
+  min-height: 290px;
   padding-bottom: 0;
 }
 .comic-panel.is-solo { grid-column: 1/-1; }
@@ -708,15 +711,18 @@ body.view-comic #btnSend svg {
   align-self: stretch;
   width: min(35%,310px);
 }
+/* Bound the image by the panel. The flex spacer reserves its column. */
+.comic-panel[data-seat="host"] :is(.comic-panel-body,.comic-avatar-wrap) {
+  position: static;
+}
 .comic-host-img {
   position: absolute;
+  right: max(14px, calc(50% - 482px));
   bottom: 0;
-  height: 300px;
-  width: 100%;
+  height: min(300px, 100%);
+  width: min(33%, 310px);
   object-fit: cover;
   object-position: center 5%;
-  transform: scale(1.08);
-  transform-origin: center bottom;
   filter: drop-shadow(0 14px 26px var(--comic-ink));
 }
 .comic-panel[data-seat="host"] .comic-bubble { margin-bottom: 26px; }
@@ -1253,11 +1259,11 @@ body.view-comic .comic-more-overlay.open {
   }
   .comic-grid { gap: 10px; }
   .comic-grid .comic-panel[data-seat] { padding: 10px 12px 12px; }
-  .comic-grid .comic-panel[data-seat="host"] { padding-bottom: 0; min-height: 160px; }
+  .comic-grid .comic-panel[data-seat="host"] { padding-bottom: 0; min-height: 180px; }
   .comic-panel-body { gap: 10px; }
   .comic-orb-img { width: 84px; height: 84px; }
   .comic-panel.is-big .comic-orb-img { width: 130px; height: 130px; }
-  .comic-host-img { height: 180px; }
+  .comic-host-img { height: 180px; right: 12px; }
   .comic-bubble, .comic-panel.is-big .comic-bubble { padding: 12px 14px; }
   .comic-say {
     font-size: 18px;
@@ -1278,7 +1284,9 @@ body.view-comic .comic-more-overlay.open {
     gap: 6px;
   }
   .comic-now-actions .comic-btn { padding-inline: 10px; }
-  .comic-now-item[data-approval-id] { flex-shrink: 0; }
+  .comic-now-item { flex-shrink: 0; }
+  [data-missing-id] .comic-now-actions { width: 100%; gap: 5px; }
+  [data-missing-id] .comic-now-text.expanded { max-height: min(12dvh, 78px); }
   .comic-now-item { gap: 6px; }
   .comic-caption-text {
     display: -webkit-box;
@@ -1335,9 +1343,25 @@ body.view-comic .comic-more-overlay.open {
   }
 }
 
+@media (min-width: 721px) and (max-width: 879px) {
+  body.view-comic #comicRoot { gap: 6px; }
+  .comic-grid { gap: 10px; }
+  .comic-panel[data-seat="claude"] { padding-inline: 10px 21px; }
+  .comic-panel[data-seat="gemini"] { padding-inline: 21px 10px; }
+  .comic-panel:not(.is-big) .comic-orb-img { width: clamp(84px, 11vw, 96px); height: auto; aspect-ratio: 1; }
+  .comic-panel-body { gap: 9px; }
+  .comic-panel:not(.is-big) .comic-bubble { padding: 12px; }
+  .comic-panel:not(.is-big) .comic-say { font-size: 18px; }
+  .comic-panel-head { gap: 4px; }
+  .comic-tag-picker { font-size: 13px; padding-inline: 8px; gap: 5px; }
+  .comic-tag-meta { font-size: 13px; }
+  .comic-panel-head .comic-tag-group { max-width: calc(100% - 48px); }
+}
+
 /* Stacked tablet seats can share a row with their own controls. Keep the
    artwork at full size and let longer answers increase the row height. */
-@media (min-width: 880px) and (max-width: 1039px) and (min-height: 901px) {
+@media (min-width: 721px) and (max-width: 1039px) and (min-height: 901px) {
+  .comic-grid.paired:is(.big-claude, .big-gemini) .comic-panel[data-seat="host"] { min-height: 218px; }
   .comic-grid.paired:is(.big-claude, .big-gemini) {
     gap: 8px;
   }
