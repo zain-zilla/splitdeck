@@ -317,6 +317,7 @@ def test_comic_view_browser(tmp_path: Path) -> None:
     db = Database(tmp_path / "comic.db")
     folder = tmp_path / "TeamTest"
     folder.mkdir()
+    (folder / "readme.md").write_text("# Team Test\nSample project doc.\n", encoding="utf-8")
     db.create_project("Team Test", str(folder), [], "Test comic view")
 
     gates = {

@@ -4,7 +4,7 @@
    CSS variables on `.comic-theme-alien` so Stage 2 (Punk) swaps cleanly.
    ============================================================================ */
 
-.comic-theme-alien {
+.comic-theme-alien, .comic-theme-punk {
   --comic-ink: #07100f;
   --comic-paper: #141918;
   --comic-paper-ink: #eef3f1;
@@ -55,6 +55,20 @@
   --comic-code-ink: #eef6f3;
   --comic-inline-code-bg: #222c2a;
   --comic-inline-code-ink: #eef3f1;
+  --code-bg: #0d1514;
+  --code-ink: #eef6f3;
+  --code-line-bg: #19322c;
+  --code-gutter-bg: #0a1110;
+  --code-gutter-ink: #93a8a1;
+  --code-err-bar: #f25f66;
+  --code-bracket-bg: #264940;
+  --code-sel-bg: rgba(169, 240, 220, 0.28);
+  --code-kw: #a9f0dc;
+  --code-def: #ffd479;
+  --code-builtin: #9fc4ff;
+  --code-str: #ffb38a;
+  --code-num: #e3b3ff;
+  --code-comment: #93a8a1;
 }
 
 /* Paper themes on body: >= 7:1 WCAG AAA contrast in all three; AI colors stay unchanged */
@@ -74,8 +88,22 @@ body[data-paper="cream"] {
   --comic-coach-tag-ink: #a9f0dc;
   --comic-link-ink: #0b5241;
   --read-hl-bg: rgba(111, 227, 174, 0.34);
+  --code-bg: #fbf7ee;
+  --code-ink: #1b1714;
+  --code-line-bg: #ebe3d3;
+  --code-gutter-bg: #f1eadb;
+  --code-gutter-ink: #4a5955;
+  --code-err-bar: #c92a35;
+  --code-bracket-bg: #cfe3da;
+  --code-sel-bg: rgba(10, 92, 73, 0.22);
+  --code-kw: #0a5c49;
+  --code-def: #7a4b00;
+  --code-builtin: #15468f;
+  --code-str: #943700;
+  --code-num: #5c2191;
+  --code-comment: #4a5955;
 }
-body[data-paper="gray"] {
+body[data-paper="white"], body[data-paper="gray"] {
   --comic-paper: #e3e6e5;
   --comic-paper-ink: #161a19;
   --comic-paper-muted: #343c3a;
@@ -91,7 +119,22 @@ body[data-paper="gray"] {
   --comic-coach-tag-ink: #a9f0dc;
   --comic-link-ink: #0a4c3c;
   --read-hl-bg: rgba(95, 212, 160, 0.36);
+  --code-bg: #f4f6f5;
+  --code-ink: #161a19;
+  --code-line-bg: #dde2e0;
+  --code-gutter-bg: #e7ebea;
+  --code-gutter-ink: #44524e;
+  --code-err-bar: #c92a35;
+  --code-bracket-bg: #c9ddd5;
+  --code-sel-bg: rgba(10, 92, 73, 0.22);
+  --code-kw: #0a5c49;
+  --code-def: #7a4b00;
+  --code-builtin: #15468f;
+  --code-str: #943700;
+  --code-num: #5c2191;
+  --code-comment: #44524e;
 }
+body[data-paper="white"] { --comic-paper: #fff; --code-bg: #ffffff; --code-gutter-bg: #f4f6f5; --code-line-bg: #e5ebe8; }
 body[data-paper="dark"] {
   --comic-paper: #141918;
   --comic-paper-ink: #eef3f1;
@@ -114,6 +157,31 @@ body[data-paper="dark"] {
   color: var(--comic-link-ink, #9fe7cf);
   text-decoration: underline;
   text-underline-offset: 2px;
+}
+
+.file-pick-title {
+  font-weight: 700;
+  margin-bottom: 6px;
+}
+.file-pick-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.file-pick-chip {
+  min-height: 44px;
+  min-width: 44px;
+  padding: 0 12px;
+  border-radius: var(--comic-btn-radius);
+  border: 1.5px solid var(--comic-btn-sec-border);
+  background: var(--comic-btn-sec-bg);
+  color: var(--comic-btn-sec-ink);
+  font-family: var(--comic-mono-font);
+  font-size: 13px;
+  font-weight: 600;
+  display: inline-flex;
+  align-items: center;
+  cursor: pointer;
 }
 
 /* Reading Settings Panel Controls */
@@ -2168,4 +2236,22 @@ body.focus-mode *::after {
   min-height: 44px;
   color: var(--comic-paper-ink);
   text-decoration: underline;
+}
+
+#withAnswer:not([hidden]) {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding-inline: 12px;
+  font-size: 15px;
+}
+#withAnswer button, .web-sources button {
+  min-height: 44px;
+  min-width: 44px;
+  color: var(--comic-paper-ink);
+  background: var(--comic-paper);
+  border: 1px solid currentColor;
+  border-radius: 6px;
+  font: inherit;
+  cursor: pointer;
 }

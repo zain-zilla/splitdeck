@@ -10,6 +10,7 @@
   <link rel="icon" type="image/png" sizes="48x48" href="/static/favicon-48.png?v=2" />
   <title>SplitDeck · Claude + Gemini + GPT</title>
   <link rel="stylesheet" href="/static/comic.css" />
+  <link rel="stylesheet" href="/static/code-room.css" />
   <style>
     @font-face {
       font-family: "Unbounded";
@@ -34,6 +35,8 @@
     }
 
     :root {
+      --deck-shell: url("/static/look/shell.webp");
+      --deck-frame: url("/static/look/panel_frame.webp");
       --bg: #050708;
       --text: #e6eeea;
       --muted: #b5c4be;
@@ -239,7 +242,7 @@
       flex: none;
       width: 100%;
       height: 292px;
-      background-image: url("/static/look/shell.webp");
+      background-image: var(--deck-shell);
       background-size: 310% 819px;
       background-position: 0 -320px;
       background-repeat: no-repeat;
@@ -640,7 +643,7 @@
       height: 58px;
       margin: 0 auto 4px;
       border-radius: 50%;
-      background-image: url("/static/look/shell.webp");
+      background-image: var(--deck-shell);
       background-size: 742px 499px;
       box-shadow: 0 0 0 1px rgba(230, 238, 234, 0.22);
     }
@@ -1413,7 +1416,7 @@
         flex: none;
         width: calc(440 * var(--s));
         height: 100dvh;
-        background: url("/static/look/shell.webp") 0 0 / calc(1280 * var(--s)) calc(860 * var(--s)) no-repeat;
+        background: var(--deck-shell) 0 0 / calc(1280 * var(--s)) calc(860 * var(--s)) no-repeat;
         overflow: visible;
         z-index: 2;
       }
@@ -1584,7 +1587,7 @@
         background: transparent;
         box-shadow: none;
         border: 0 solid;
-        border-image: url("/static/look/panel_frame.webp") 260 260 260 200 fill / calc(130 * var(--s)) calc(130 * var(--s)) calc(130 * var(--s)) calc(100 * var(--s)) stretch;
+        border-image: var(--deck-frame) 260 260 260 200 fill / calc(130 * var(--s)) calc(130 * var(--s)) calc(130 * var(--s)) calc(100 * var(--s)) stretch;
         padding: calc(36 * var(--s)) calc(42 * var(--s)) calc(34 * var(--s)) calc(32 * var(--s));
       }
 
@@ -1616,15 +1619,34 @@
       .energy-overlay { top: 64px; right: 20px; left: auto; width: 416px; max-height: calc(100% - 76px); }
     }
   </style>
+  <link rel="stylesheet" href="/static/violet.css" />
 </head>
 <body class="comic-theme-alien view-comic" data-paper="dark">
+  <script>
+    // Apply the saved look before parsing any visible content.
+    try {
+      if (localStorage.getItem("splitdeck.look") === "punk")
+        document.body.classList.replace("comic-theme-alien", "comic-theme-punk");
+    } catch {}
+  </script>
+  <svg width="0" height="0" aria-hidden="true" style="position:absolute;pointer-events:none">
+    <defs>
+      <filter id="rough" x="-25%" y="-35%" width="150%" height="170%">
+        <feTurbulence type="fractalNoise" baseFrequency=".055" numOctaves="3" result="grain"/>
+        <feDisplacementMap in="SourceGraphic" in2="grain" scale="7" xChannelSelector="R" yChannelSelector="G"/>
+      </filter>
+      <pattern id="punkDots" width="9" height="9" patternUnits="userSpaceOnUse" patternTransform="rotate(28)">
+        <circle cx="4.5" cy="4.5" r="2" fill="var(--punk-line)"/>
+      </pattern>
+    </defs>
+  </svg>
   <script>
     (function () {
       try {
         var raw = localStorage.getItem("splitdeck.reading.v2");
         if (!raw) return;
         var s = JSON.parse(raw);
-        if (s && (s.paper === "cream" || s.paper === "gray" || s.paper === "dark")) {
+        if (s && (s.paper === "cream" || s.paper === "gray" || s.paper === "white" || s.paper === "dark")) {
           document.body.dataset.paper = s.paper;
         }
       } catch (e) {}
@@ -1714,7 +1736,7 @@
           <div class="header-left">
             <button id="btnProjects" type="button" class="proj-trigger" aria-label="Open projects">
               <img id="topLogo" class="top-logo" src="/static/look/logo_top.webp" width="148" height="192" alt="" />
-              <span id="projTitle" class="d metaltext">Select a project</span>
+              <span class="title-light"><span id="projTitle" class="d metaltext">Select a project</span></span>
               <span class="proj-caret" aria-hidden="true">▾</span>
             </button>
             <span id="gptModeBadge" class="badge fake" style="display:none;">GPT: FAKE</span>
@@ -1725,6 +1747,7 @@
               <button id="btnViewList" type="button" class="view-switch-btn" data-view-mode="list" aria-pressed="false">List</button>
             </div>
             <button id="btnFocus" class="d plate hdr-btn" type="button" aria-pressed="false">Focus</button>
+            <button id="btnCode" class="d plate hdr-btn" type="button" aria-pressed="false">Code</button>
             <button id="btnCalm" class="d plate hdr-btn" type="button" aria-pressed="false">Calm mode</button>
             <button id="btnReading" class="d plate hdr-btn" type="button" aria-expanded="false">Reading</button>
             <button id="btnSound" class="d plate hdr-btn" type="button" aria-expanded="false">Sound</button>
@@ -2004,6 +2027,7 @@
             <div class="read-label">Paper</div>
             <div class="read-choices" role="group" aria-label="Paper">
               <button type="button" class="read-opt-btn" data-read-paper="cream" aria-pressed="false">Cream</button>
+              <button type="button" class="read-opt-btn" data-read-paper="white" aria-pressed="false">White</button>
               <button type="button" class="read-opt-btn" data-read-paper="gray" aria-pressed="false">Soft gray</button>
               <button type="button" class="read-opt-btn active" data-read-paper="dark" aria-pressed="true">Dark</button>
             </div>
@@ -2082,6 +2106,7 @@
           </div>
           <div class="comic-more-grid">
             <button id="comicMoreFocus" type="button" class="d pearl">Focus</button>
+            <button id="comicMoreCode" type="button" class="d pearl">Code</button>
             <button id="comicMoreReading" type="button" class="d pearl">Reading</button>
             <button id="comicMoreEnergy" type="button" class="d pearl">Energy</button>
             <button id="comicMoreSound" type="button" class="d plate">Sound</button>
@@ -2093,6 +2118,13 @@
             <button id="comicMoreWhereWasI" type="button" class="d pearl">Where was I?</button>
             <button id="comicMoreSwapHost" type="button" class="d plate">Change host</button>
           </div>
+          <label class="comic-more-row">
+            <span>Look</span>
+            <select id="deckLook">
+              <option value="alien">Alien</option>
+              <option value="punk">Punk</option>
+            </select>
+          </label>
           <label class="comic-more-row" style="cursor:pointer;">
             <span>Use files</span>
             <input id="comicMoreUseTools" type="checkbox" />
@@ -2101,6 +2133,7 @@
             <span>Web</span>
             <input id="comicMoreWeb" type="checkbox" />
           </label>
+          <p id="webFilesHint">One at a time, so a web page can never reach your files.</p>
           <label class="comic-more-row">
             <span>Talk to</span>
             <select id="comicMoreTarget" aria-label="Comic chat target">
@@ -2152,6 +2185,9 @@
           </div>
         </section>
 
+        <!-- Code Practice Room -->
+        <section id="codeRoomView" class="code-room-view" aria-hidden="true" aria-label="Code practice room"></section>
+
         <!-- Slim Workflow Strip + Metallic Pill Composer (flush with main.bottom) -->
         <form id="chatForm" class="composer-wrap">
           <div class="action-strip">
@@ -2177,6 +2213,10 @@
             </div>
           </div>
 
+          <div id="withAnswer" hidden>
+            <span></span>
+            <button type="button" aria-label="Remove web answer">×</button>
+          </div>
           <div id="webProgress" role="status" hidden></div>
           <div class="composer-pill">
             <button id="comicTargetBtn" type="button" aria-label="Switch AI target">
@@ -2337,6 +2377,7 @@
   <script src="/static/voice-fx.js"></script>
   <script src="/static/host-voice.js"></script>
   <script src="/static/comic.js"></script>
+  <script src="/static/code-room.js"></script>
   <script src="/static/app.js"></script>
 </body>
 </html>

@@ -233,7 +233,7 @@
     container.append(details);
   }
 
-  function appendSources(parent, sources, ms) {
+  function appendSources(parent, sources, ms, id, seat) {
     if (!sources) return;
     const row = document.createElement("div");
     row.className = "web-sources";
@@ -248,6 +248,16 @@
     }
     if (!row.childElementCount) row.append("No sources given");
     if (ms != null) row.append(" · " + (ms / 1000).toFixed(1) + "s");
+    if (sources.length && id) {
+      const button = document.createElement("button");
+      button.type = "button";
+      button.textContent = "Use with my files";
+      button.onclick = e => {
+        e.stopPropagation();
+        selectWebAnswer(id, seat);
+      };
+      row.append(button);
+    }
     parent.append(row);
   }
 

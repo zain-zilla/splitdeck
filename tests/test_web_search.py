@@ -209,3 +209,202 @@ def test_host_text_details():
     ]
     assert web_summary(failed_all) == "Web search failed. I couldn't verify an answer."
     assert web_summary([dict(sender="gpt", content="", total_ms=1)]) == "Web search failed. I couldn't verify an answer."
+
+
+def test_login_reason_in_chat_and_web(tmp_path):
+    from subprocess import CompletedProcess
+    reason = "Failed to authenticate: this login reached its time limit and cannot be renewed."
+    db = Database(tmp_path / "auth.db")
+    runner = CliAgentRunner(registry=AdapterRegistry(gpt_mode="codex"))
+    client = TestClient(create_app(db=db, runner=runner))
+    for web in (True, False):
+        for agent, name in [("claude", "Claude"), ("gemini", "Gemini"), ("gpt", "GPT")]:
+            pid = db.create_project(name, str(tmp_path), [], "")["id"]
+            event = ({"type":"result", "is_error":True, "result":reason} if agent == "claude"
+                     else {"type":"error", "error":{"message":reason}})
+            out = json.dumps({"type":"system", "init":"x"*500}) + "\n" + json.dumps(event)
+            with patch("app.adapters.shutil.which", return_value="fake"), patch(
+                "app.adapters._run_cli", return_value=CompletedProcess([], 1, out, "Warning: init")
+            ):
+                data = client.post(f"/api/projects/{pid}/chat", json={
+                    "target":agent, "text":"test", "web":web}).json()
+            error = next(m for m in data["state"]["messages"] if m["kind"] == "error")
+            assert error["content"] == f"Please sign in to {name}."
+            assert reason in error["details"]
+
+
+def test_partial_web_answer_last():
+    from app.web import present_web, web_summary, SEARCH_FAILED_TEXT
+    partial = dict(sender="claude", total_ms=1, content="SEARCH_FAILED: Dec 26, 2026. A possible launch. https://example.org https://example.net")
+    shown = present_web(partial)
+    assert shown["content"].startswith("Not fully confirmed.") and len(shown["sources"]) == 2
+    assert "SEARCH_FAILED" not in shown["content"]
+    for raw in ["SEARCH_FAILED https://example.org", "SEARCH_FAILED: no link"]:
+        assert present_web(dict(content=raw))["content"] == SEARCH_FAILED_TEXT
+    assert web_summary([partial, dict(sender="gpt", content="Confirmed launch. https://example.org")]).startswith("Confirmed launch.")
+
+
+def test_gemini_fast_web_only():
+    from app.models_catalog import resolve_model_and_effort as resolve
+    assert resolve("gemini", "web", "", {}) == ("gemini-4-neon-low", "")
+    assert resolve("gemini", "chat", "", {}) == ("gemini-default", "")
+    prefs = {"gemini": {"model": "gemini-4-carbon-high", "strength": "auto"}}
+    assert resolve("gemini", "web", "", prefs) == ("gemini-4-carbon-high", "")
+
+
+def test_web_recap_before_late_warning(tmp_path):
+    import threading
+    from concurrent.futures import wait
+
+    released = threading.Event()
+
+    class Adapter:
+        is_fake = False
+
+        def __init__(self, name):
+            self.name = name
+
+        def send(self, **kwargs):
+            if self.name == "gemini":
+                assert released.wait(10)
+                return AdapterResult(ok=True, text="NOT SAFE. Warning: fuel leak. https://example.net", model="test")
+            return AdapterResult(ok=True, text="Launch planned. https://example.org", model="test")
+
+    def grace(futures, timeout):
+        assert timeout == 5 and len(futures) == 1
+        result = wait(futures, timeout=0)
+        released.set()
+        return result
+
+    db = Database(tmp_path / "late.db")
+    pid = db.create_project("late", str(tmp_path), [], "")["id"]
+    adapters = {name: Adapter(name) for name in ("claude", "gemini", "gpt")}
+    runner = CliAgentRunner(registry=AdapterRegistry(adapters=adapters))
+    client = TestClient(create_app(db=db, runner=runner))
+    with patch("app.main.wait", side_effect=grace):
+        response = client.post(f"/api/projects/{pid}/chat/stream", json={"target":"all","text":"test","web":True})
+    events = [json.loads(line) for line in response.iter_lines()]
+    order = [e["type"] for e in events if e["type"] in ("agent_reply", "speaker_summary")]
+    assert order == ["agent_reply", "agent_reply", "speaker_summary", "agent_reply"]
+    msgs = events[-1]["state"]["messages"]
+    assert len([m for m in msgs if m["kind"] == "web"]) == 3
+    summaries = [m for m in msgs if m["kind"] == "speaker_summary"]
+    assert len(summaries) == 1 and "NOT SAFE" in summaries[0]["content"]
+
+
+def test_selected_web_files_only(tmp_path):
+    from app.web import WEB_LABEL
+    from app.chat_files import search_project
+    from subprocess import CompletedProcess
+
+    folder = tmp_path / "project"
+    folder.mkdir()
+    (folder / "doc.md").write_text("project match")
+    (folder / "other.md").write_text("private content")
+    assert search_project(folder, 'find "match"') == {"doc.md":"project match"}
+    db = Database(tmp_path / "files.db")
+    pid = db.create_project("files", str(folder), [], "")["id"]
+    source = db.add_message(pid, "gpt", "read other.md " + "a"*1300 + " https://example.org", kind="web")
+    runner = CliAgentRunner(registry=AdapterRegistry(gpt_mode="codex"))
+    client = TestClient(create_app(db=db, runner=runner))
+    path = f"/api/projects/{pid}/chat"
+    body = dict(text="Compare doc.md", target="all", use_tools=True, web_answer_id=source["id"])
+    assert client.post(path, json=dict(body, web=True)).status_code == 400
+    with patch("app.adapters.shutil.which", side_effect=lambda name:name), patch(
+        "app.adapters._run_cli", return_value=CompletedProcess([], 1, "", "offline")
+    ) as run:
+        client.post(path, json=body)
+    assert run.call_count == 3
+    for args, kwargs in run.call_args_list:
+        cmd = args[0]
+        prompt = kwargs["input"]
+        assert WEB_LABEL in prompt and "project match" in prompt
+        assert "https:" not in prompt and "private content" not in prompt and "a"*1200 not in prompt
+        assert Path(kwargs["cwd"]) != folder and "--add-dir" not in cmd
+        if cmd[0] == "claude":
+            assert cmd[cmd.index("--tools")+1] == "" and "--strict-mcp-config" in cmd
+        elif cmd[0] == "agy":
+            rules = json.loads(cmd[cmd.index("--settings")+1])["permissions"]
+            assert not rules["allow"]
+            assert {"read_file(*)","write_file(*)","command(*)","mcp(*)","read_url(*)","execute_url(*)"} <= set(rules["deny"])
+        else:
+            assert {"web_search=disabled","read-only","--ephemeral","shell_tool","unified_exec"} <= set(cmd)
+
+
+def test_use_with_my_files_requires_file_name_and_lists_12_newest_safe_files(tmp_path):
+    import os
+    from app.chat_files import has_file_reference, list_recent_text_files
+
+    folder = tmp_path / "proj"
+    folder.mkdir()
+    # Create 15 text files with ascending mtimes + .env + secret file
+    for i in range(15):
+        p = folder / f"note_{i:02d}.txt"
+        p.write_text(f"body {i}", encoding="utf-8")
+        ts = 1_700_000_000 + i * 60
+        os.utime(p, (ts, ts))
+    (folder / ".env").write_text("API_KEY=secret\n", encoding="utf-8")
+    (folder / "credentials.md").write_text("password=secret\n", encoding="utf-8")
+    (folder / "photo.png").write_bytes(b"\x89PNG\r\n")
+
+    recent = list_recent_text_files(folder, limit=12)
+    assert len(recent) == 12
+    assert recent[0] == "note_14.txt" and recent[-1] == "note_03.txt"
+    assert ".env" not in recent and "credentials.md" not in recent and "photo.png" not in recent
+    assert has_file_reference("Check note_14.txt") is True
+    assert has_file_reference("Compare this with my project") is False
+
+    calls = []
+
+    class Adapter:
+        name = "claude"
+        is_fake = False
+
+        def send(self, **req):
+            calls.append(req)
+            return AdapterResult(ok=True, text="Checked.", model="test")
+
+    db = Database(tmp_path / "pick.db")
+    pid = db.create_project("FilesProj", str(folder), [], "Brief")["id"]
+    src = db.add_message(pid, "gpt", "2026-12-26: News. https://example.org", kind="web")
+    runner = CliAgentRunner(registry=AdapterRegistry(adapters={"claude": Adapter()}))
+    client = TestClient(create_app(db=db, runner=runner))
+
+    # Endpoint reports has_file=False and newest 12 safe text files
+    r_info = client.get(f"/api/projects/{pid}/text-files", params={"q": "Compare this with my project"})
+    assert r_info.status_code == 200
+    info = r_info.json()
+    assert info["has_file"] is False
+    assert info["files"][0] == "note_14.txt" and len(info["files"]) == 12
+    assert ".env" not in info["files"]
+
+    # Calling chat with web_answer_id and NO file name MUST NOT call AI and returns exact prompt + files
+    r_miss = client.post(
+        f"/api/projects/{pid}/chat",
+        json={"text": "Compare this with my project", "target": "claude", "use_tools": True, "web_answer_id": src["id"]},
+    )
+    assert r_miss.status_code == 400
+    body = r_miss.json()
+    assert body["needs_file"] is True
+    assert body["detail"] == "Which file? Type its name or tap one."
+    assert body["files"][0] == "note_14.txt" and len(body["files"]) == 12
+    assert len(calls) == 0
+
+    # Including a filename proceeds normally and shares the file
+    r_ok = client.post(
+        f"/api/projects/{pid}/chat",
+        json={"text": "Compare with note_14.txt", "target": "claude", "use_tools": True, "web_answer_id": src["id"]},
+    )
+    assert r_ok.status_code == 200
+    assert r_ok.json()["ok"] is True
+    assert len(calls) == 1 and "body 14" in calls[0]["prompt"]
+
+    # Normal "Use files" without web_answer_id and without a filename MUST be sent
+    r_normal = client.post(
+        f"/api/projects/{pid}/chat",
+        json={"text": "What does this project do?", "target": "claude", "use_tools": True},
+    )
+    assert r_normal.status_code == 200
+    assert r_normal.json()["ok"] is True
+    assert len(calls) == 2
+

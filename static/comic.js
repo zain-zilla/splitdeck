@@ -535,6 +535,8 @@
     group.append(svgNode("image", {href:shell, x:-ox*scale, y:-Math.min(oy*scale,width*1720/2560-h-tilt),
       width, height:width*1720/2560, preserveAspectRatio:"none"}));
     group.append(svgNode("polygon", {points, class:"comic-tint"}));
+    if (document.body.classList.contains("comic-theme-punk"))
+      group.append(svgNode("polygon", {points, fill:"url(#punkDots)", opacity:".3"}));
     if (article.classList.contains("is-big")) {
       const box = article.getBoundingClientRect();
       const orb = article.querySelector(".comic-orb-img").getBoundingClientRect();
@@ -552,7 +554,8 @@
   function drawBubble(bubble) {
     const w = bubble.offsetWidth, h = bubble.offsetHeight;
     if (!w || !h) return;
-    const r = Math.min(46,h/2.4,w/4);
+    const corner = parseFloat(getComputedStyle(bubble).getPropertyValue("--rough-corner")) || 46;
+    const r = Math.min(corner,h/2.4,w/4);
     const d = `M${r} 0 H${w-r*1.3} Q${w} 0 ${w} ${r*1.1}
       V${h-r} Q${w} ${h} ${w-r} ${h} H${r*1.4}
       Q0 ${h} 0 ${h-r*1.2} V${r} Q0 0 ${r} 0Z`;
@@ -602,7 +605,9 @@
 
     const $ = (id) => document.getElementById(id);
 
-    const hostImage = () => ctx.getHost() === "mask" ? "/static/look/mask_host.webp" : "/static/look/alien_host.webp";
+    const hostImage = () => document.body.classList.contains("comic-theme-punk")
+      ? "/static/look/punk_host.webp"
+      : ctx.getHost() === "mask" ? "/static/look/mask_host.webp" : "/static/look/alien_host.webp";
 
     function currentRounds() {
       const appState = ctx.getState();
@@ -923,7 +928,7 @@
         if (panel.summary && stripCodeAndTables(panel.fullText).text !== preview.preview) preview.truncated = true;
         if (refs.preview?.preview !== preview.preview) setSayContent(say, preview);
         refs.bubble.querySelector(".web-sources")?.remove();
-        SplitDeckFormat.appendSources(refs.bubble, panel.sources, panel.totalMs);
+        SplitDeckFormat.appendSources(refs.bubble, panel.sources, panel.totalMs, panel.messageId, panel.seat);
         if (panel.sources) refs.bubble.append(actions);
         refs.preview = preview;
       }
@@ -1415,6 +1420,7 @@
       const panel = {
         seat,
         messageId: msg.id,
+        sources: msg.sources, totalMs: msg.total_ms,
         title: msg.kind === "speaker_summary" ? "Host summary" : (SEAT_NAMES[seat] || seat),
         kind: msg.kind || "chat",
         fullText: String(msg.content || ""),
@@ -1486,7 +1492,7 @@
           const top = same ? bodyEl.scrollTop : 0;
           ctx.renderSafeBody(bodyEl, panel.fullText, panel.streaming);
           SplitDeckFormat.appendDetails(bodyEl, panel.details);
-          SplitDeckFormat.appendSources(bodyEl, panel.sources, panel.totalMs);
+          SplitDeckFormat.appendSources(bodyEl, panel.sources, panel.totalMs, panel.messageId, panel.seat);
           bodyEl.scrollTop = top;
         }
       }
@@ -1934,6 +1940,10 @@
       turnPage,
       setMoreOpen,
       syncComposerTarget,
+      redrawArt() {
+        $("comicGrid").querySelectorAll(".comic-panel").forEach(drawPanel);
+        $("comicGrid").querySelectorAll(".comic-bubble").forEach(drawBubble);
+      },
       syncMoreMenuState,
       syncVoiceSpeaking,
       handleKeydown,

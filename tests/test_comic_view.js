@@ -8,6 +8,7 @@ const chrome = spawn(
   browser,
   [
     "--headless=new",
+    "--disable-gpu",
     "--mute-audio",
     "--remote-debugging-pipe",
     "--no-first-run",
@@ -701,6 +702,59 @@ function checkFixes(warnings) {
   return errors;
 }
 
+async function checkLook(look, errors) {
+  await evaluate(() => {
+    calmPref = true;
+    hostChoice = "hood";
+    syncMediaMotion();
+    pickTarget("all");
+    currentState.project.name = "Team Test";
+    currentState.project.last_gate = null;
+    currentState.approvals = [];
+    currentState.missing_cards = [];
+    currentState.messages = [
+      ["zilla","Previous question"], ["gpt","Previous answer"],
+      ["zilla","Another question"], ["gpt","Another answer"],
+      ["zilla","How do I open my looping set?"],
+      ["claude","Open with noise. Hold one distorted note, loop it, and let it grow before the drums come in.","Sonnet 5.6"],
+      ["gemini","Start with a heartbeat kick. Loop it for one minute, then add your voice."],
+      ["gpt","Record the crowd first. Loop their claps and build the whole song on top.","GPT-6.3 Astra","low"],
+      ["system","GPT has the boldest idea: loop the crowd. Try the claps tonight."]
+    ].map(([sender,content,model="",strength=""],i) => ({
+      id:90000+i,sender,content,model,strength,kind:sender==="system"?"speaker_summary":"chat"
+    }));
+    renderState();
+    comicView.render({forceRebuild:true});
+  });
+  for (const [width,height] of [[829,1036],[390,844],[907,1053],[1366,900],[1920,1000]]) {
+    await command("Emulation.setDeviceMetricsOverride",{width,height,deviceScaleFactor:1,mobile:false});
+    errors.push(...await evaluate(async () => {
+      const issues = [];
+      await document.fonts.ready;
+      await new Promise(r=>setTimeout(r,300));
+      const stage = document.querySelector(".comic-stage");
+      stage.scrollTop = 0;
+      const grid = el("comicGrid");
+      if (grid.children.length !== 4 || !grid.innerText.includes("Open with noise")) issues.push("look fixture missing");
+      if (document.documentElement.scrollWidth > innerWidth)
+        issues.push("look width " + innerWidth);
+      for (const item of document.querySelectorAll("#comicGrid .comic-say, #comicGrid button, .deck-header button, .composer-pill button")) {
+        if (!item.checkVisibility() || item.disabled) continue;
+        const text = item.classList.contains("comic-say");
+        if (text && (item.scrollWidth > item.clientWidth+1 || item.getBoundingClientRect().right > innerWidth || item.getBoundingClientRect().left < 0)) issues.push("clipped text " + innerWidth);
+        if (text) continue;
+        item.scrollIntoView({block:"nearest",behavior:"instant"});
+        const r=item.getBoundingClientRect();
+        if (r.width<43.9 || r.height<43.9 || !item.contains(document.elementFromPoint(r.x+r.width/2,r.y+r.height/2)))
+          issues.push("tap " + innerWidth + " " + (item.id||item.className) + " " + r.width + "x" + r.height);
+      }
+      stage.scrollTop=0;
+      return issues;
+    }));
+    if (width <= 907) await captureShot(look+"-"+width+".png");
+  }
+}
+
 async function main() {
   const { targetInfos } = await command("Target.getTargets");
   const targetId = targetInfos.find((t) => t.type === "page").targetId;
@@ -851,6 +905,9 @@ async function main() {
       click(el("btnComicMore"));
       await delay(250);
       click(el("comicMoreUseTools"));
+      const hint = el("webFilesHint");
+      if (!hint.checkVisibility() || hint.innerText !== "One at a time, so a web page can never reach your files." ||
+          hint.getBoundingClientRect().top < el("comicMoreWeb").getBoundingClientRect().bottom) issues.push("More explanation");
       click(el("comicMoreWeb"));
       if (!webOn() || el("comicMoreUseTools").checked || el("chkUseTools").checked) issues.push("Web must deselect files");
       click(el("btnCloseComicMore"));
@@ -884,6 +941,46 @@ async function main() {
         click(panel("gpt").querySelector("[data-comic-play]"));
       } finally { speakText = saved; }
       if (!spoken.includes("Apollo") || /https?:|nasa\.gov/i.test(spoken)) issues.push("voice read URLs");
+      const attach = panel("gpt").querySelector(".web-sources button");
+      click(attach);
+      const label = el("withAnswer");
+      if (!label.checkVisibility() || !label.innerText.includes("With the web answer from GPT") ||
+          webOn() || !el("chkUseTools").checked) issues.push("attach web answer");
+      click(label.querySelector("button"));
+      if (label.checkVisibility() || el("chkUseTools").checked) issues.push("remove web answer");
+      click(attach);
+      const beforePick = (currentState?.messages || []).length;
+      el("chatInput").value = "What does this project do?";
+      click(el("btnSend"));
+      const pickUntil = performance.now() + 4000;
+      while (!el("roundNotice").querySelector(".file-pick-chip") && performance.now() < pickUntil) await delay(30);
+      if (!el("roundNotice").innerText.includes("Which file?") ||
+          !el("roundNotice").innerText.includes("readme.md") ||
+          !el("roundNotice").querySelector(".file-pick-chip") ||
+          busy || !label.checkVisibility() ||
+          (currentState?.messages || []).length !== beforePick) {
+        issues.push("web answer without file name must show file list and not send");
+      }
+      el("chatInput").value = "Compare with readme.md";
+      click(el("btnSend"));
+      const attachedUntil = performance.now() + 10000;
+      while (busy && performance.now() < attachedUntil) await delay(30);
+      if (label.checkVisibility() || el("chkUseTools").checked) issues.push("one use only");
+      const beforeNormal = (currentState?.messages || []).length;
+      el("chkUseTools").checked = true;
+      el("chatInput").value = "What does this project do?";
+      click(el("btnSend"));
+      const normalUntil = performance.now() + 10000;
+      while (busy && performance.now() < normalUntil) await delay(30);
+      await delay(100);
+      const afterNormal = currentState?.messages || [];
+      if (el("roundNotice").innerText.includes("Which file?") ||
+          el("roundNotice").querySelector(".file-pick-chip") ||
+          afterNormal.length <= beforeNormal ||
+          !afterNormal.some(m => m.sender === "zilla" && m.content === "What does this project do?")) {
+        issues.push("normal Use files without file name must send");
+      }
+      el("chkUseTools").checked = false;
       return issues;
     }));
     await captureShot("web-" + width + "x" + height + ".png");
@@ -903,6 +1000,104 @@ async function main() {
   const comicPersisted = await evaluate(() => document.body.classList.contains("view-comic"));
   if (!comicPersisted) errors.push("Comic view mode did not persist after reload");
 
+  await checkLook("alien", errors);
+  await evaluate(() => {
+    el("btnViewList").click();
+    el("btnComicMore").click();
+    const look = el("deckLook");
+    if (!look.checkVisibility() || look.value !== "alien") throw Error("Default look in More");
+    look.value = "punk";
+    look.dispatchEvent(new Event("change"));
+    if (!document.body.classList.contains("comic-theme-punk")) throw Error("List look");
+    el("btnCloseComicMore").click();
+    el("btnViewComic").click();
+  });
+  await command("Page.enable");
+  await command("Page.addScriptToEvaluateOnNewDocument", {source:
+    "requestAnimationFrame(function frame(){if(!document.body?.querySelector('main')) return requestAnimationFrame(frame); window.firstLook=document.body.className;})"});
+  await command("Page.reload", {ignoreCache:true});
+  await waitForApp();
+  await evaluate(async () => {
+    await new Promise(requestAnimationFrame);
+    if (!window.firstLook?.includes("comic-theme-punk") || el("deckLook").value !== "punk")
+      throw Error("Punk missing on first rendered frame " + window.firstLook + "/" + el("deckLook").value);
+    el("btnFocus").click();
+    if (!focusController.isActive() || !document.body.classList.contains("comic-theme-punk")) throw Error("Focus look");
+    focusController.leave({restoreFocus:false});
+  });
+  await checkLook("punk", errors);
+  await evaluate(() => {
+    const grid = el("comicGrid");
+    const paper = grid.querySelector(".comic-paper");
+    if (!getComputedStyle(paper).filter.includes("rough") || !paper.children[1].getAttribute("d").startsWith("M8 ") ||
+        !grid.querySelector(".comic-host-img").src.endsWith("/punk_host.webp") ||
+        !grid.querySelector(".comic-art image").getAttribute("href").includes("shell_punk2") ||
+        !getComputedStyle(grid.querySelector(".comic-tag-picker")).fontFamily.includes("Permanent Marker") ||
+        !getComputedStyle(grid.querySelector(".comic-say")).fontFamily.includes("Atkinson")) throw Error("Punk artwork");
+  });
+  await evaluate(() => {
+    const visible = node => node.checkVisibility() && node.getBoundingClientRect().width > 0;
+    for (const [open, selector, close] of [
+      ["btnMap","aside.right","btnCloseMap"], ["btnSound","#soundPanel","btnCloseSound"],
+      ["btnComicMore","#comicMorePanel","btnCloseComicMore"]
+    ]) {
+      el(open).click();
+      const panel = document.querySelector(selector);
+      if (!visible(panel) || getComputedStyle(panel).backgroundColor !== "rgb(18, 5, 31)") throw Error(selector);
+      el(close).click();
+    }
+    el("btnComicMore").click();
+    el("comicMoreReading").click();
+    const preview = el("readingExampleBox");
+    if (!visible(preview)) throw Error("Reading preview");
+    for (const [paper, color] of [["cream","rgb(246, 241, 228)"],["white","rgb(255, 255, 255)"],["dark","rgb(21, 10, 32)"]]) {
+      document.querySelector('[data-read-paper="'+paper+'"]').click();
+      if (getComputedStyle(preview).backgroundColor !== color) throw Error("Reading " + paper);
+    }
+    document.querySelector('[data-read-font="lexend"]').click();
+    document.querySelector('[data-read-size="xl"]').click();
+    const style = getComputedStyle(document.querySelector(".comic-say"));
+    if (!style.fontFamily.includes("Lexend") || parseFloat(style.fontSize)<=18) throw Error("Reading font override");
+    document.querySelector('[data-read-font="atkinson"]').click();
+    document.querySelector('[data-read-size="md"]').click();
+    el("btnCloseReading").click();
+  });
+  await evaluate(async () => {
+    if (getComputedStyle(el("btnViewComic")).boxShadow === "none" ||
+        getComputedStyle(el("btnSend")).boxShadow === "none" ||
+        getComputedStyle(el("btnViewList")).boxShadow !== "none") throw Error("Button glow");
+    const saved = {fetch,Audio,MediaSource};
+    const choice = voiceChoice;
+    voiceChoice = "coach12";
+    window.MediaSource = undefined;
+    window.fetch = async () => new Response(new Blob(["offline"],{type:"audio/mpeg"}));
+    window.Audio = class extends EventTarget {
+      async play() { this.dispatchEvent(new Event("playing")); }
+      pause() { this.dispatchEvent(new Event("pause")); }
+    };
+    try {
+      for (const [seat,color] of [["claude","255, 145, 66"],["gemini","143, 182, 255"],["gpt","95, 220, 162"]]) {
+        const panel = document.querySelector('.comic-panel[data-seat="'+seat+'"]');
+        const filter = () => getComputedStyle(panel.querySelector(".comic-paper")).filter;
+        const idle = filter();
+        panel.querySelector("[data-comic-play]").click();
+        await new Promise(r=>setTimeout(r,100));
+        if (!filter().includes(color) || idle===filter()) throw Error("Missing speaking glow " + seat + filter());
+        if (seat==="gemini") activeVoiceAudio.onended();
+        else stopSpeaking();
+        if (filter()!==idle) throw Error("Stuck glow " + seat);
+      }
+      const title = el("projTitle");
+      title.textContent = "Very long project ".repeat(20);
+      if (title.scrollWidth <= title.clientWidth || getComputedStyle(title).textOverflow!=="ellipsis" ||
+          getComputedStyle(title.parentElement).filter==="none" || getComputedStyle(el("topLogo")).filter==="none")
+        throw Error("Title overflow or logo glow");
+    } finally {
+      stopSpeaking();
+      Object.assign(window,saved);
+      voiceChoice = choice;
+    }
+  });
   if (errors.length) throw Error(errors.join("; "));
   console.log("Comic View Chrome tests passed across all 6 sizes (390x660, 390x844, 829x1036, 907x1053, 1280x860, 1920x1000)");
 }

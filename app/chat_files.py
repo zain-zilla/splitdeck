@@ -95,3 +95,102 @@ def collect_files(folder: Path, message: str, *, missing: list[str] | None = Non
             raise ValueError("secret check failed on file contents")
         files[relative.as_posix()] = text
     return files
+
+
+def has_file_reference(message: str) -> bool:
+    """True if the question names a file or gives an explicit quoted search term."""
+    return bool(_names(message)) or bool(
+        re.search(r'\b(?:search|find|look for)(?: for)?\s+"([^"\n]{2,100})"', message, re.I)
+    )
+
+
+def list_recent_text_files(folder: Path, limit: int = 12) -> list[str]:
+    """Lists up to `limit` safe text files in `folder`, newest first. Never includes .env or secret files."""
+    if not folder.is_dir():
+        return []
+    try:
+        root = folder.resolve(strict=True)
+    except OSError:
+        return []
+    skip_dirs = {"node_modules", "__pycache__", ".git", ".venv", "venv", ".pytest_cache"}
+    found: list[tuple[int, str]] = []
+    budget = 1000
+    for directory, dirs, names in os.walk(root, followlinks=False):
+        cur = Path(directory)
+        kept_dirs: list[str] = []
+        for d in dirs:
+            if d.startswith(".") or d in skip_dirs:
+                continue
+            sub = cur / d
+            try:
+                info = sub.lstat()
+                if stat.S_ISLNK(info.st_mode) or (getattr(info, "st_file_attributes", 0) & getattr(stat, "FILE_ATTRIBUTE_REPARSE_POINT", 0)):
+                    continue
+            except OSError:
+                continue
+            kept_dirs.append(d)
+        dirs[:] = kept_dirs
+
+        for name in names:
+            budget -= 1
+            if budget < 0:
+                break
+            if name.startswith("."):
+                continue
+            full = cur / name
+            try:
+                rel = full.relative_to(root)
+            except ValueError:
+                continue
+            rel_posix = rel.as_posix()
+            if rel.suffix.lower() not in TEXT_EXTENSIONS:
+                continue
+            if is_secret_path(rel_posix) or contains_secret_material(rel_posix):
+                continue
+            try:
+                linfo = full.lstat()
+                if stat.S_ISLNK(linfo.st_mode) or (getattr(linfo, "st_file_attributes", 0) & getattr(stat, "FILE_ATTRIBUTE_REPARSE_POINT", 0)):
+                    continue
+                real = full.resolve(strict=True)
+                if not real.is_relative_to(root) or is_secret_path(str(real)):
+                    continue
+                sinfo = real.stat()
+                if not stat.S_ISREG(sinfo.st_mode) or sinfo.st_nlink != 1 or sinfo.st_size > MAX_BYTES:
+                    continue
+                found.append((sinfo.st_mtime_ns, rel_posix))
+            except OSError:
+                continue
+        if budget < 0:
+            break
+    found.sort(key=lambda item: (-item[0], item[1].lower()))
+    return [rel for _, rel in found[: max(1, int(limit))]]
+
+
+def search_project(folder: Path, question: str) -> dict[str, str]:
+    """Search only for a literal requested by the user. Never accept terms from a page."""
+    match = re.search(r'\b(?:search|find|look for)(?: for)?\s+"([^"\n]{2,100})"', question, re.I)
+    if not match:
+        return {}
+    term = match[1].casefold()
+    found = {}
+    root = folder.resolve(strict=True)
+    budget = 500
+    for directory, dirs, names in os.walk(root, followlinks=False):
+        dirs[:] = [d for d in dirs if not d.startswith(".") and d != "node_modules"
+                   and not (Path(directory) / d).is_junction()]
+        for name in names:
+            budget -= 1
+            if budget < 0 or len(found) == 3:
+                return found
+            path = (Path(directory) / name).relative_to(root)
+            if path.suffix.lower() not in TEXT_EXTENSIONS or '"' in str(path):
+                continue
+            try:
+                files = collect_files(root, f'"{path}"')
+            except (ValueError, OSError):
+                continue
+            for key, content in files.items():
+                hits = [line[:300] for line in content.splitlines() if term in line.casefold()]
+                if hits:
+                    found[key] = "\n".join(hits[:10])
+    return found

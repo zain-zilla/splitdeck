@@ -15,6 +15,7 @@ let readingReturnFocus = null;
 let readingController = null;
 let readAlongController = null;
 let focusController = null;
+let codeRoomController = null;
 let mediaUpgraded = false;
 let lastUsageData = null;
 let modelCatalog = { claude: [], gemini: [], gpt: [], loading: false, loaded: false };
@@ -166,6 +167,17 @@ function syncMediaMotion() {
   if (comicView) comicView.render({ forceRebuild: true });
   if (focusController) focusController.render();
 }
+
+const lookControl = el("deckLook");
+lookControl.value = document.body.classList.contains("comic-theme-punk") ? "punk" : "alien";
+lookControl.onchange = () => {
+  const punk = lookControl.value === "punk";
+  document.body.classList.toggle("comic-theme-alien", !punk);
+  document.body.classList.toggle("comic-theme-punk", punk);
+  writeStorage("splitdeck.look", lookControl.value);
+  syncMediaMotion();
+  comicView?.redrawArt();
+};
 
 function setViewMode(mode, { persist = true } = {}) {
   viewMode = mode === "list" ? "list" : "comic";
@@ -333,11 +345,43 @@ function showRoundNotice(message) {
   const box = el("roundNotice");
   if (!message) {
     box.style.display = "none";
-    box.textContent = "";
+    box.replaceChildren();
     return;
   }
   box.style.display = "block";
   box.textContent = message;
+}
+
+function showFilePickerNotice(files) {
+  const box = el("roundNotice");
+  if (!box) return;
+  box.replaceChildren();
+  const title = document.createElement("div");
+  title.className = "file-pick-title";
+  title.textContent = "Which file? Type its name or tap one.";
+  box.appendChild(title);
+  const list = Array.isArray(files) ? files.slice(0, 12) : [];
+  if (list.length) {
+    const wrap = document.createElement("div");
+    wrap.className = "file-pick-list";
+    for (const fname of list) {
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "file-pick-chip";
+      btn.textContent = fname;
+      btn.onclick = () => {
+        const input = el("chatInput");
+        const formatted = /\s/.test(fname) ? `"${fname}"` : fname;
+        const cur = (input.value || "").trim();
+        input.value = cur ? `${cur} ${formatted}` : formatted;
+        showRoundNotice("");
+        input.focus();
+      };
+      wrap.appendChild(btn);
+    }
+    box.appendChild(wrap);
+  }
+  box.style.display = "block";
 }
 
 async function api(path, opts = {}) {
@@ -727,7 +771,17 @@ const COACH_TEST_LINES = {
   },
 };
 
+function setAnswerGlow(target, seq) {
+  if (seq !== voicePlaySeq) return;
+  document.querySelector(".msg.reading-now")?.classList.remove("reading-now");
+  delete document.body.dataset.speakingSeat;
+  const seat = target?.closest("[data-seat]")?.dataset.seat;
+  if (["claude", "gemini", "gpt"].includes(seat)) document.body.dataset.speakingSeat = seat;
+  target?.closest(".msg:not(.speaker_summary)")?.classList.add("reading-now");
+}
+
 function syncVoiceUI() {
+  if (!voiceSpeaking) setAnswerGlow(null, voicePlaySeq);
   const chk = el("chkVoiceEnabled");
   if (chk) chk.checked = Boolean(voiceEnabled);
   const vol = el("voiceVolume");
@@ -944,6 +998,7 @@ async function speakWithLocalBrowserVoice(cleanedText, seq, { rate = 1.0, target
       readAlongController.start({ container: targetEl, spoken: cleanedText });
       readAlongController.attachUtterance(utt, utt.rate);
     }
+    utt.onstart = () => setAnswerGlow(targetEl, seq);
     utt.onend = () => {
       if (seq === voicePlaySeq) {
         if (readAlongController) readAlongController.stop();
@@ -1160,6 +1215,10 @@ async function speakText(rawText, { manual = false, speaker = "host", style = nu
           applyVoicePlaybackRate(audio, { setDirectVolume: !useHostFx });
         }
       }, { once: true });
+      audio.addEventListener("playing", () => setAnswerGlow(resolveLiveTarget(), seq));
+      for (const event of ["pause", "waiting", "ended"]) {
+        audio.addEventListener(event, () => setAnswerGlow(null, seq));
+      }
       audio.onended = () => {
         if (seq !== voicePlaySeq) return;
         if (readAlongController) readAlongController.stop();
@@ -1514,6 +1573,7 @@ async function selectProject(id) {
   stopSpeaking();
   const view = ++selection;
   stopActiveRoundPoll();
+  if (currentProjectId !== id) clearWebAnswer();
   currentProjectId = id;
   currentState = null;
   syncModelTriggers();
@@ -1687,7 +1747,7 @@ function createMessageElement(m) {
   body.className = "msg-body";
   renderSafeBody(body, shownText, false);
   SplitDeckFormat.appendDetails(body, m.details);
-  SplitDeckFormat.appendSources(body, m.sources, m.total_ms);
+  SplitDeckFormat.appendSources(body, m.sources, m.total_ms, m.id, m.sender);
 
   article.appendChild(head);
   article.appendChild(body);
@@ -2346,7 +2406,29 @@ async function runRound(path, label) {
   }
 }
 
+let selectedAnswerId = null;
+function clearWebAnswer() {
+  if (selectedAnswerId == null) return;
+  selectedAnswerId = null;
+  el("withAnswer").hidden = true;
+  el("chkUseTools").checked = el("comicMoreUseTools").checked = false;
+}
+el("withAnswer").querySelector("button").onclick = clearWebAnswer;
+
+function selectWebAnswer(id, seat) {
+  if (focusController?.isActive()) focusController.leave({ restoreFocus: false });
+  comicView?.closeReader({ restoreFocus: false });
+  selectedAnswerId = id;
+  setWeb(false);
+  el("chkUseTools").checked = el("comicMoreUseTools").checked = true;
+  const name = {claude:"Claude", gemini:"Gemini", gpt:"GPT"}[seat];
+  el("withAnswer").querySelector("span").textContent = "With the web answer from " + name;
+  el("withAnswer").hidden = false;
+  el("chatInput").focus();
+}
+
 function setWeb(enabled) {
+  if (enabled) clearWebAnswer();
   el("btnWeb").setAttribute("aria-pressed", String(enabled));
   el("btnWeb").title = enabled ? "Web search on" : "Search the web";
   el("comicMoreWeb").checked = enabled;
@@ -2357,6 +2439,7 @@ const webOn = () => el("btnWeb").getAttribute("aria-pressed") === "true";
 el("btnWeb").onclick = () => setWeb(!webOn());
 el("chkUseTools").addEventListener("change", () => {
   if (el("chkUseTools").checked) setWeb(false);
+  else clearWebAnswer();
 });
 
 async function sendLiveChat(txt, target, draft = txt, useTools = false, web = webOn()) {
@@ -2368,6 +2451,8 @@ async function sendLiveChat(txt, target, draft = txt, useTools = false, web = we
   const feed = el("feed");
   const msgList = el("messagesList");
   stoppedAgentsNotice = [];
+  const web_answer_id = useTools && !web && target !== "note" ? selectedAnswerId : null;
+  if (web_answer_id) clearWebAnswer();
   const progress = el("webProgress");
   const started = performance.now();
   progress.hidden = !web || target === "note";
@@ -2381,7 +2466,7 @@ async function sendLiveChat(txt, target, draft = txt, useTools = false, web = we
     const res = await fetch(`/api/projects/${currentProjectId}/chat/stream`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ text: txt, target, use_tools: Boolean(useTools && !web), web }),
+      body: JSON.stringify({ text: txt, target, use_tools: Boolean(useTools && !web), web, web_answer_id }),
     });
 
     if (res.status === 409) {
@@ -2782,6 +2867,22 @@ el("newForm").onsubmit = async (ev) => {
   await selectProject(proj.id);
 };
 
+function hasFileRefInText(message) {
+  const s = String(message || "");
+  if (/\b(?:search|find|look for)(?: for)?\s+"[^"\n]{2,100}"/i.test(s)) return true;
+  const tokRe = /"([^"\n]+)"|'([^'\n]+)'|`([^`\n]+)`|([^\s,;]+)/g;
+  let m;
+  while ((m = tokRe.exec(s)) !== null) {
+    let name = m[1] || m[2] || m[3] || m[4] || "";
+    if (!m[1] && !m[2] && !m[3]) {
+      name = name.replace(/[.?!]+$/, "").replace(/^[()]+|[()]+$/g, "");
+    }
+    if (name.includes("://") || name.toLowerCase().startsWith("www.")) continue;
+    if (/\.[a-zA-Z_][a-zA-Z0-9_+-]*$/.test(name)) return true;
+  }
+  return false;
+}
+
 el("chatForm").onsubmit = async (ev) => {
   ev.preventDefault();
   stopSpeaking();
@@ -2801,9 +2902,23 @@ el("chatForm").onsubmit = async (ev) => {
     return showRoundNotice("A round is already running for this project. Wait for it to finish before sending again.");
   }
 
-  el("chatInput").value = "";
   const target = el("chatTarget").value;
   const useTools = Boolean(el("chkUseTools") && el("chkUseTools").checked);
+  if (useTools && selectedAnswerId != null && !webOn() && target !== "note" && !hasFileRefInText(txt)) {
+    try {
+      const checkRes = await fetch(`/api/projects/${currentProjectId}/text-files?q=${encodeURIComponent(txt)}`, { cache: "no-store" });
+      if (checkRes.ok) {
+        const info = await checkRes.json();
+        showFilePickerNotice((info && info.files) || []);
+        return;
+      }
+    } catch {
+      /* fall through */
+    }
+    showFilePickerNotice([]);
+    return;
+  }
+  el("chatInput").value = "";
   await sendLiveChat(txt, target, draft, useTools);
 };
 
@@ -2998,6 +3113,30 @@ if (window.SplitDeckFocus && typeof window.SplitDeckFocus.createFocusController 
     },
   });
   focusController.bindControls();
+}
+if (window.SplitDeckCodeRoom && typeof window.SplitDeckCodeRoom.createCodeRoomController === "function") {
+  codeRoomController = window.SplitDeckCodeRoom.createCodeRoomController({
+    closeOverlays: () => {
+      if (focusController && focusController.isActive()) focusController.leave();
+      closeDrawers();
+      setEnergyOpen(false);
+      setSoundOpen(false);
+      setReadingOpen(false);
+      setQuestionsOpen(false);
+      closeModelPicker();
+      if (el("comicMorePanel")?.classList.contains("open")) {
+        el("btnCloseComicMore")?.click();
+      }
+    },
+    speakText: (text, opts) => speakText(text, opts),
+    stopSpeaking: () => stopSpeaking(),
+    isVoiceSpeaking: () => voiceSpeaking,
+    getUsage: () => lastUsageData,
+    refreshUsage: () => loadUsage(),
+    getCalm: () => calmPref,
+    onLeave: () => syncLayoutMode(),
+  });
+  codeRoomController.bindControls();
 }
 setViewMode(viewMode, { persist: false });
 syncLayoutMode();

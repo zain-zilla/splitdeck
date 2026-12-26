@@ -11,7 +11,7 @@
   const LEADINGS = { normal: "1.45", more: "1.65", most: "1.85" };
   const TRACKINGS = { normal: "0.01em", more: "0.04em" };
   const MEASURES = { short: "45ch", normal: "60ch", wide: "75ch" };
-  const PAPERS = new Set(["cream", "gray", "dark"]);
+  const PAPERS = new Set(["cream", "gray", "white", "dark"]);
 
   const PRESETS = {
     normal: { font: "atkinson", size: "md", leading: "normal", tracking: "normal", measure: "normal" },

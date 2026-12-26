@@ -1,0 +1,678 @@
+/* ============================================================================
+   SplitDeck Code Room — Practice View
+   Uses ONLY existing --comic-... and --read-... CSS variables so Alien,
+   Punk, Cream, Soft Gray, and Dark paper themes all work automatically.
+   ============================================================================ */
+
+#btnCode {
+  display: inline-flex;
+}
+
+@media (max-width: 719px) {
+  #btnCode {
+    display: none !important;
+  }
+}
+
+/* Keep top bar compact so Code + Focus never clip project title on 829/907/1280 */
+@media (min-width: 720px) and (max-width: 960px) {
+  body.view-comic .deck-header {
+    gap: 4px;
+    padding: 0 10px;
+  }
+  body.view-comic .deck-header .header-actions {
+    gap: 4px;
+  }
+  body.view-comic .hdr-btn {
+    padding: 0 8px;
+    font-size: 12px;
+  }
+  body.view-comic .view-switch-btn {
+    padding: 0 8px;
+    font-size: 12px;
+  }
+}
+
+@media (min-width: 900px) and (min-aspect-ratio: 6/5) and (min-height: 620px) {
+  body.view-list .deck-header .hdr-btn,
+  body.view-list .deck-header .view-switch-btn {
+    padding: 0 4px;
+  }
+}
+
+.code-room-view {
+  display: none;
+  --cr-code-size: 17px;
+}
+
+.code-room-view [hidden] {
+  display: none !important;
+}
+
+body.code-room-mode #layout {
+  flex-direction: column !important;
+  background-color: var(--comic-ink);
+  background-image: none !important;
+}
+
+body.code-room-mode #stage,
+body.code-room-mode .phone-orbs,
+body.code-room-mode .deck-header,
+body.code-room-mode #gateBanner,
+body.code-room-mode #comicRoot,
+body.code-room-mode #feed,
+body.code-room-mode #roundNotice,
+body.code-room-mode #focusView,
+body.code-room-mode #chatForm,
+body.code-room-mode #questionsWrap {
+  display: none !important;
+}
+
+body.code-room-mode .panel-wrap {
+  flex: 1 1 0;
+  width: 100%;
+  height: 100dvh;
+  margin-top: 0 !important;
+  padding: 0 !important;
+  border: 0 !important;
+  border-image: none !important;
+  border-radius: 0 !important;
+  background: var(--comic-ink) !important;
+  box-shadow: none !important;
+}
+
+body.code-room-mode main {
+  width: 100%;
+  max-width: 1560px;
+  margin: 0 auto;
+  height: 100%;
+  background: var(--comic-ink) !important;
+  overflow: hidden;
+}
+
+body.code-room-mode #codeRoomView {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 0;
+  min-height: 0;
+  min-width: 0;
+  height: 100%;
+  overflow-y: auto;
+  overflow-x: hidden;
+  padding: 8px 14px 12px;
+  gap: 8px;
+  background: var(--comic-ink);
+  color: var(--comic-paper-ink);
+  font-family: var(--read-font, var(--comic-body-font));
+  line-height: var(--read-leading, 1.5);
+  letter-spacing: var(--read-tracking, 0.01em);
+  text-align: left;
+}
+
+@media (min-width: 900px) {
+  body.code-room-mode #codeRoomView {
+    overflow: hidden;
+  }
+}
+
+.cr-topbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+  flex: none;
+}
+
+.cr-topbar-left {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  min-width: 0;
+}
+
+.cr-title {
+  margin: 0;
+  font-family: var(--comic-display-font);
+  font-size: 17px;
+  font-weight: 500;
+  color: var(--comic-paper-ink);
+}
+
+.cr-card {
+  background: var(--comic-paper);
+  color: var(--comic-paper-ink);
+  border: 1.5px solid var(--comic-table-border);
+  border-radius: var(--comic-btn-radius);
+  padding: 10px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+}
+
+/* Slim single-line bars for Today's step & Files on laptop */
+.cr-slim-bar {
+  padding: 4px 10px;
+  gap: 6px;
+  flex: none;
+}
+
+.cr-slim-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  flex-wrap: nowrap;
+}
+
+@media (max-width: 719px) {
+  .cr-slim-row {
+    flex-wrap: wrap;
+  }
+}
+
+.cr-step-toggle {
+  flex: 1 1 0;
+  min-width: 0;
+  min-height: 44px;
+  padding: 6px 8px;
+  border-radius: var(--comic-btn-radius);
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--comic-paper-ink);
+  font-family: var(--read-font, var(--comic-body-font));
+  font-size: 15px;
+  line-height: 1.35;
+  text-align: left;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  cursor: pointer;
+}
+
+.cr-step-toggle:hover {
+  background: var(--comic-table-head-bg);
+}
+
+.cr-step-text {
+  margin: 0;
+  flex: 1 1 0;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--comic-paper-ink);
+}
+
+.cr-step-toggle[aria-expanded="true"] .cr-step-text {
+  white-space: normal;
+  overflow: visible;
+  overflow-wrap: anywhere;
+}
+
+.cr-card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 6px;
+  flex: none;
+}
+
+.cr-label {
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--comic-paper-muted);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  flex: none;
+}
+
+.cr-muted {
+  font-size: 14px;
+  color: var(--comic-paper-muted);
+  overflow-wrap: anywhere;
+}
+
+.cr-btn {
+  min-height: 44px;
+  min-width: 44px;
+  padding: 0 12px;
+  border-radius: var(--comic-btn-radius);
+  border: 1.5px solid var(--comic-btn-sec-border);
+  background: var(--comic-btn-sec-bg);
+  color: var(--comic-btn-sec-ink);
+  font-family: var(--read-font, var(--comic-body-font));
+  font-size: 14px;
+  font-weight: 700;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  white-space: nowrap;
+  cursor: pointer;
+  flex: none;
+}
+
+.cr-btn.primary,
+.cr-btn.active {
+  background: var(--comic-hot);
+  color: var(--comic-hot-ink);
+  border-color: var(--comic-hot);
+}
+
+.cr-btn:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.cr-input,
+.cr-select {
+  min-height: 44px;
+  padding: 8px 12px;
+  border-radius: var(--comic-btn-radius);
+  border: 1.5px solid var(--comic-table-border);
+  background: var(--comic-input-bg);
+  color: var(--comic-paper-ink);
+  font-family: var(--read-font, var(--comic-body-font));
+  font-size: 15px;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.cr-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  min-width: 0;
+}
+
+.cr-row-grow {
+  flex: 1 1 160px;
+}
+
+.cr-files-list {
+  display: flex;
+  flex: 1 1 0;
+  align-items: center;
+  flex-wrap: nowrap;
+  gap: 6px;
+  min-width: 0;
+  overflow-x: auto;
+  scrollbar-width: thin;
+}
+
+.cr-file-tab {
+  min-height: 44px;
+  min-width: 44px;
+  padding: 0 12px;
+  border-radius: var(--comic-btn-radius);
+  border: 1.5px solid var(--comic-table-border);
+  background: var(--comic-btn-sec-bg);
+  color: var(--comic-btn-sec-ink);
+  font-family: var(--comic-mono-font);
+  font-size: 14px;
+  font-weight: 600;
+  display: inline-flex;
+  align-items: center;
+  flex: none;
+  max-width: 240px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.cr-file-tab.active {
+  background: var(--comic-hot);
+  color: var(--comic-hot-ink);
+  border-color: var(--comic-hot);
+}
+
+/* Main workspace grid: stacked on phone/narrow; 2/3 code left, 1/3 result+hint right on wide */
+.cr-workspace {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 10px;
+  flex: 1 1 0;
+  min-height: 0;
+  min-width: 0;
+}
+
+@media (min-width: 900px) {
+  .cr-workspace {
+    grid-template-columns: minmax(0, 2fr) minmax(0, 1fr);
+    align-items: stretch;
+  }
+}
+
+.cr-col {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+  min-height: 0;
+}
+
+.cr-col-code {
+  height: 100%;
+}
+
+@media (min-width: 900px) {
+  .cr-col-side {
+    overflow-y: auto;
+    max-height: 100%;
+  }
+}
+
+#codeEditorCard {
+  flex: 1 1 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.cr-editor-tools {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.cr-editor-wrap {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  background: var(--code-bg, var(--comic-code-bg));
+  color: var(--code-ink, var(--comic-code-ink));
+  border: 1.5px solid var(--comic-table-border);
+  border-radius: var(--comic-btn-radius);
+  overflow: hidden;
+  flex: 1 1 0;
+  min-height: 300px;
+}
+
+.cr-gutter {
+  user-select: none;
+  padding: 10px 0;
+  background: var(--code-gutter-bg, var(--comic-table-head-bg));
+  color: var(--code-gutter-ink, var(--comic-paper-muted));
+  border-right: 1px solid var(--comic-table-border);
+  font-family: var(--comic-mono-font);
+  font-size: var(--cr-code-size, 17px);
+  line-height: 1.5;
+  letter-spacing: 0;
+  font-variant-ligatures: none;
+  text-align: right;
+  min-width: 48px;
+  overflow: hidden;
+}
+
+.cr-gutter-line {
+  display: block;
+  padding: 0 10px 0 10px;
+  height: 1.5em;
+}
+
+.cr-gutter-line.is-current,
+.cr-gutter-line.active-line {
+  background: var(--code-line-bg, var(--comic-table-head-bg));
+  color: var(--code-ink, var(--comic-code-ink));
+  font-weight: 700;
+}
+
+.cr-gutter-line.has-error {
+  box-shadow: inset 4px 0 0 var(--code-err-bar, var(--comic-c));
+}
+
+.cr-editor-stack {
+  position: relative;
+  min-width: 0;
+  min-height: 300px;
+  height: 100%;
+  background: var(--code-bg, var(--comic-code-bg));
+  overflow: hidden;
+}
+
+.cr-highlight,
+.cr-editor {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  padding: 10px 12px;
+  border: 0;
+  font-family: var(--comic-mono-font);
+  font-size: var(--cr-code-size, 17px);
+  line-height: 1.5;
+  letter-spacing: 0;
+  font-variant-ligatures: none;
+  tab-size: 4;
+  white-space: pre;
+  box-sizing: border-box;
+}
+
+.cr-highlight {
+  pointer-events: none;
+  overflow: hidden;
+  background: transparent;
+  color: var(--code-ink, var(--comic-code-ink));
+  z-index: 1;
+}
+
+.cr-hl-content {
+  min-width: 100%;
+  width: max-content;
+  padding-bottom: 48px;
+  padding-right: 48px;
+}
+
+.cr-hl-line {
+  display: block;
+  min-height: 1.5em;
+  height: 1.5em;
+  margin: 0 -12px;
+  padding: 0 12px;
+}
+
+.cr-hl-line.is-current {
+  background: var(--code-line-bg, var(--comic-table-head-bg));
+}
+
+.cr-tok-kw {
+  color: var(--code-kw, var(--comic-hot));
+  font-weight: 700;
+  font-style: normal;
+}
+
+.cr-tok-def {
+  color: var(--code-def, var(--comic-code-ink));
+  font-style: normal;
+}
+
+.cr-tok-builtin {
+  color: var(--code-builtin, var(--comic-code-ink));
+  font-style: normal;
+}
+
+.cr-tok-str {
+  color: var(--code-str, var(--comic-code-ink));
+  font-style: normal;
+}
+
+.cr-tok-num {
+  color: var(--code-num, var(--comic-code-ink));
+  font-style: normal;
+}
+
+.cr-tok-comment {
+  color: var(--code-comment, var(--comic-paper-muted));
+  font-style: normal;
+}
+
+.cr-tok-bracket {
+  background: var(--code-bracket-bg, var(--comic-table-head-bg));
+  box-shadow: inset 0 0 0 1px var(--code-kw, var(--comic-edge));
+  border-radius: 3px;
+}
+
+.cr-editor {
+  resize: none;
+  background: transparent;
+  color: transparent;
+  -webkit-text-fill-color: transparent;
+  caret-color: var(--code-ink, var(--comic-code-ink));
+  overflow: auto;
+  z-index: 2;
+}
+
+.cr-editor::selection {
+  background: var(--code-sel-bg, var(--read-hl-bg));
+  color: transparent;
+  -webkit-text-fill-color: transparent;
+}
+
+.cr-editor:focus {
+  outline: none;
+}
+
+.cr-big-result-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 10px;
+  border-radius: var(--comic-btn-radius);
+  background: var(--comic-table-head-bg);
+  border: 1px solid var(--comic-table-border);
+  color: var(--comic-paper-ink);
+  font-size: 14px;
+  font-weight: 700;
+  flex: none;
+}
+
+.cr-big-result-text {
+  flex: 1 1 0;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* Big code mode: only code box, Run/Test/Stop, and last result line stay */
+body.code-room-big #codeRoomView {
+  overflow: hidden;
+}
+
+body.code-room-big .cr-topbar,
+body.code-room-big #codeStepCard,
+body.code-room-big #codeFilesCard,
+body.code-room-big #codeDoneBox,
+body.code-room-big .cr-col-side,
+body.code-room-big #codeStdinRow {
+  display: none !important;
+}
+
+body.code-room-big .cr-workspace {
+  grid-template-columns: 1fr;
+}
+
+.cr-result-summary {
+  font-size: calc(17px * var(--read-scale, 1));
+  font-weight: 700;
+  color: var(--comic-paper-ink);
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.cr-result-pre {
+  margin: 8px 0 0;
+  padding: 10px 12px;
+  border-radius: var(--comic-btn-radius);
+  background: var(--comic-code-bg);
+  color: var(--comic-code-ink);
+  border: 1px solid var(--comic-table-border);
+  font-family: var(--comic-mono-font);
+  font-size: 14px;
+  line-height: 1.45;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  max-height: 260px;
+  overflow-y: auto;
+}
+
+.cr-details summary {
+  min-height: 44px;
+  display: inline-flex;
+  align-items: center;
+  padding: 0 12px;
+  border-radius: var(--comic-btn-radius);
+  border: 1.5px solid var(--comic-btn-sec-border);
+  background: var(--comic-btn-sec-bg);
+  color: var(--comic-btn-sec-ink);
+  font-weight: 700;
+  font-size: 14px;
+  cursor: pointer;
+}
+
+.cr-hint-body {
+  font-size: calc(15px * var(--read-scale, 1));
+  line-height: var(--read-leading, 1.5);
+  color: var(--comic-paper-ink);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  min-height: 44px;
+}
+
+.cr-alert {
+  padding: 10px 12px;
+  border-radius: var(--comic-btn-radius);
+  border: 1.5px solid var(--comic-c);
+  background: var(--comic-table-head-bg);
+  color: var(--comic-paper-ink);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.cr-status-line {
+  font-size: 13px;
+  color: var(--comic-paper-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 240px;
+}
+
+body.calm #codeRoomView *,
+body.calm #codeRoomView *::before,
+body.calm #codeRoomView *::after {
+  animation: none !important;
+  transition: none !important;
+}
+
+@media (max-width: 680px) {
+  body.code-room-mode #codeRoomView {
+    padding: 8px 10px 16px;
+    gap: 8px;
+  }
+  .cr-card {
+    padding: 8px 10px;
+  }
+  .cr-status-line {
+    max-width: 100%;
+  }
+}
+
+/* Narrow: normal page flow, nothing may shrink or overlap */
+@media (max-width: 899px) {
+  .code-room-view .cr-workspace { display: flex; flex-direction: column; flex: none; }
+  .code-room-view :is(.cr-col, #codeEditorCard) { flex: none; height: auto; }
+  .code-room-view .cr-editor-wrap { flex: none; height: max(300px, 50dvh); }
+  body.code-room-big .cr-editor-wrap { height: max(300px, 68dvh); }
+}
+@media (max-width: 719px) {
+  .code-room-view .cr-files-list { flex: 1 0 100%; order: 2; }
+}
