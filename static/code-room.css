@@ -44,6 +44,10 @@
   display: none;
 }
 
+.code-room-view [hidden] {
+  display: none !important;
+}
+
 body.code-room-mode #layout {
   flex-direction: column !important;
   background-color: var(--comic-ink);

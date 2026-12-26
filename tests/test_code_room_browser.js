@@ -247,6 +247,36 @@ async function checkRoomRules(width, height) {
     );
     await waitFor(() => (document.getElementById("codeOpenFileLabel")?.textContent || "") === "delay.py", "delay.py opened");
 
+    // 2b. Verify hidden rows (Pick note, Folder, New file, Conflict, Done) are genuinely display:none on start and open via buttons
+    const hiddenInit = await evalFn(() => {
+      const ids = ["codeNotePickerRow", "codeFolderRow", "codeNewFileRow", "codeConflictBox", "codeDoneBox"];
+      return Object.fromEntries(ids.map((id) => {
+        const el = document.getElementById(id);
+        const r = el.getBoundingClientRect();
+        return [id, { display: getComputedStyle(el).display, w: r.width, h: r.height }];
+      }));
+    });
+    for (const [id, info] of Object.entries(hiddenInit)) {
+      assert.equal(info.display, "none", `${id} must have display:none initially`);
+      assert.equal(info.h, 0, `${id} must have 0 height initially`);
+    }
+    for (const [btnSel, rowId] of [
+      ["#btnCodeChangeNote", "codeNotePickerRow"],
+      ["#btnCodeChangeFolder", "codeFolderRow"],
+      ["#btnCodeNewFile", "codeNewFileRow"],
+    ]) {
+      await clickSel(btnSel, `Open ${rowId}`);
+      const opened = await evalFn((id) => {
+        const el = document.getElementById(id);
+        return { display: getComputedStyle(el).display, h: el.getBoundingClientRect().height };
+      }, rowId);
+      assert.notEqual(opened.display, "none", `${rowId} must open when ${btnSel} clicked`);
+      assert.ok(opened.h > 20, `${rowId} must have visible height when opened`);
+      await clickSel(btnSel, `Close ${rowId}`);
+      const closed = await evalFn((id) => getComputedStyle(document.getElementById(id)).display, rowId);
+      assert.equal(closed, "none", `${rowId} must hide again when ${btnSel} clicked`);
+    }
+
     // Verify default AI picked the one with MOST usage left (gemini has 15% used = 85% left!)
     await waitFor(() => document.getElementById("codeAiSelect")?.value === "gemini", "default AI is gemini (most usage left)");
 
