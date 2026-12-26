@@ -2261,3 +2261,33 @@ body.focus-mode *::after {
 #searchCheck label { display:block; margin-bottom:12px; }
 #searchQuery { width:100%; padding:10px; color:white; background:#24283b; }
 #searchCheck button { min-height:44px; padding:0 12px; color:white; background:#383d62; }
+
+@media (min-width:700px) {
+  .comic-stage { overflow-anchor:none; }
+  .comic-grid .comic-panel[data-seat="host"] { position:sticky; bottom:0; z-index:4; }
+  #comicGrid[data-fit] .comic-bubble:has(.web-sources) {
+    display:grid; grid-template-columns:minmax(0,1fr) auto; align-items:center; column-gap:4px;
+  }
+  #comicGrid[data-fit] .comic-say { grid-column:1/-1; }
+  #comicGrid[data-fit] .web-sources { flex-wrap:nowrap; gap:3px; min-width:0; white-space:nowrap; }
+  #comicGrid[data-fit] .web-sources a { display:block; line-height:44px; overflow:hidden; text-overflow:ellipsis; text-align:center; min-width:16px; }
+  #comicGrid[data-fit] .web-sources span { margin-left:auto; }
+  #comicGrid[data-fit] .comic-bubble-actions { margin:0; }
+  #comicGrid[data-fit] .comic-bubble button { padding:3px 8px; white-space:nowrap; min-height:44px; }
+  #comicGrid:is([data-fit="compact"],[data-fit="tight"]) { gap:5px; }
+  #comicGrid[data-fit]:not([data-fit="line"]) .comic-panel { min-height:0; padding-block:6px; gap:3px; }
+  #comicGrid[data-fit]:not([data-fit="line"]) .comic-panel-body { gap:8px; }
+  #comicGrid[data-fit]:not([data-fit="line"]) .comic-bubble { padding:9px 12px; margin-bottom:0; }
+  #comicGrid[data-fit]:not([data-fit="line"]) .comic-orb-img { width:90px; height:90px; }
+  #comicGrid[data-fit="compact"] .comic-panel[data-seat="host"] { min-height:210px; }
+  #comicGrid[data-fit="tight"] .comic-panel[data-seat="host"] { min-height:150px; }
+  #comicGrid[data-fit="tight"] .comic-orb-img { width:72px; height:72px; }
+  #comicGrid[data-fit="tight"] .comic-panel { padding-block:2px; gap:1px; }
+  #comicGrid[data-fit="tight"] .comic-bubble { padding:6px 10px; }
+  #comicGrid[data-fit="tight"] .comic-panel[data-seat="host"] .comic-avatar-wrap { width:180px; }
+  #comicGrid[data-fit="tight"] .comic-host-img { width:180px; right:12px; }
+  #comicGrid[data-fit="tight"] .comic-host-swap { top:2px; }
+}
+@media (min-width:700px) and (max-width:720px) {
+  #comicGrid[data-fit].paired { grid-template-columns:repeat(2,minmax(0,1fr)); }
+}

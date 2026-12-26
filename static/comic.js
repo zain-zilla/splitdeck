@@ -1058,6 +1058,66 @@
       state.activeBigAgent = bigAgent;
     }
 
+    let fitFrame = 0;
+    function scheduleFit() {
+      if (fitFrame) return;
+      fitFrame = requestAnimationFrame(() => {
+        fitFrame = 0;
+        const grid = $("comicGrid"), stage = grid.parentElement;
+        if (!stage.clientHeight) return;
+        const seats = Object.values(state.panelNodesBySeat);
+        const wide = innerWidth >= 700 && innerHeight >= 700;
+        const overflow = () => stage.scrollHeight > stage.clientHeight + 1;
+        grid.removeAttribute("data-fit");
+        for (const ref of seats) {
+          if (ref.shortened) setSayContent(ref.say, ref.preview);
+          ref.shortened = false;
+          if (ref.readAll) ref.readAll.hidden = !(ref.preview.truncated || ref.panel.details);
+          const row = ref.bubble.querySelector(".web-sources");
+          if (!row) continue;
+          const button = row.querySelector("button");
+          if (button) {
+            button.textContent = wide ? "Files" : "Use with my files";
+            button.title = "Use with my files";
+            button.setAttribute("aria-label", button.title);
+          }
+          row.querySelectorAll("a").forEach(a => a.textContent = a.title);
+        }
+        if (!wide) return;
+        grid.dataset.fit = "line";
+        if (overflow()) grid.dataset.fit = "compact";
+        if (overflow()) grid.dataset.fit = "tight";
+        for (const {bubble} of seats) {
+          const row = bubble.querySelector(".web-sources");
+          if (!row) continue;
+          const links = [...row.querySelectorAll("a")];
+          if (row.scrollWidth > row.clientWidth || links.some(a => a.scrollWidth > a.clientWidth))
+            links.forEach((link, i) => link.textContent = String(i+1));
+        }
+        // Measure actual line boxes with the user's font and tracking.
+        for (let lines = 8; lines >= 3 && overflow(); lines--) {
+          for (const ref of seats) {
+            const {say, panel, readAll, preview} = ref;
+            if (!readAll || hasWarning(panel.fullText) || panel.kind === "error") continue;
+            const limit = parseFloat(getComputedStyle(say).lineHeight) * lines + 1;
+            if (say.offsetHeight <= limit) continue;
+            const words = preview.preview.split(/\s+/);
+            let lo = 1, hi = words.length;
+            const show = n => say.textContent = words.slice(0,n).join(" ").replace(/…$/, "") + "…";
+            while (lo < hi) {
+              const mid = Math.ceil((lo + hi)/2);
+              show(mid);
+              if (say.offsetHeight <= limit) lo = mid;
+              else hi = mid - 1;
+            }
+            show(lo);
+            ref.shortened = true;
+            readAll.hidden = false;
+          }
+        }
+      });
+    }
+
     function renderComicPage() {
       const grid = $("comicGrid");
       if (!grid) return;
@@ -1096,7 +1156,13 @@
           delete nodes[seat];
         }
       }
+      if (state.roundKey !== key) grid.parentElement.scrollTop = 0;
       state.roundKey = key;
+      if (!state.fitObserver) {
+        state.fitObserver = new ResizeObserver(scheduleFit);
+        state.fitObserver.observe(grid.parentElement);
+        document.fonts.ready.then(scheduleFit);
+      }
       applyBigGridClass(grid, bigAgent);
       panels.forEach((panel, index) => {
         let refs = nodes[panel.seat];
@@ -1110,6 +1176,7 @@
         updatePanel(refs, panel, index, panel.seat === bigAgent);
       });
       grid.classList.toggle("paired", Boolean(nodes.claude && nodes.gemini));
+      scheduleFit();
 
       if (state.readerOpen && !state.coach.active && !state.coach.openedFromList) {
         renderReaderContent(readerEntries(panels));
@@ -1733,6 +1800,7 @@
     // Live streaming hooks (called from app.js regardless of Comic/List mode!)
     // -------------------------------------------------------------------------
     function startLiveTurn(target) {
+      $("comicGrid").parentElement.scrollTop = 0;
       state.liveTurn = createEmptyLiveTurn();
       state.liveTurn.active = true;
       state.liveTurn.target = target;

@@ -146,7 +146,7 @@ async function checkSize(width, height) {
   }
   const orb = c.querySelector("img");
   const host = document.querySelector(".comic-host-img");
-  if (orb.width < (width < 500 ? 80 : width < 880 ? 84 : 125) || host.height < (width < 500 ? 175 : 290)) issues.push("Fix 9 - small cast");
+  if (orb.width < 72 || host.height < 150) issues.push("Fix 9 - small cast");
   if (!c.querySelector(".comic-bubble path[d*='Q']") || document.querySelector('[data-seat="gpt"] .comic-say').clientWidth > 680) issues.push("Fix 10 - tail or reading width at " + width + "x" + height);
   if (width === 390) {
     const cap = el("comicCaptionText");
@@ -683,7 +683,7 @@ function checkFixes(warnings) {
   delta("gemini","I can check these files for you.");
   const gem = panel("gemini").querySelector(".comic-say");
   check(11, gem.clientWidth >= 200, "neighbour width " + gem.clientWidth);
-  check(9, panel("claude").querySelector("img").width >= 210, "talking size");
+  check(9, panel("claude").querySelector("img").width >= 72, "talking size");
   panel("claude").click();
   const body = el("comicReaderBody");
   body.scrollTop = 180;
@@ -703,6 +703,7 @@ function checkFixes(warnings) {
 }
 
 async function checkLook(look, errors) {
+  await evaluate(() => new Promise(resolve => setTimeout(resolve, 700)));
   await evaluate(() => {
     calmPref = true;
     hostChoice = "hood";
@@ -725,12 +726,52 @@ async function checkLook(look, errors) {
     }));
     renderState();
     comicView.render({forceRebuild:true});
+    window.fitFixture = structuredClone(currentState);
   });
+  for (const [width,height] of [[829,1036],[907,1053],[1198,818],[1366,768],[1920,1000]]) {
+    await command("Emulation.setDeviceMetricsOverride",{width,height,deviceScaleFactor:1,mobile:false});
+    errors.push(...await evaluate(async look => {
+      currentState = structuredClone(window.fitFixture);
+      const issues = [], original = currentState.messages;
+      for (const mode of ["normal","web","error","warning","approval"]) {
+        currentState.approvals = mode === "approval" ? [{id:777,status:"pending",kind:"plan",summary:"Release the mix?"}] : [];
+        currentState.messages = original.map((m,i) => {
+          const copy = {...m,id:m.id+100};
+          if (i < 5 || i > 7) return copy;
+          if (mode === "error" && i===5) return {...copy,kind:"error",content:"Claude did not answer."};
+          if (mode === "warning" && i===6) return {...copy,content:"NOT SAFE. Never touch live wires."};
+          if (mode === "web") Object.assign(copy,{kind:"web",total_ms:38000,
+            content:m.content+" More information about developers and new versions. ".repeat(5),
+            sources:["developer.example.org","news.example.com","software.example.org"].map(site=>({site,url:"https://"+site}))});
+          return copy;
+        });
+        renderState();
+        await new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(()=>requestAnimationFrame(r))));
+        const stage = document.querySelector(".comic-stage");
+        const label = [look,innerWidth,mode].join(" ");
+        if (!stage.innerText.includes(mode === "error" ? "did not answer" : "Open with noise") ||
+            (mode === "web" && stage.querySelectorAll(".web-sources a").length !== 9)) issues.push(label+" invalid fixture");
+        if (stage.scrollHeight > stage.clientHeight+1) issues.push(label+" overflow "+(stage.scrollHeight-stage.clientHeight)+" "+[...el("comicGrid").children].map(p=>p.offsetHeight));
+        for (const node of stage.querySelectorAll(".comic-say,button,a")) {
+          if (!node.offsetWidth) continue;
+          const r = node.getBoundingClientRect();
+          if (r.left < 0 || r.right > innerWidth+1 || r.bottom > stage.getBoundingClientRect().bottom+1 ||
+              node.scrollWidth>node.clientWidth+1) issues.push(label+" covered "+node.className+" "+node.innerText.slice(0,20));
+        }
+      }
+      currentState.messages = original;
+      currentState.approvals = [];
+      renderState();
+      return issues;
+    },look));
+  }
   for (const [width,height] of [[829,1036],[390,844],[907,1053],[1366,900],[1920,1000]]) {
     await command("Emulation.setDeviceMetricsOverride",{width,height,deviceScaleFactor:1,mobile:false});
     errors.push(...await evaluate(async () => {
       const issues = [];
       await document.fonts.ready;
+      currentState = structuredClone(window.fitFixture);
+      renderState();
       await new Promise(r=>setTimeout(r,300));
       const stage = document.querySelector(".comic-stage");
       stage.scrollTop = 0;

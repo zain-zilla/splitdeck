@@ -242,12 +242,18 @@
       link.href = url;
       link.target = "_blank";
       link.rel = "noopener noreferrer";
+      link.title = site;
+      link.setAttribute("aria-label", site);
       link.textContent = site;
       link.onclick = e => e.stopPropagation();
       row.append(link);
     }
     if (!row.childElementCount) row.append("No sources given");
-    if (ms != null) row.append(" · " + (ms / 1000).toFixed(1) + "s");
+    if (ms != null) {
+      const time = document.createElement("span");
+      time.textContent = (ms / 1000).toFixed(1) + "s";
+      row.append(time);
+    }
     if (sources.length && id) {
       const button = document.createElement("button");
       button.type = "button";
