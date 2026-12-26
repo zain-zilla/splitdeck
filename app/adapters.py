@@ -5,6 +5,7 @@ from contextvars import ContextVar
 from app.win_job import TurnTree, reap_process_tree
 import inspect
 import json
+import re
 import os
 import shutil
 import subprocess
@@ -569,6 +570,29 @@ def parse_codex_jsonl(raw_stdout: str, fallback_session_id: str = "") -> tuple[s
     return text, thread_id, usage
 
 
+def codex_failure(stdout: str, stderr: str) -> str:
+    """Only consider diagnostics, never a successful item or the user's prompt."""
+    lines = []
+    for line in (stderr + "\n" + stdout).splitlines():
+        line = line.strip()
+        if line.startswith("{"):
+            try:
+                event = json.loads(line)
+            except ValueError:
+                continue
+            if event.get("type") not in ("error", "turn.failed", "response.failed") and not event.get("error"):
+                continue
+            error = event.get("error") or event
+            line = str(error.get("message") or error) if isinstance(error, dict) else str(error)
+        if line and not line.upper().startswith("WARNING"):
+            lines.append(line)
+    for pattern in (r"usage.limit|rate.limit|quota|out of credits|429", r"login|sign in|logged in|authentication|401", r"network|connect|timeout|dns"):
+        for line in reversed(lines):
+            if re.search(pattern, line, re.I):
+                return line[:2000]
+    return lines[-1][:2000] if lines else "No error message returned"
+
+
 def is_codex_auth_error(text: str) -> bool:
     low = (text or "").lower()
     return any(marker in low for marker in CODEX_AUTH_ERROR_MARKERS)
@@ -691,8 +715,8 @@ class CodexAdapter:
             )
 
         ms = int((time.perf_counter() - started) * 1000)
-        combined_err = (proc.stderr or proc.stdout or "").strip()
         if proc.returncode != 0:
+            combined_err = codex_failure(proc.stdout or "", proc.stderr or "")
             if is_codex_auth_error(combined_err):
                 return AdapterResult(
                     ok=False,
@@ -706,7 +730,7 @@ class CodexAdapter:
                 text=proc.stdout.strip(),
                 model=model or "gpt-default",
                 duration_ms=ms,
-                error=f"codex exit {proc.returncode}: {combined_err[:400]}",
+                error=f"codex exit {proc.returncode}: {combined_err}",
             )
 
         text, new_thread_id, usage = parse_codex_jsonl(proc.stdout, fallback_session_id=session_id)

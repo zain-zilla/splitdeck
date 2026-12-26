@@ -1685,14 +1685,15 @@ function createMessageElement(m) {
   const body = document.createElement("div");
   body.className = "msg-body";
   renderSafeBody(body, shownText, false);
+  SplitDeckFormat.appendDetails(body, m.details);
 
   article.appendChild(head);
   article.appendChild(body);
 
   if (m.kind === "error") {
     const errMatch = String(m.content || "").match(/^(CLAUDE|GEMINI|GPT)\s+did not answer/i);
-    if (errMatch) {
-      const failedAg = errMatch[1].toLowerCase();
+    if (m.error_agent || errMatch) {
+      const failedAg = m.error_agent || errMatch[1].toLowerCase();
       const pref = getAgentModelPref(failedAg);
       if (pref.model !== "auto" || pref.strength !== "auto") {
         const actions = document.createElement("div");

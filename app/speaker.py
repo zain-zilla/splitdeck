@@ -5,7 +5,7 @@ from typing import Any, Callable
 
 from app.db import Database
 from app.protocol import DEFAULT_SPEAKER, VALID_AGENTS
-from app.usage import is_claude_limit_exhausted, is_rate_limit_error
+from app.usage import is_claude_limit_exhausted, is_rate_limit_error, chat_failure
 
 CLAUDE_LIMIT_FALLBACK_PREFIX = "Claude's limit is out — Gemini summarised instead.\n\n"
 
@@ -65,7 +65,7 @@ def build_speaker_prompt(
             prefix = "[FAKE GPT] " if r.get("is_fake") else ""
             lines.append(f"--- {agent} ({prefix}replied) ---\n{(r.get('text') or '').strip()}")
         else:
-            err = (r.get("error") or "no response").strip()
+            err = chat_failure(agent.lower(), r.get("error") or "")
             lines.append(f"--- {agent} (DID NOT ANSWER) ---\nReason: {err}")
 
     joined = "\n\n".join(lines) if lines else "(No replies recorded.)"

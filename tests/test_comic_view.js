@@ -540,6 +540,18 @@ function checkFixes() {
   const spoken = [];
   try {
     speakText = text => spoken.push(text);
+    const failure = "GPT is out of usage. Back at 10:49.";
+    show({...msg("system", "error", failure), error_agent: "gpt", details: "codex exit 1"});
+    const failed = panel("gpt");
+    check("limit", failed.innerText.includes(failure) && !failed.innerText.includes("codex exit"), "plain failure");
+    failed.querySelector("[data-comic-play]").click();
+    check("limit", spoken.pop() === failure, "only plain text spoken");
+    failed.querySelector("[data-read-all]").click();
+    check("limit", el("comicReaderBody").innerText.includes("codex exit 1"), "technical details on demand");
+    comicView.closeReader();
+    focusController.enter();
+    check("limit", el("focusBody").innerText.includes(failure) && !el("focusBody").innerText.includes("codex exit"), "Focus");
+    focusController.leave();
     for (const warning of [
       "Get emergency help right away for chest pain.",
       "You could lose your money.",

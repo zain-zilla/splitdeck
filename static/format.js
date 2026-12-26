@@ -224,7 +224,17 @@
     return parts.join("");
   }
 
+  function appendDetails(container, text) {
+    if (!text) return;
+    const details = document.createElement("details");
+    const title = document.createElement("summary");
+    title.textContent = "Details";
+    details.append(title, document.createTextNode(text));
+    container.append(details);
+  }
+
   const api = {
+    appendDetails,
     renderFormattedText: renderFormattedText,
     stripMissingPrefix: stripMissingPrefix,
   };

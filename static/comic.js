@@ -271,7 +271,7 @@
       } else if (m.kind === "gate_verdict") {
         current.gateVerdict = m;
       } else if (m.kind === "error") {
-        const failedAg = FIXED_AI_ORDER.includes(m.sender) ? m.sender : detectErrorAgent(m.content);
+        const failedAg = m.error_agent || (FIXED_AI_ORDER.includes(m.sender) ? m.sender : detectErrorAgent(m.content));
         if (failedAg && FIXED_AI_ORDER.includes(failedAg)) {
           current.errors[failedAg] = m;
           current.replies.push({ ...m, sender: failedAg });
@@ -386,6 +386,7 @@
           messageId: typeof msg.id === "number" ? msg.id : null,
           title: phase ? SEAT_NAMES[seat] + " · " + phase : SEAT_NAMES[seat],
           kind,
+          details: msg.details,
           fullText: cleanChatText(kind, msg.content, Boolean(msg.streaming)),
           model: msg.model || "",
           strength: msg.strength || "",
@@ -431,7 +432,7 @@
     panels.push({
       seat: "host", title: summary ? "Host summary" : "Host", kind,
       messageId: typeof summary?.id === "number" ? summary.id : null,
-      summary: summary?.content, verdict,
+      summary: summary?.content, verdict, details: round.speakerError?.details,
       fullText: parts.join("\n\n"), model: summary?.model || "", strength: summary?.strength || "",
       solo: !seats.length,
       thinking: Boolean(round.speakerThinking && parts.length === 1),
@@ -907,14 +908,14 @@
       const ai = panel.seat !== "host";
       const showWhereWasI = !ai && isLastMessageOlderThan3Hours(ctx.getState()?.messages);
       const controls = JSON.stringify([
-        Boolean(refs.preview.hidden), panel.title, panel.kind, panel.streaming, panel.thinking, panel.isFake,
+        Boolean(refs.preview.hidden), Boolean(panel.details), panel.title, panel.kind, panel.streaming, panel.thinking, panel.isFake,
         panel.entries?.length, Boolean(panel.fullText), panel.needsSummariseButton,
         panel.needsSummariseButton && ctx.isBusy(), showWhereWasI,
         ai && ctx.getSeatTagMeta(panel.seat, panel), ai && ctx.getUsagePercent(panel.seat),
         ai && panel.kind === "error" && ctx.hasModelOverride(panel.seat),
       ]);
       if (refs.controls === controls) {
-        if (refs.readAll && refs.readAll.hidden === refs.preview.truncated) refs.readAll.hidden = !refs.preview.truncated;
+        if (refs.readAll && refs.readAll.hidden === Boolean(refs.preview.truncated || panel.details)) refs.readAll.hidden = !(refs.preview.truncated || panel.details);
         return;
       }
       refs.controls = controls;
@@ -928,12 +929,14 @@
         btnAll.className = "comic-btn";
         btnAll.dataset.readAll = panel.seat;
         refs.readAll = btnAll;
-        btnAll.hidden = !refs.preview.truncated;
+        btnAll.hidden = !(refs.preview.truncated || panel.details);
         if (refs.preview.hidden) btnAll.style.whiteSpace = "normal";
-        btnAll.textContent = refs.preview.hidden ? "Important warning inside. Read all" : "Read all";
+        btnAll.textContent = panel.details ? "Details" : refs.preview.hidden ? "Important warning inside. Read all" : "Read all";
         btnAll.onclick = (ev) => {
           ev.stopPropagation();
           openReader(refs.index, article);
+          const detail = $("comicReaderBody").querySelector("details");
+          if (detail) detail.open = true;
         };
         actions.appendChild(btnAll);
       }
@@ -1437,7 +1440,7 @@
       state.readerIndex = state.readerSeatIndex;
       state.readerNavigation = navigation;
       state.readerEntries = panels;
-      if (!same || previous.fullText !== panel.fullText || previous.streaming !== panel.streaming) {
+      if (!same || previous.fullText !== panel.fullText || previous.details !== panel.details || previous.streaming !== panel.streaming) {
         if (same && previous.streaming && panel.streaming && panel.fullText.startsWith(previous.fullText)) {
           const added = panel.fullText.slice(previous.fullText.length);
           if (bodyEl.lastChild?.nodeType === Node.TEXT_NODE) bodyEl.lastChild.appendData(added);
@@ -1445,6 +1448,7 @@
         } else {
           const top = same ? bodyEl.scrollTop : 0;
           ctx.renderSafeBody(bodyEl, panel.fullText, panel.streaming);
+          SplitDeckFormat.appendDetails(bodyEl, panel.details);
           bodyEl.scrollTop = top;
         }
       }

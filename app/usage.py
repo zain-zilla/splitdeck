@@ -125,6 +125,7 @@ def format_quota_window(
         "status": "ok",
         "percent_left": pct,
         "reset_at_local": reset_local,
+        "reset_epoch": reset_epoch,
         "display": f"{pct}% left",
     }
 
@@ -423,6 +424,30 @@ def is_claude_limit_exhausted(
 
 def is_rate_limit_error(error_text: str) -> bool:
     return bool(RATE_LIMIT_ERROR_RE.search(error_text or ""))
+
+
+def exhausted_until(limits: dict[str, Any]) -> float:
+    return max((w.get("reset_epoch") or 0 for w in limits.get("windows", [])
+                if w.get("percent_left") == 0 and w.get("status") == "ok"), default=0)
+
+
+def chat_failure(agent: str, error: str, reset: float = 0) -> str:
+    name = "GPT" if agent == "gpt" else agent.title()
+    if reset or is_rate_limit_error(error):
+        clock = datetime.fromtimestamp(reset).strftime("%H:%M") if reset else ""
+        if not clock:
+            match = re.search(r"(?:reset|try again|back)[^:\n]{0,40}?\b(\d{1,2}:\d{2}(?:\s?[ap]m)?)", error, re.I)
+            if match:
+                clock = match[1]
+        return f"{name} is out of usage." + (f" Back at {clock}." if clock else "")
+    if re.search(r"login|sign in|logged in|authentication|401|not connected", error, re.I):
+        return f"Please sign in to {name}."
+    if re.search(r"network|connect|timeout|timed out|dns", error, re.I):
+        return f"Could not reach {name}. Check your connection."
+    model = re.search(r"model ['\"]([\w.-]+)['\"] is not available", error, re.I)
+    if model:
+        return f"{name} cannot use {model[1]} on this plan."
+    return f"{agent.upper()} did not answer."
 
 
 class UsageProvider(Protocol):

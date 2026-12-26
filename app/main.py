@@ -9,6 +9,7 @@ import os
 import queue
 import threading
 import time
+import re
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
 from typing import Any, Callable, Literal
@@ -59,7 +60,7 @@ from app.runners import (
     diff_folder_manifests_detailed,
 )
 from app.speaker import needs_gate_warning, needs_warning, preserve_warning, run_speaker_summary, warnings_in
-from app.usage import CliUsageProvider, UsageProvider, parse_claude_rate_limit_event
+from app.usage import CliUsageProvider, UsageProvider, parse_claude_rate_limit_event, exhausted_until, chat_failure
 from app.voice import (
     AlignmentPrefixStripper,
     COACH_DEFAULT_STYLE,
@@ -186,6 +187,28 @@ def create_app(
     effective_gpt_mode = get_gpt_mode(gpt_mode)
     agent_runner: AgentRunner = runner or CliAgentRunner(gpt_mode=effective_gpt_mode)
     quota_provider: UsageProvider = usage_provider or CliUsageProvider()
+    # Chat never waits on a quota CLI. Reuse only known, unexpired zero windows.
+    blocked_until: dict[str, float] = {}
+
+    def quota_error(agent: str) -> str:
+        reset = blocked_until.get(agent, 0)
+        if agent == "claude":
+            reset = exhausted_until(parse_claude_rate_limit_event(store.get_provider_limit(agent)))
+        return chat_failure(agent, "", reset) if reset > time.time() else ""
+
+    def public_message(msg):
+        if not msg or msg["kind"] not in ("error", "speaker_error"):
+            return msg
+        match = re.match(r"(?:(CLAUDE|GEMINI|GPT) did not answer[^:]*|Speaker summary \((\w+)\) failed):\s*(.*)", msg["content"], re.S | re.I)
+        if not match:
+            return msg
+        agent = (match[1] or match[2]).lower()
+        reason = match[3]
+        if reason.startswith(("GPT is out of usage.", "Gemini is out of usage.", "Claude is out of usage.")):
+            return {**msg, "error_agent": agent, "content": reason}
+        detail = "" if contains_secret_material(reason) else reason[:2000]
+        return {**msg, "error_agent": agent, "content": chat_failure(agent, reason), "details": detail}
+
     catalog_cache: ModelCatalogCache = model_catalog or ModelCatalogCache(
         gpt_mode=effective_gpt_mode,
         auto_fetch=(runner is None),
@@ -310,6 +333,8 @@ def create_app(
         phase: str,
         effort: str = "",
     ) -> RunResult:
+        if reason := quota_error(agent):
+            return RunResult(ok=False, text="", model=model, error=reason)
         guard_err = check_adapter_guards(
             prompt=prompt,
             work_dir=proj["folder"],
@@ -386,6 +411,8 @@ def create_app(
         if cancel_event.is_set():
             return {"ok": False, "stopped": True, "text": "", "error": "Stopped."}
 
+        if reason := quota_error(agent):
+            return {"ok": False, "stopped": False, "text": "", "error": reason}
         guard_err = check_adapter_guards(
             prompt=prompt,
             work_dir=proj["folder"],
@@ -492,6 +519,8 @@ def create_app(
     ) -> dict[str, Any]:
         pid = proj["id"]
         state = store.get_agent_state(pid, agent)
+        if phase == "speaker_summary" and (reason := quota_error(agent)):
+            return {"ok": False, "error": reason, "message": None}
         use_pool_summary = (
             phase == "speaker_summary"
             and persistent_pool is not None
@@ -697,6 +726,9 @@ def create_app(
         Uses the kept-open ChatSessionPool when `use_tools=False` and available; falls back cleanly to one-shot.
         """
         pid = proj["id"]
+        if reason := quota_error(agent):
+            msg = store.add_message(pid, "system", f"{agent.upper()} did not answer (chat): {reason}", kind="error")
+            return {"ok": False, "agent": agent, "message": msg, "text": "", "error": reason, "is_fake": False}
         all_msgs = store.get_messages(pid)
         if max_msg_id is not None:
             all_msgs = [m for m in all_msgs if m["id"] <= max_msg_id]
@@ -1376,6 +1408,7 @@ def create_app(
         claude_limits = parse_claude_rate_limit_event(claude_saved)
         gemini_limits = quota_provider.get_gemini_limits()
         gpt_limits = quota_provider.get_gpt_limits()
+        blocked_until.update(gemini=exhausted_until(gemini_limits), gpt=exhausted_until(gpt_limits))
 
         return {
             "gpt_mode": effective_gpt_mode,
@@ -1472,7 +1505,7 @@ def create_app(
         if get_active_round(project_id) is not None or persistent_pool is None:
             return {"ok": True, "warmed": False}
         chosen = (proj.get("last_chat_target") or DEFAULT_CHAT_TARGET).strip().lower()
-        if chosen not in VALID_AGENTS:
+        if chosen not in VALID_AGENTS or quota_error(chosen):
             return {"ok": True, "warmed": False}
         model, effort = resolve_model_and_effort(
             chosen,
@@ -1722,7 +1755,7 @@ def create_app(
         proj = require_project(project_id)
         return {
             "project": public_project(proj),
-            "messages": store.get_messages(project_id),
+            "messages": [public_message(m) for m in store.get_messages(project_id)],
             "missing_cards": store.list_missing_cards(project_id),
             "approvals": store.list_approvals(project_id),
             "stats": store.get_stats(project_id),
@@ -1954,7 +1987,7 @@ def create_app(
                             "type": "agent_reply",
                             "agent": ag_name,
                             "ok": res["ok"],
-                            "message": res["message"],
+                            "message": public_message(res["message"]),
                             "error": res.get("error", ""),
                             "model_override_active": bool(res.get("model_override_active")),
                         }
@@ -2041,7 +2074,7 @@ def create_app(
                             "type": "speaker_summary",
                             "ok": speaker_ok,
                             "speaker": speaker_res.get("speaker", speaker),
-                            "message": speaker_res.get("message"),
+                            "message": public_message(speaker_res.get("message")),
                             "error": speaker_res.get("error", ""),
                         }
                     )
