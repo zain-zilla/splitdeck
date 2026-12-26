@@ -32,6 +32,7 @@
   const rawVol = parseFloat(readStorage("splitdeck.sounds.volume", "0.25"));
   let volume = Number.isFinite(rawVol) ? Math.max(0, Math.min(1, rawVol)) : 0.25;
   let ducked = false;
+  let focusMode = false;
   let speechStarts = 0;
   const alerts = new Set(["approve", "error"]);
   let audioCtx = null;
@@ -164,8 +165,8 @@
       }
       buffer = await wavCache.get(name);
     }
-    // Discard pending ordinary sounds even if speech ended during WAV decoding.
-    if (!enabled || (before !== speechStarts && !alerts.has(name))) return;
+    // Discard pending ordinary sounds even if speech ended during WAV decoding or focus mode started.
+    if (!enabled || ((before !== speechStarts || focusMode) && !alerts.has(name))) return;
     const gain = Math.min(requestedGain, effectiveGain());
     if (!gain) return;
     if (buffer) playWavBuffer(ctx, buffer, gain);
@@ -173,7 +174,7 @@
   }
 
   function play(name) {
-    if (!enabled || !SOUND_FILES[name] || (ducked && !alerts.has(name))) return false;
+    if (!enabled || !SOUND_FILES[name] || ((ducked || focusMode) && !alerts.has(name))) return false;
     const gainScale = effectiveGain();
     if (gainScale <= 0.0001) return false;
     history.push({ name, ts: Date.now(), ducked });
@@ -209,6 +210,10 @@
     ducked = Boolean(flag);
   }
 
+  function setFocusMode(flag) {
+    focusMode = Boolean(flag);
+  }
+
   global.SplitDeckSounds = {
     SOUND_FILES,
     play,
@@ -218,6 +223,8 @@
     getVolume: () => volume,
     setDucked,
     isDucked: () => ducked,
+    setFocusMode,
+    isFocusMode: () => focusMode,
     getHistory: () => history.slice(),
     clearHistory: () => {
       history.length = 0;

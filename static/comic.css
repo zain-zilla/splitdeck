@@ -301,6 +301,21 @@ body.view-comic .deck-header {
   gap: 8px;
 }
 
+@media (min-width: 720px) and (max-width: 960px) {
+  body.view-comic .deck-header .header-actions {
+    flex-wrap: nowrap;
+    gap: 5px;
+  }
+  body.view-comic .hdr-btn {
+    padding: 0 10px;
+    font-size: 12px;
+  }
+  body.view-comic .view-switch-btn {
+    padding: 0 10px;
+    font-size: 12px;
+  }
+}
+
 body.view-comic #btnCalm,
 body.view-comic #btnEnergy {
   display: none !important;
@@ -722,7 +737,7 @@ body.view-comic #btnSend svg {
   padding: 0;
   border-radius: 50%;
   background: var(--comic-pill-bg);
-  color: var(--comic-paper);
+  color: var(--comic-pill-ink);
   border-color: var(--panel-accent);
 }
 
@@ -1614,5 +1629,252 @@ body.calm .comic-reader * {
   .comic-reader * {
     animation: none !important;
     transition: none !important;
+  }
+}
+
+/* ============================================================================
+   Step 3: Focus View — quiet single-answer view + message box
+   ============================================================================ */
+#btnFocus {
+  display: inline-flex;
+}
+@media (max-width: 719px) {
+  #btnFocus {
+    display: none !important;
+  }
+}
+
+.focus-view {
+  display: none;
+}
+
+body.focus-mode #layout {
+  flex-direction: column !important;
+  background-color: #0b1110 !important;
+  background-image: none !important;
+}
+
+body.focus-mode #stage,
+body.focus-mode .phone-orbs,
+body.focus-mode .deck-header,
+body.focus-mode #gateBanner,
+body.focus-mode #comicRoot,
+body.focus-mode #feed,
+body.focus-mode #roundNotice,
+body.focus-mode #chatForm .action-strip {
+  display: none !important;
+}
+
+body.focus-mode .panel-wrap {
+  flex: 1 1 0;
+  width: 100%;
+  height: 100dvh;
+  margin-top: 0 !important;
+  padding: 0 !important;
+  border: 0 !important;
+  border-image: none !important;
+  border-radius: 0 !important;
+  background: transparent !important;
+  box-shadow: none !important;
+}
+
+body.focus-mode main {
+  width: 100%;
+  max-width: 960px;
+  margin: 0 auto;
+  height: 100%;
+  background: transparent !important;
+}
+
+body.focus-mode #focusView {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 0;
+  min-height: 0;
+  min-width: 0;
+  overflow-y: auto;
+  padding: 20px 16px 10px;
+}
+
+.focus-inner {
+  margin: auto;
+  width: 100%;
+  max-width: min(100%, calc(var(--read-measure, 60ch) + 84px));
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.focus-approval-line {
+  width: 100%;
+  min-height: 44px;
+  padding: 10px 16px;
+  border-radius: 14px;
+  border: 2px solid var(--comic-hot, #a9f0dc);
+  background: #10241f;
+  color: #e9fbf5;
+  font-family: var(--read-font, var(--comic-body-font));
+  font-size: calc(16px * var(--read-scale, 1));
+  font-weight: 700;
+  text-align: center;
+  cursor: pointer;
+}
+.focus-approval-line[hidden] {
+  display: none !important;
+}
+
+.focus-card {
+  width: 100%;
+  padding: 24px 26px;
+  border-radius: 22px;
+  background: var(--comic-paper, #f6f1e4);
+  color: var(--comic-paper-ink, #1b1714);
+  border: 3px solid var(--comic-edge, #9fd9cb);
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.focus-card[data-seat="claude"] { border-color: var(--comic-c, #ff9a68); }
+.focus-card[data-seat="gemini"] { border-color: var(--comic-g, #8fb6ff); }
+.focus-card[data-seat="gpt"] { border-color: var(--comic-p, #6fe3ae); }
+.focus-card[data-seat="host"] { border-color: var(--comic-h, #cfe8ff); }
+.focus-card.is-alert { border-color: #f87171; }
+
+.focus-card-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.focus-speaker {
+  display: inline-flex;
+  align-items: center;
+  min-height: 32px;
+  padding: 4px 12px;
+  border-radius: 999px;
+  background: var(--comic-coach-tag-bg, #0b0f0e);
+  color: var(--comic-coach-tag-ink, #a9f0dc);
+  font-family: var(--comic-display-font);
+  font-size: 13px;
+  font-weight: 500;
+}
+
+.focus-warning-badge {
+  display: inline-flex;
+  align-items: center;
+  min-height: 30px;
+  padding: 3px 11px;
+  border-radius: 999px;
+  background: #b91c1c;
+  color: #ffffff;
+  font-family: var(--comic-display-font);
+  font-size: 12px;
+  font-weight: 600;
+}
+.focus-warning-badge[hidden] { display: none !important; }
+
+.focus-counter {
+  margin-left: auto;
+  font-family: var(--comic-body-font);
+  font-size: 14px;
+  font-weight: 700;
+  color: var(--comic-paper-muted, #3f3730);
+}
+.focus-counter[hidden] { display: none !important; }
+
+.focus-alert-banner {
+  padding: 12px 14px;
+  border-radius: 12px;
+  background: #7f1d1d;
+  color: #ffffff;
+  font-family: var(--read-font, var(--comic-body-font));
+  font-size: calc(17px * var(--read-scale, 1));
+  line-height: var(--read-leading, 1.45);
+  letter-spacing: var(--read-tracking, 0.01em);
+  font-weight: 700;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.focus-alert-banner[hidden] { display: none !important; }
+
+.focus-body {
+  font-family: var(--read-font, var(--comic-body-font));
+  font-size: calc(22px * var(--read-scale, 1));
+  line-height: var(--read-leading, 1.45);
+  letter-spacing: var(--read-tracking, 0.01em);
+  max-width: var(--read-measure, 60ch);
+  color: var(--comic-paper-ink, #1b1714);
+  font-style: normal !important;
+  text-align: left;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+.focus-body em,
+.focus-body i {
+  font-style: normal !important;
+  font-weight: 700;
+}
+.focus-body p { margin: 0 0 0.7em; }
+.focus-body p:last-child { margin-bottom: 0; }
+.focus-body pre {
+  background: var(--comic-code-bg, #0d1514);
+  color: var(--comic-code-ink, #eef6f3);
+  padding: 12px;
+  border-radius: 12px;
+  overflow-x: auto;
+  max-width: 100%;
+  font-size: 0.78em;
+}
+.focus-body code {
+  background: var(--comic-inline-code-bg, #e6dccb);
+  color: var(--comic-inline-code-ink, #1b1714);
+  padding: 1px 5px;
+  border-radius: 6px;
+}
+.focus-body pre code { background: transparent; color: inherit; padding: 0; }
+
+.focus-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+}
+.focus-actions .comic-btn {
+  min-height: 44px;
+  min-width: 44px;
+}
+.focus-actions .comic-btn[hidden] {
+  display: none !important;
+}
+
+body.focus-mode #chatForm.composer-wrap {
+  padding: 6px 16px 14px;
+  background: transparent !important;
+}
+body.focus-mode #chatInput {
+  font-family: var(--read-font, var(--comic-body-font));
+  font-size: calc(18px * var(--read-scale, 1));
+  line-height: var(--read-leading, 1.45);
+  letter-spacing: var(--read-tracking, 0.01em);
+}
+body.focus-mode *,
+body.focus-mode *::before,
+body.focus-mode *::after {
+  animation: none !important;
+}
+
+@media (max-width: 719px) {
+  body.focus-mode #focusView {
+    padding: 12px 10px 8px;
+  }
+  .focus-card {
+    padding: 16px 16px;
+    border-radius: 18px;
+  }
+  .focus-body {
+    font-size: calc(19px * var(--read-scale, 1));
   }
 }

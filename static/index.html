@@ -1643,6 +1643,7 @@
               <button id="btnViewComic" type="button" class="view-switch-btn active" data-view-mode="comic" aria-pressed="true">Comic</button>
               <button id="btnViewList" type="button" class="view-switch-btn" data-view-mode="list" aria-pressed="false">List</button>
             </div>
+            <button id="btnFocus" class="d plate hdr-btn" type="button" aria-pressed="false">Focus</button>
             <button id="btnCalm" class="d plate hdr-btn" type="button" aria-pressed="false">Calm mode</button>
             <button id="btnReading" class="d plate hdr-btn" type="button" aria-expanded="false">Reading</button>
             <button id="btnSound" class="d plate hdr-btn" type="button" aria-expanded="false">Sound</button>
@@ -1985,6 +1986,7 @@
             <button id="btnCloseComicMore" type="button" class="d plate drawer-close">Close</button>
           </div>
           <div class="comic-more-grid">
+            <button id="comicMoreFocus" type="button" class="d pearl">Focus</button>
             <button id="comicMoreReading" type="button" class="d pearl">Reading</button>
             <button id="comicMoreEnergy" type="button" class="d pearl">Energy</button>
             <button id="comicMoreSound" type="button" class="d plate">Sound</button>
@@ -2028,6 +2030,28 @@
         </div>
 
         <div id="roundNotice" class="round-notice" style="display:none;" role="status"></div>
+
+        <!-- Focus Reading View (Step 3 — quiet single-answer view + message box) -->
+        <section id="focusView" class="focus-view" aria-hidden="true" aria-label="Focus reading view">
+          <div class="focus-inner">
+            <button id="focusApprovalBtn" type="button" class="focus-approval-line" hidden></button>
+            <article id="focusCard" class="focus-card" data-seat="host">
+              <div class="focus-card-head">
+                <span id="focusSpeaker" class="focus-speaker">Focus</span>
+                <span id="focusWarningBadge" class="focus-warning-badge" hidden></span>
+                <span id="focusCounter" class="focus-counter" hidden></span>
+              </div>
+              <div id="focusAlertBanner" class="focus-alert-banner" role="alert" hidden></div>
+              <div id="focusBody" class="focus-body"></div>
+            </article>
+            <div id="focusActions" class="focus-actions">
+              <button id="btnFocusPlay" type="button" class="comic-btn secondary">▶ Play</button>
+              <button id="btnFocusExplain" type="button" class="comic-btn secondary">Explain it to me</button>
+              <button id="btnFocusNext" type="button" class="comic-btn secondary">Next</button>
+              <button id="btnLeaveFocus" type="button" class="comic-btn dark-pill">Leave focus</button>
+            </div>
+          </div>
+        </section>
 
         <!-- Slim Workflow Strip + Metallic Pill Composer (flush with main.bottom) -->
         <form id="chatForm" class="composer-wrap">
@@ -2203,6 +2227,7 @@
   <script src="/static/format.js"></script>
   <script src="/static/reading.js"></script>
   <script src="/static/read-along.js"></script>
+  <script src="/static/focus.js"></script>
   <script src="/static/sounds.js"></script>
   <script src="/static/voice-fx.js"></script>
   <script src="/static/host-voice.js"></script>

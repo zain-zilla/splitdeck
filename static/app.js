@@ -11,6 +11,7 @@ let readingOpen = false;
 let readingReturnFocus = null;
 let readingController = null;
 let readAlongController = null;
+let focusController = null;
 let mediaUpgraded = false;
 let lastUsageData = null;
 let modelCatalog = { claude: [], gemini: [], gpt: [], loading: false, loaded: false };
@@ -167,6 +168,7 @@ function syncMediaMotion() {
     setImgSrcIfChanged(img, next);
   });
   if (comicView) comicView.render({ forceRebuild: true });
+  if (focusController) focusController.render();
 }
 
 function setViewMode(mode, { persist = true } = {}) {
@@ -691,6 +693,7 @@ function renderUsagePanel(data) {
 
   panel.innerHTML = html || "not available";
   if (comicView) comicView.render({ forceRebuild: true });
+  if (focusController) focusController.render();
 }
 
 function playCue(name) {
@@ -763,6 +766,7 @@ function syncVoiceUI() {
     window.SplitDeckSounds.setDucked(voiceSpeaking);
   }
   if (comicView) comicView.syncVoiceSpeaking(voiceSpeaking);
+  if (focusController) focusController.syncVoiceState();
 }
 
 function setVoiceNote(msg, { once = false } = {}) {
@@ -1999,6 +2003,7 @@ function renderState(opts = {}) {
     : "Runs on subscriptions (no API bill).";
 
   if (comicView) comicView.render({ forceRebuild: true });
+  if (focusController) focusController.render();
 }
 
 async function saveRoles() {
@@ -2100,6 +2105,7 @@ async function sendLiveChat(txt, target, draft = txt, useTools = false) {
   setBusy(true, target === "all" ? "Asking Claude, Gemini & GPT..." : `${target} thinking...`);
   showRoundNotice("");
   if (comicView) comicView.startLiveTurn(target);
+  if (focusController) focusController.startLiveTurn();
 
   try {
     const res = await fetch(`/api/projects/${currentProjectId}/chat/stream`, {
@@ -2212,11 +2218,15 @@ async function sendLiveChat(txt, target, draft = txt, useTools = false) {
           msgList.appendChild(msgEl);
         }
         if (voiceEnabled && target === "all" && ev.ok && ev.message && ev.message.content) {
-          const spoken = viewMode === "comic" ? SplitDeckComic.hostPreview(ev.message.content).preview : ev.message.content;
+          const inFocus = Boolean(focusController && focusController.isActive());
+          const spoken = (!inFocus && viewMode === "comic") ? SplitDeckComic.hostPreview(ev.message.content).preview : ev.message.content;
           if (comicView) comicView.onLiveEvent(ev);
-          const targetEl = viewMode === "comic"
-            ? document.querySelector('#comicGrid .comic-panel[data-seat="host"] .comic-say')
-            : (msgEl ? msgEl.querySelector(".msg-body") : null);
+          if (focusController) focusController.onLiveEvent(ev);
+          const targetEl = inFocus
+            ? el("focusBody")
+            : (viewMode === "comic"
+                ? document.querySelector('#comicGrid .comic-panel[data-seat="host"] .comic-say')
+                : (msgEl ? msgEl.querySelector(".msg-body") : null));
           speakText(spoken, { manual: false, targetEl });
           if (forceScroll || follow) feed.scrollTop = feed.scrollHeight;
           return;
@@ -2231,6 +2241,7 @@ async function sendLiveChat(txt, target, draft = txt, useTools = false) {
       }
       if (forceScroll || follow) feed.scrollTop = feed.scrollHeight;
       if (comicView) comicView.onLiveEvent(ev);
+      if (focusController) focusController.onLiveEvent(ev);
     };
 
     while (true) {
@@ -2271,6 +2282,7 @@ async function sendLiveChat(txt, target, draft = txt, useTools = false) {
     if (view === selection) {
       setBusy(false);
       if (comicView) comicView.finishLiveTurn();
+      if (focusController) focusController.finishLiveTurn();
       renderState();
       if (notice) {
         if (!el("chatInput").value) el("chatInput").value = draft;
@@ -2497,12 +2509,22 @@ el("chatForm").onsubmit = async (ev) => {
 document.addEventListener("keydown", (ev) => {
   if (comicView && comicView.handleKeydown(ev)) return;
   if (ev.key === "Escape") {
+    const anyOverlay =
+      energyOpen ||
+      soundOpen ||
+      readingOpen ||
+      el("projectsDrawer")?.classList.contains("open") ||
+      el("mapDrawer")?.classList.contains("open") ||
+      el("modelPickerPanel")?.classList.contains("open");
     stopSpeaking();
     closeDrawers();
     setEnergyOpen(false);
     setSoundOpen(false);
     setReadingOpen(false, { restoreFocus: true });
     closeModelPicker();
+    if (!anyOverlay && focusController && focusController.isActive()) {
+      focusController.leave({ restoreFocus: true });
+    }
     return;
   }
   const tag = (ev.target && ev.target.tagName) || "";
@@ -2620,6 +2642,42 @@ if (window.SplitDeckReadAlong && typeof window.SplitDeckReadAlong.createReadAlon
     isEnabled: () => !readingController || readingController.isReadAlongEnabled(),
     isCalm: () => calmPref,
   });
+}
+if (window.SplitDeckFocus && typeof window.SplitDeckFocus.createFocusController === "function") {
+  focusController = window.SplitDeckFocus.createFocusController({
+    getState: () => currentState,
+    isVoiceSpeaking: () => voiceSpeaking,
+    speakText: (text, opts) => speakText(text, opts),
+    stopSpeaking: () => stopSpeaking(),
+    openCoachExplain: (msg, triggerEl) => {
+      if (comicView && typeof comicView.openCoachExplainForMessage === "function") {
+        comicView.openCoachExplainForMessage(msg, triggerEl);
+      }
+    },
+    closeOverlays: () => {
+      closeDrawers();
+      setEnergyOpen(false);
+      setSoundOpen(false);
+      setReadingOpen(false);
+      closeModelPicker();
+      if (el("comicMorePanel")?.classList.contains("open")) {
+        el("btnCloseComicMore")?.click();
+      }
+    },
+    revealApproval: () => {
+      requestAnimationFrame(() => {
+        const target =
+          viewMode === "comic"
+            ? document.querySelector("#comicNowBar [data-comic-approve], #comicNowBar [data-missing-id] input, #comicNowBar button")
+            : document.querySelector("#approvalList button, #missingList input, #inlineDock");
+        if (target) {
+          target.scrollIntoView({ behavior: calmPref ? "auto" : "smooth", block: "center" });
+          if (typeof target.focus === "function") target.focus();
+        }
+      });
+    },
+  });
+  focusController.bindControls();
 }
 setViewMode(viewMode, { persist: false });
 syncLayoutMode();
