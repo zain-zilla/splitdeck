@@ -17,6 +17,20 @@ SECRET_VALUE_RE = re.compile(
     r")"
 )
 MISSING_RE = re.compile(r"^\s*(?:[-*]\s*)?MISSING\s*:\s*(.+?)\s*$", re.I | re.M)
+_MISSING_LINE_PREFIX_RE = re.compile(
+    r"^([ \t]*(?:>\s*)?(?:(?:[-*+]|\d+[.)])[ \t]+)?)"
+    r"(?:(?:\*\*|__)\s*MISSING\s*:\s*(?:\*\*|__)"
+    r"|(?:\*\*|__)\s*MISSING\s*(?:\*\*|__)\s*:"
+    r"|`\s*MISSING\s*:`"
+    r"|MISSING\s*:)[ \t]*"
+)
+_MISSING_WRAPPED_BOLD_RE = re.compile(
+    r"^([ \t]*(?:>\s*)?(?:(?:[-*+]|\d+[.)])[ \t]+)?)(\*\*|__)MISSING\s*:\s*(?=.+\2)"
+)
+_MISSING_INLINE_UPPER_RE = re.compile(
+    r"(?<=[\s(\[\u2014-])(?:\*\*MISSING:\*\*|\*\*MISSING\*\*:|`MISSING:`|MISSING:)[ \t]*"
+)
+WORK_MISSING_PHASES = ("plan", "review_plan", "build", "review_build", "fix")
 SCORE_RE = re.compile(r"\bSCORE\s*:\s*(\d{1,2})\s*/\s*10\b", re.I)
 FALLBACK_SCORE_RE = re.compile(r"\b(\d{1,2})\s*/\s*10\b")
 MENTION_RE = re.compile(r"^\s*@(claude|gemini|gpt|all|both|note)(?:\s+(.*)|\s*$)", re.I | re.S)
@@ -147,6 +161,35 @@ def extract_missing_questions(text: str) -> list[str]:
             seen.add(q.lower())
             out.append(q)
     return out
+
+
+def strip_missing_prefix(text: str) -> str:
+    """Removes uppercase `MISSING:` labels from chat replies while keeping the question itself and code blocks intact."""
+    raw = str(text or "")
+    if not raw or "MISSING" not in raw:
+        return raw
+    out_lines: list[str] = []
+    in_fence = False
+    fence_char = ""
+    for line in raw.splitlines(keepends=True):
+        stripped = line.lstrip()
+        if not in_fence and (stripped.startswith("```") or stripped.startswith("~~~")):
+            in_fence = True
+            fence_char = stripped[:3]
+            out_lines.append(line)
+            continue
+        if in_fence:
+            if stripped.startswith(fence_char):
+                in_fence = False
+                fence_char = ""
+            out_lines.append(line)
+            continue
+        cleaned = _MISSING_LINE_PREFIX_RE.sub(r"\1", line)
+        if cleaned == line:
+            cleaned = _MISSING_WRAPPED_BOLD_RE.sub(r"\1\2", cleaned)
+        cleaned = _MISSING_INLINE_UPPER_RE.sub("", cleaned)
+        out_lines.append(cleaned)
+    return "".join(out_lines)
 
 
 def extract_score(text: str) -> int | None:
@@ -310,13 +353,18 @@ def _build_role_rules(
     *,
     quick_chat_no_tools: bool = False,
 ) -> str:
+    missing_rule = (
+        "   For anything unknown, output a line starting with: MISSING: <short question for Zilla>\n"
+        if phase in WORK_MISSING_PHASES
+        else "   If you need a fact from Zilla, just ask plainly in your answer.\n"
+    )
     role_rules = (
         f"You are {agent.upper()} working inside SplitDeck with Zilla and the other AIs (Claude, Gemini, GPT).\n"
         f"Project: {project['name']}\n"
         f"Project folder (stay strictly inside this folder): {project['folder']}\n"
         "RULES:\n"
         "1. NEVER invent facts, prices, addresses, opening hours, URLs, or personal details not given by Zilla.\n"
-        "   For anything unknown, output a line starting with: MISSING: <short question for Zilla>\n"
+        f"{missing_rule}"
         "2. Never read, print, or touch .env files, passwords, or API keys.\n"
         "3. Keep answers concise, structured, and plain English.\n"
     )

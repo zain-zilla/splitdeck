@@ -147,7 +147,7 @@ async function realClick(selector, label) {
   assert.equal(await evalFn(() => document.body.dataset.paper), "dark", "Reset must go back to dark");
   await realClick("#btnCloseReading", "Close reading panel");
 
-  // --- POINT 1 & POINT 4: Focus shows formatted markdown (no **, real paragraphs & list) + counts missing facts! ---
+  // --- POINT 1 & POINT 4 (updated by small fixes 6): Focus shows formatted markdown + counts ONLY approvals in OK line, questions in quiet line! ---
   await realClick("#btnFocus", "Open Focus from top bar");
   await waitFor(() => document.body.classList.contains("focus-mode"), "Focus open");
 
@@ -155,6 +155,8 @@ async function realClick(selector, label) {
     const body = document.getElementById("focusBody");
     const apprText = document.getElementById("focusApprovalBtn").textContent.trim();
     const apprHidden = document.getElementById("focusApprovalBtn").hidden;
+    const qWrapHidden = document.getElementById("questionsWrap").hidden;
+    const qLineText = document.getElementById("questionsLineText").textContent.trim();
     const strongTexts = [...body.querySelectorAll("strong")].map((s) => s.textContent);
     const pCount = body.querySelectorAll("p").length;
     const olItems = [...body.querySelectorAll("ol li")].map((li) => li.textContent.trim());
@@ -166,17 +168,21 @@ async function realClick(selector, label) {
       olItems,
       apprText,
       apprHidden,
+      qWrapHidden,
+      qLineText,
     };
   });
   assert.equal(pt1And4.hasRawStars, false, `Focus must not show raw ** stars: ${pt1And4.text}`);
   assert.ok(pt1And4.strongTexts.some((s) => s.includes("Why this works:")), `Expected bold 'Why this works:', got ${JSON.stringify(pt1And4.strongTexts)}`);
   assert.ok(pt1And4.pCount >= 2, `Expected >= 2 paragraphs in Focus, got ${pt1And4.pCount}`);
   assert.deepEqual(pt1And4.olItems, ["Open app.js.", "Change one line.", "Run the tests."], "Expected numbered list rendered as <ol><li>");
-  assert.equal(pt1And4.apprHidden, false, "Approval + missing fact line must show");
-  assert.equal(pt1And4.apprText, "2 things need your OK", "1 approval + 1 missing fact (resolved: 0) must say '2 things need your OK'");
+  assert.equal(pt1And4.apprHidden, false, "Approval line must show");
+  assert.equal(pt1And4.apprText, "1 thing needs your OK", "Focus OK line counts only approvals");
+  assert.equal(pt1And4.qWrapHidden, false, "Quiet questions line must show in Focus");
+  assert.equal(pt1And4.qLineText, "1 question for you", "1 unresolved missing fact shows in quiet line");
 
-  // --- POINT 5a: Clicking "2 things need your OK" leaves Focus and puts keyboard focus on Approve! ---
-  await realClick("#focusApprovalBtn", "Click 2 things need your OK (Comic view)");
+  // --- POINT 5a: Clicking "1 thing needs your OK" leaves Focus and puts keyboard focus on Approve! ---
+  await realClick("#focusApprovalBtn", "Click 1 thing needs your OK (Comic view)");
   await waitFor(() => !document.body.classList.contains("focus-mode"), "left Focus");
   await new Promise((r) => setTimeout(r, 80));
   const focusAfterApprComic = await evalFn(() => ({
@@ -186,7 +192,7 @@ async function realClick(selector, label) {
   }));
   assert.equal(focusAfterApprComic.hasApproveAttr, true, `Expected focus on Comic Approve button, got ${JSON.stringify(focusAfterApprComic)}`);
 
-  // --- POINT 4b & 5b: With ONLY a missing fact (0 approvals, 1 resolved:0 + 1 resolved:1), Focus says "1 thing needs your OK" and puts focus on missing fact input! ---
+  // --- With ONLY a missing fact (0 approvals, 1 resolved:0 + 1 resolved:1), Focus hides approval line and shows quiet questions line! ---
   await evalFn(() => {
     window.__savedApprovals = currentState.approvals.slice();
     currentState.approvals = [];
@@ -199,22 +205,21 @@ async function realClick(selector, label) {
   });
   await waitFor(() => document.body.classList.contains("focus-mode"), "Focus open with missing fact only");
   const missingOnlyLine = await evalFn(() => ({
-    hidden: document.getElementById("focusApprovalBtn").hidden,
-    text: document.getElementById("focusApprovalBtn").textContent.trim(),
+    apprHidden: document.getElementById("focusApprovalBtn").hidden,
+    qHidden: document.getElementById("questionsWrap").hidden,
+    qText: document.getElementById("questionsLineText").textContent.trim(),
+    drawerHidden: document.getElementById("questionsDrawer").hidden,
   }));
-  assert.equal(missingOnlyLine.hidden, false, "Missing fact alone must still show the line");
-  assert.equal(missingOnlyLine.text, "1 thing needs your OK", "1 unresolved missing fact must say '1 thing needs your OK'");
+  assert.equal(missingOnlyLine.apprHidden, true, "Focus OK line must stay hidden when 0 approvals wait");
+  assert.equal(missingOnlyLine.qHidden, false, "Quiet questions line must show in Focus");
+  assert.equal(missingOnlyLine.qText, "1 question for you", "1 unresolved question shows in quiet line");
+  assert.equal(missingOnlyLine.drawerHidden, true, "Questions drawer starts closed");
 
-  await realClick("#focusApprovalBtn", "Click 1 thing needs your OK (missing fact only)");
-  await waitFor(() => !document.body.classList.contains("focus-mode"), "left Focus for missing fact");
-  await new Promise((r) => setTimeout(r, 80));
-  const focusAfterMissing = await evalFn(() => ({
-    tag: document.activeElement?.tagName,
-    cls: document.activeElement?.className,
-    insideMissing: Boolean(document.activeElement?.closest("[data-missing-id]")),
-  }));
-  assert.equal(focusAfterMissing.tag, "INPUT", `Expected focus on missing fact input, got ${JSON.stringify(focusAfterMissing)}`);
-  assert.equal(focusAfterMissing.insideMissing, true, "Focused input must be the missing fact box");
+  await realClick("#questionsToggle", "Open quiet questions line in Focus");
+  await waitFor(() => !document.getElementById("questionsDrawer").hidden, "questions drawer open in Focus");
+  await realClick("#questionsToggle", "Close quiet questions line in Focus");
+  await evalFn(() => focusController.leave());
+  await waitFor(() => !document.body.classList.contains("focus-mode"), "left Focus");
 
   // Restore original approval for contrast + List checks
   await evalFn(() => {

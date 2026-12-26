@@ -22,6 +22,15 @@
     return NOT_SAFE_RE.test(String(text || ""));
   }
 
+  function cleanChatText(kind, text) {
+    const raw = String(text || "");
+    if (kind === "chat" && typeof window !== "undefined" &&
+        window.SplitDeckFormat && typeof window.SplitDeckFormat.stripMissingPrefix === "function") {
+      return window.SplitDeckFormat.stripMissingPrefix(raw);
+    }
+    return raw;
+  }
+
   function latestRoundMessages(messages) {
     if (!Array.isArray(messages) || !messages.length) return [];
     let startIdx = 0;
@@ -67,14 +76,15 @@
 
     const toItem = (m, seatOverride, titleOverride) => {
       const seat = seatOverride || (m.kind === "speaker_summary" ? "host" : (m.sender || "host"));
-      const fullText = String(m.content || "").trim();
+      const kind = m.kind || "chat";
+      const fullText = cleanChatText(kind, m.content).trim();
       const isErr = m.kind === "error" || m.kind === "speaker_error";
       const notSafe = isNotSafeText(fullText);
       return {
         key: `msg:${m.id ?? `${seat}:${m.kind}:${fullText.slice(0, 24)}`}`,
         seat,
         title: titleOverride || (m.kind === "speaker_summary" ? "Host summary" : (AI_NAMES[seat] || seat)),
-        kind: m.kind || "chat",
+        kind,
         fullText,
         isError: isErr,
         isNotSafe: notSafe,
@@ -213,14 +223,11 @@
       const view = $("focusView");
       if (!view) return;
 
-      // Pending approvals + open missing facts line ("1 thing needs your OK")
+      // Pending approvals line ("1 thing needs your OK") counts ONLY approvals (open questions live in the quiet line).
       const approvals = (appState && Array.isArray(appState.approvals))
         ? appState.approvals.filter((a) => a && a.status === "pending")
         : [];
-      const missing = (appState && Array.isArray(appState.missing_cards))
-        ? appState.missing_cards.filter((m) => m && !m.resolved)
-        : [];
-      const needOkCount = approvals.length + missing.length;
+      const needOkCount = approvals.length;
       const apprBtn = $("focusApprovalBtn");
       if (apprBtn) {
         if (needOkCount > 0) {
@@ -330,6 +337,7 @@
       if (view) view.setAttribute("aria-hidden", active ? "false" : "true");
       const btn = $("btnFocus");
       if (btn) btn.setAttribute("aria-pressed", active ? "true" : "false");
+      if (ctx.syncQuestionsSlot) ctx.syncQuestionsSlot();
 
       if (window.SplitDeckSounds && typeof window.SplitDeckSounds.setFocusMode === "function") {
         window.SplitDeckSounds.setFocusMode(active);
@@ -368,12 +376,14 @@
         liveOverlay.active = true;
         const key = `live:${ev.agent}`;
         const existing = liveOverlay.items.find((x) => x.key === key);
-        const text = (existing ? existing.fullText : "") + String(ev.delta || "");
+        const rawText = (existing ? (existing.rawText ?? existing.fullText) : "") + String(ev.delta || "");
+        const text = cleanChatText("chat", rawText);
         upsertLiveItem({
           key,
           seat: ev.agent,
           title: AI_NAMES[ev.agent] || ev.agent,
           kind: "chat",
+          rawText,
           fullText: text,
           isError: false,
           isNotSafe: isNotSafeText(text),
@@ -383,13 +393,14 @@
       } else if (ev.type === "agent_reply" && ev.agent) {
         liveOverlay.active = true;
         const msg = ev.message || null;
-        const fullText = msg ? String(msg.content || "") : String(ev.error || "");
         const isErr = !ev.ok || (msg && msg.kind === "error");
+        const kind = isErr ? "error" : ((msg && msg.kind) || "chat");
+        const fullText = msg ? cleanChatText(kind, msg.content) : String(ev.error || "");
         upsertLiveItem({
           key: `live:${ev.agent}`,
           seat: ev.agent,
           title: isErr ? `${AI_NAMES[ev.agent] || ev.agent} — Problem` : (AI_NAMES[ev.agent] || ev.agent),
-          kind: isErr ? "error" : "chat",
+          kind,
           fullText,
           isError: isErr,
           isNotSafe: isNotSafeText(fullText),

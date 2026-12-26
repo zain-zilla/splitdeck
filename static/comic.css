@@ -582,6 +582,220 @@ body.view-comic #btnSend svg {
 }
 
 /* ============================================================================
+   Quiet Questions Line & Anchored Drawer (Comic, List, Focus)
+   At most 44px high when closed; opens as an overlay so panels never rebuild.
+   ============================================================================ */
+.questions-wrap[hidden],
+.questions-drawer[hidden] {
+  display: none !important;
+}
+
+.questions-wrap {
+  position: relative;
+  flex: none;
+  z-index: 22;
+}
+
+body.view-list:not(.focus-mode) main > .questions-wrap {
+  margin: 6px 14px 2px;
+}
+
+body.focus-mode .focus-inner > .questions-wrap {
+  width: 100%;
+}
+
+.questions-line {
+  width: 100%;
+  height: 44px;
+  min-height: 44px;
+  max-height: 44px;
+  box-sizing: border-box;
+  padding: 0 14px;
+  border-radius: 12px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  background: rgba(16, 24, 23, 0.86);
+  border: 1px solid rgba(214, 232, 226, 0.22);
+  color: #dce8e3;
+  font-family: var(--comic-body-font);
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 1;
+  text-align: left;
+}
+
+.questions-line:hover {
+  background: rgba(24, 36, 34, 0.94);
+  border-color: rgba(214, 232, 226, 0.36);
+}
+
+.questions-line-text {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
+}
+
+.questions-line-caret {
+  flex: none;
+  font-size: 13px;
+  color: #b5c4be;
+}
+
+.questions-drawer {
+  position: absolute;
+  top: calc(100% + 6px);
+  left: 0;
+  right: 0;
+  z-index: 25;
+  background: var(--comic-paper, #141918);
+  color: var(--comic-paper-ink, #eef3f1);
+  border: 2px solid var(--comic-table-border, rgba(238, 243, 241, 0.28));
+  border-radius: 16px;
+  box-shadow: 0 16px 36px rgba(0, 0, 0, 0.65);
+  padding: 12px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  max-height: min(56dvh, calc(100dvh - 220px));
+  overflow-y: auto;
+}
+
+body.focus-mode .questions-drawer {
+  max-height: min(46dvh, 420px);
+}
+
+body.view-list:not(.focus-mode) .questions-drawer {
+  max-height: min(44dvh, 340px);
+}
+
+.questions-drawer-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.questions-drawer-title {
+  font-family: var(--comic-display-font);
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--comic-paper-muted, #c4d2cd);
+}
+
+.questions-close-all {
+  min-height: 44px;
+  min-width: 44px;
+  padding: 0 14px;
+  font-size: 14px;
+}
+
+.questions-close-all.confirming {
+  background: #991b1b;
+  color: #ffffff;
+  border-color: #f87171;
+}
+
+.questions-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.questions-item {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding-top: 10px;
+  border-top: 1px solid var(--comic-table-border, rgba(238, 243, 241, 0.28));
+}
+
+.questions-item-top {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.questions-item-text {
+  flex: 1 1 0;
+  min-width: 0;
+  max-height: 5.8em;
+  overflow-y: auto;
+  font-family: var(--read-font, var(--comic-body-font));
+  font-size: calc(16px * var(--read-scale, 1));
+  line-height: var(--read-leading, 1.45);
+  letter-spacing: var(--read-tracking, 0.01em);
+  font-style: normal !important;
+  color: var(--comic-paper-ink, #eef3f1);
+  overflow-wrap: anywhere;
+  text-align: left;
+}
+
+.questions-item-text strong {
+  font-weight: 700;
+}
+
+.questions-dismiss-btn {
+  flex: none;
+  width: 44px;
+  height: 44px;
+  min-width: 44px;
+  min-height: 44px;
+  border-radius: 12px;
+  border: 1.5px solid var(--comic-btn-sec-border);
+  background: var(--comic-btn-sec-bg);
+  color: var(--comic-btn-sec-ink);
+  font-family: var(--comic-body-font);
+  font-size: 22px;
+  font-weight: 700;
+  line-height: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.questions-dismiss-btn:hover {
+  background: #7f1d1d;
+  border-color: #f87171;
+  color: #ffffff;
+}
+
+.questions-item-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: nowrap;
+}
+
+.questions-input {
+  flex: 1 1 0;
+  min-width: 0;
+  min-height: 44px;
+  padding: 6px 12px;
+  border-radius: 12px;
+  border: 2px solid var(--comic-table-border);
+  background: var(--comic-input-bg);
+  color: var(--comic-paper-ink);
+  font-family: var(--read-font, var(--comic-body-font));
+  font-size: calc(15px * var(--read-scale, 1));
+}
+
+@media (max-width: 720px) {
+  .questions-drawer {
+    padding: 10px 10px;
+    max-height: min(56dvh, calc(100dvh - 190px));
+  }
+  .questions-item-actions .comic-btn {
+    padding-inline: 10px;
+    font-size: 14px;
+  }
+}
+
+/* ============================================================================
    Round Caption & Page Turn Bar (Rule 2)
    ============================================================================ */
 .comic-round-bar {

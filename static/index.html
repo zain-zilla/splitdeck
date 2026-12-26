@@ -453,6 +453,11 @@
       font-size: 11px;
       font-weight: 700;
     }
+    .count-pill.quiet {
+      background: rgba(214, 232, 226, 0.16);
+      color: var(--text);
+      border: 1px solid rgba(214, 232, 226, 0.28);
+    }
 
     /* Phone Orbs Row (4 circular sockets at top of sheet) */
     .phone-orbs {
@@ -1949,6 +1954,20 @@
         <!-- Comic View Root (Stage 1 — shares currentState with List view) -->
         <section id="comicRoot" aria-label="Comic conversation view">
           <div id="comicNowBar" class="comic-now-bar" aria-label="Do this now" aria-hidden="true"></div>
+
+          <div id="questionsWrap" class="questions-wrap" hidden>
+            <button id="questionsToggle" type="button" class="questions-line" aria-expanded="false" aria-controls="questionsDrawer">
+              <span id="questionsLineText" class="questions-line-text"></span>
+              <span id="questionsLineCaret" class="questions-line-caret" aria-hidden="true">▸</span>
+            </button>
+            <div id="questionsDrawer" class="questions-drawer" role="region" aria-label="Open questions" hidden>
+              <div class="questions-drawer-head">
+                <span id="questionsDrawerTitle" class="questions-drawer-title">Questions</span>
+                <button id="btnCloseAllQuestions" type="button" class="comic-btn secondary questions-close-all" data-close-all-questions="1">Close all</button>
+              </div>
+              <div id="questionsList" class="questions-list"></div>
+            </div>
+          </div>
 
           <div class="comic-round-bar">
             <button type="button" id="comicCaption" class="comic-caption" aria-expanded="false">

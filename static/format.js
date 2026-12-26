@@ -186,7 +186,48 @@
     container.replaceChildren(frag);
   }
 
-  const api = { renderFormattedText: renderFormattedText };
+  const MISSING_LINE_PREFIX_RE =
+    /^([ \t]*(?:>\s*)?(?:(?:[-*+]|\d+[.)])[ \t]+)?)(?:(?:\*\*|__)\s*MISSING\s*:\s*(?:\*\*|__)|(?:\*\*|__)\s*MISSING\s*(?:\*\*|__)\s*:|`\s*MISSING\s*:`|MISSING\s*:)[ \t]*/;
+  const MISSING_WRAPPED_BOLD_RE =
+    /^([ \t]*(?:>\s*)?(?:(?:[-*+]|\d+[.)])[ \t]+)?)(\*\*|__)MISSING\s*:\s*(?=.+\2)/;
+  const MISSING_INLINE_UPPER_RE =
+    /([\s([\u2014-])(?:\*\*MISSING:\*\*|\*\*MISSING\*\*:|`MISSING:`|MISSING:)[ \t]*/g;
+
+  function stripMissingPrefix(rawText) {
+    const raw = String(rawText == null ? "" : rawText);
+    if (!raw || !raw.includes("MISSING")) return raw;
+    const parts = raw.split(/(\r?\n)/);
+    let inFence = false;
+    let fenceChar = "";
+    for (let i = 0; i < parts.length; i += 2) {
+      const line = parts[i];
+      const trimmed = line.trimStart();
+      if (!inFence && (trimmed.startsWith("```") || trimmed.startsWith("~~~"))) {
+        inFence = true;
+        fenceChar = trimmed.slice(0, 3);
+        continue;
+      }
+      if (inFence) {
+        if (trimmed.startsWith(fenceChar)) {
+          inFence = false;
+          fenceChar = "";
+        }
+        continue;
+      }
+      let cleaned = line.replace(MISSING_LINE_PREFIX_RE, "$1");
+      if (cleaned === line) {
+        cleaned = cleaned.replace(MISSING_WRAPPED_BOLD_RE, "$1$2");
+      }
+      cleaned = cleaned.replace(MISSING_INLINE_UPPER_RE, "$1");
+      parts[i] = cleaned;
+    }
+    return parts.join("");
+  }
+
+  const api = {
+    renderFormattedText: renderFormattedText,
+    stripMissingPrefix: stripMissingPrefix,
+  };
   if (typeof module !== "undefined" && module.exports) {
     module.exports = api;
   } else {

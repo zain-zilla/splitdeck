@@ -32,7 +32,7 @@ QUICK_CHAT_SYSTEM_PROMPT = (
     "RULES:\n"
     "1. Read-only chat: do NOT edit files or run commands.\n"
     "2. NEVER invent facts, prices, addresses, opening hours, URLs, or personal details not given by Zilla.\n"
-    "   For anything unknown, output a line starting with: MISSING: <short question for Zilla>\n"
+    "   If you need a fact from Zilla, just ask plainly in your answer.\n"
     "3. Never read, print, or touch .env files, passwords, or API keys.\n"
     f"{QUICK_CHAT_NO_TOOLS_RULE}"
     "5. Keep answers concise, structured, and plain English."

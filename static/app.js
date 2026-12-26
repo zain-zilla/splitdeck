@@ -8,6 +8,9 @@ let answeringAgents = new Set();
 let energyOpen = false;
 let soundOpen = false;
 let readingOpen = false;
+let questionsOpen = false;
+let closeAllConfirm = false;
+let lastQuestionsKey = "";
 let readingReturnFocus = null;
 let readingController = null;
 let readAlongController = null;
@@ -192,6 +195,7 @@ function setViewMode(mode, { persist = true } = {}) {
     if (viewMode === "list") comicView.closeReader({ restoreFocus: false });
     else comicView.render({ forceRebuild: true });
   }
+  syncQuestionsSlot();
   syncLayoutMode();
 }
 
@@ -213,6 +217,7 @@ function setEnergyOpen(flag) {
   if (energyOpen) {
     setSoundOpen(false);
     setReadingOpen(false);
+    setQuestionsOpen(false);
     closeModelPicker();
     if (comicView) comicView.setMoreOpen(false);
   }
@@ -237,6 +242,7 @@ function setSoundOpen(flag) {
   if (soundOpen) {
     setEnergyOpen(false);
     setReadingOpen(false);
+    setQuestionsOpen(false);
     closeModelPicker();
     if (comicView) comicView.setMoreOpen(false);
     loadVoiceStatus();
@@ -265,6 +271,7 @@ function setReadingOpen(flag, { restoreFocus = false } = {}) {
   if (readingOpen) {
     setEnergyOpen(false);
     setSoundOpen(false);
+    setQuestionsOpen(false);
     closeModelPicker();
     if (comicView) comicView.setMoreOpen(false);
   }
@@ -305,6 +312,7 @@ function toggleMapPanel() {
   closeDrawers();
   setEnergyOpen(false);
   setSoundOpen(false);
+  setQuestionsOpen(false);
   closeModelPicker();
   if (comicView) comicView.setMoreOpen(false);
   if (open) {
@@ -320,6 +328,7 @@ function toggleProjectsDrawer() {
   closeDrawers();
   setEnergyOpen(false);
   setSoundOpen(false);
+  setQuestionsOpen(false);
   closeModelPicker();
   if (comicView) comicView.setMoreOpen(false);
   if (open) {
@@ -1433,6 +1442,7 @@ function openModelPicker(agent) {
   closeDrawers();
   setEnergyOpen(false);
   setSoundOpen(false);
+  setQuestionsOpen(false);
   pickerAgent = agent;
   populateModelPicker(agent);
   const panel = el("modelPickerPanel");
@@ -1522,6 +1532,11 @@ async function selectProject(id) {
   el("approvalList").replaceChildren();
   el("missingList").replaceChildren();
   el("inlineDock").classList.remove("has-items");
+  setQuestionsOpen(false);
+  closeAllConfirm = false;
+  lastQuestionsKey = "";
+  const qWrap = el("questionsWrap");
+  if (qWrap) qWrap.hidden = true;
   syncLayoutMode();
   try {
     const state = await api(`/api/projects/${id}`);
@@ -1543,6 +1558,14 @@ function fmtDuration(ms) {
   if (ms == null || Number.isNaN(Number(ms))) return "";
   const sec = Number(ms) / 1000;
   return sec < 1 ? `${sec.toFixed(2)}s` : `${sec.toFixed(1)}s`;
+}
+
+function displayMessageText(m) {
+  const raw = String((m && m.content) ?? "");
+  if (m && m.kind === "chat" && window.SplitDeckFormat && typeof window.SplitDeckFormat.stripMissingPrefix === "function") {
+    return window.SplitDeckFormat.stripMissingPrefix(raw);
+  }
+  return raw;
 }
 
 function renderSafeBody(container, text, streaming = false) {
@@ -1634,14 +1657,15 @@ function createMessageElement(m) {
   rightMeta.style.flexWrap = "wrap";
   rightMeta.style.gap = "6px";
 
-  if ((isAiSender || isSummary) && m.content) {
+  const shownText = displayMessageText(m);
+  if ((isAiSender || isSummary) && shownText) {
     const playBtn = document.createElement("button");
     playBtn.type = "button";
     playBtn.className = "msg-play-btn";
     playBtn.dataset.playMsg = String(m.id ?? "");
     playBtn.setAttribute("aria-label", `Read ${metaInfo.name} answer aloud`);
     playBtn.textContent = "▶ Play";
-    playBtn.onclick = () => speakText(m.content, { manual: true, targetEl: body });
+    playBtn.onclick = () => speakText(shownText, { manual: true, targetEl: body });
     rightMeta.appendChild(playBtn);
 
     if (typeof m.id === "number" && !["error", "stopped", "thinking"].includes(m.kind || "")) {
@@ -1668,7 +1692,7 @@ function createMessageElement(m) {
 
   const body = document.createElement("div");
   body.className = "msg-body";
-  renderSafeBody(body, m.content, false);
+  renderSafeBody(body, shownText, false);
 
   article.appendChild(head);
   article.appendChild(body);
@@ -1806,18 +1830,271 @@ function nearBottom(feed) {
   return feed.scrollHeight - feed.clientHeight - feed.scrollTop <= 60;
 }
 
-function renderInlineCards(missing_cards, approvals) {
-  const openMissing = (missing_cards || []).filter((c) => !c.resolved);
-  const pending = (approvals || []).filter((a) => a.status === "pending");
+function getOpenMissingCards(missing_cards) {
+  return (missing_cards || []).filter((c) => c && !c.resolved);
+}
 
-  const totalOpen = openMissing.length + pending.length;
+function updateControlCount(missing_cards, approvals) {
+  const openMissing = getOpenMissingCards(missing_cards);
+  const pending = (approvals || []).filter((a) => a && a.status === "pending");
   const countPill = el("controlCount");
-  if (countPill) {
-    countPill.textContent = String(totalOpen);
-    countPill.style.display = totalOpen > 0 ? "inline-flex" : "none";
+  if (!countPill) return;
+  if (pending.length > 0) {
+    countPill.textContent = String(pending.length);
+    countPill.classList.remove("quiet");
+    countPill.style.display = "inline-flex";
+    countPill.title = pending.length === 1 ? "1 approval waiting" : `${pending.length} approvals waiting`;
+  } else if (openMissing.length > 0) {
+    countPill.textContent = String(openMissing.length);
+    countPill.classList.add("quiet");
+    countPill.style.display = "inline-flex";
+    countPill.title = openMissing.length === 1 ? "1 question for you" : `${openMissing.length} questions for you`;
+  } else {
+    countPill.textContent = "0";
+    countPill.classList.remove("quiet");
+    countPill.style.display = "none";
+    countPill.title = "";
+  }
+}
+
+function syncQuestionsSlot() {
+  const wrap = el("questionsWrap");
+  if (!wrap) return;
+  const inFocus = Boolean(focusController && focusController.isActive());
+  let targetParent = null;
+  let beforeNode = null;
+  if (inFocus) {
+    const focusInner = document.querySelector("#focusView .focus-inner");
+    const focusCard = el("focusCard");
+    if (focusInner) {
+      targetParent = focusInner;
+      beforeNode = focusCard || null;
+    }
+  } else if (viewMode === "comic") {
+    const root = el("comicRoot");
+    const roundBar = root ? root.querySelector(".comic-round-bar") : null;
+    if (root) {
+      targetParent = root;
+      beforeNode = roundBar || null;
+    }
+  } else {
+    const feed = el("feed");
+    if (feed && feed.parentElement) {
+      targetParent = feed.parentElement;
+      beforeNode = feed;
+    }
+  }
+  if (targetParent && (wrap.parentElement !== targetParent || wrap.nextElementSibling !== beforeNode)) {
+    targetParent.insertBefore(wrap, beforeNode);
+  }
+}
+
+function syncCloseAllButton(openCount) {
+  const btn = el("btnCloseAllQuestions");
+  if (!btn) return;
+  btn.disabled = false;
+  if (closeAllConfirm && openCount > 0) {
+    btn.textContent = openCount === 1 ? "Close 1 question?" : `Close ${openCount} questions?`;
+    btn.classList.add("confirming");
+  } else {
+    btn.textContent = "Close all";
+    btn.classList.remove("confirming");
+  }
+}
+
+function setQuestionsOpen(flag, { restoreFocus = false } = {}) {
+  const next = Boolean(flag);
+  const drawer = el("questionsDrawer");
+  const toggle = el("questionsToggle");
+  const caret = el("questionsLineCaret");
+  const wrap = el("questionsWrap");
+  if (next && (!wrap || wrap.hidden)) return;
+  questionsOpen = next;
+  if (!questionsOpen) {
+    closeAllConfirm = false;
+    syncCloseAllButton(getOpenMissingCards(currentState && currentState.missing_cards).length);
+  }
+  if (drawer) drawer.hidden = !questionsOpen;
+  if (toggle) toggle.setAttribute("aria-expanded", String(questionsOpen));
+  if (caret) caret.textContent = questionsOpen ? "▾" : "▸";
+  if (!questionsOpen && restoreFocus && toggle && !wrap?.hidden) {
+    try { toggle.focus(); } catch { /* ignore */ }
+  }
+}
+
+async function resolveMissingCard(cardId, answer) {
+  if (!currentProjectId) return;
+  const val = String(answer || "").trim();
+  if (!val) return;
+  const view = selection;
+  closeAllConfirm = false;
+  const r = await api(`/api/projects/${currentProjectId}/missing/${cardId}`, {
+    method: "POST",
+    body: JSON.stringify({ answer: val }),
+  });
+  if (view !== selection) return;
+  currentState = r.state;
+  renderState();
+}
+
+async function dismissMissingCard(cardId) {
+  if (!currentProjectId) return;
+  const view = selection;
+  const openBefore = getOpenMissingCards(currentState && currentState.missing_cards);
+  const removedIdx = openBefore.findIndex((c) => c.id === cardId);
+  closeAllConfirm = false;
+  try {
+    const r = await api(`/api/projects/${currentProjectId}/missing/${cardId}/dismiss`, {
+      method: "POST",
+    });
+    if (view !== selection) return;
+    currentState = r.state;
+    renderQuestionsUI(currentState.missing_cards);
+    updateControlCount(currentState.missing_cards, currentState.approvals);
+    if (focusController && focusController.isActive()) focusController.render();
+    if (questionsOpen) {
+      const remainingBtns = Array.from(document.querySelectorAll("#questionsList [data-dismiss-missing]"));
+      if (remainingBtns.length > 0) {
+        const nextBtn = remainingBtns[Math.min(Math.max(0, removedIdx), remainingBtns.length - 1)];
+        if (nextBtn) nextBtn.focus();
+      }
+    }
+  } catch (e) {
+    if (view === selection) showRoundNotice(e.message);
+  }
+}
+
+async function dismissAllMissingCards() {
+  if (!currentProjectId) return;
+  const view = selection;
+  const btn = el("btnCloseAllQuestions");
+  if (btn) btn.disabled = true;
+  try {
+    const r = await api(`/api/projects/${currentProjectId}/missing/dismiss-all`, {
+      method: "POST",
+    });
+    if (view !== selection) return;
+    closeAllConfirm = false;
+    questionsOpen = false;
+    currentState = r.state;
+    renderQuestionsUI(currentState.missing_cards);
+    updateControlCount(currentState.missing_cards, currentState.approvals);
+    if (focusController && focusController.isActive()) focusController.render();
+  } catch (e) {
+    if (btn) btn.disabled = false;
+    if (view === selection) showRoundNotice(e.message);
+  }
+}
+
+function renderQuestionsUI(missing_cards) {
+  const wrap = el("questionsWrap");
+  const lineText = el("questionsLineText");
+  const drawerTitle = el("questionsDrawerTitle");
+  const list = el("questionsList");
+  const drawer = el("questionsDrawer");
+  const toggle = el("questionsToggle");
+  const caret = el("questionsLineCaret");
+  if (!wrap || !list) return;
+
+  const openMissing = getOpenMissingCards(missing_cards);
+  if (openMissing.length === 0) {
+    wrap.hidden = true;
+    questionsOpen = false;
+    closeAllConfirm = false;
+    lastQuestionsKey = "";
+    list.replaceChildren();
+    if (drawer) drawer.hidden = true;
+    if (toggle) toggle.setAttribute("aria-expanded", "false");
+    if (caret) caret.textContent = "▸";
+    syncCloseAllButton(0);
+    return;
   }
 
-  // Approvals (body scrolls independently; Approve / Reject buttons stay pinned!)
+  wrap.hidden = false;
+  const label = openMissing.length === 1 ? "1 question for you" : `${openMissing.length} questions for you`;
+  if (lineText) lineText.textContent = label;
+  if (drawerTitle) drawerTitle.textContent = label;
+  syncCloseAllButton(openMissing.length);
+  if (drawer) drawer.hidden = !questionsOpen;
+  if (toggle) toggle.setAttribute("aria-expanded", String(questionsOpen));
+  if (caret) caret.textContent = questionsOpen ? "▾" : "▸";
+
+  const key = JSON.stringify([currentProjectId, openMissing.map((c) => [c.id, c.raised_by, c.question])]);
+  if (key === lastQuestionsKey) return;
+  lastQuestionsKey = key;
+
+  list.replaceChildren();
+  for (const c of openMissing) {
+    const item = document.createElement("div");
+    item.className = "questions-item";
+    item.dataset.missingId = String(c.id);
+
+    const top = document.createElement("div");
+    top.className = "questions-item-top";
+
+    const text = document.createElement("div");
+    text.className = "questions-item-text";
+    const who = document.createElement("strong");
+    const rawWho = String(c.raised_by || "AI");
+    const prettyWho = AGENT_META[rawWho.toLowerCase()] ? AGENT_META[rawWho.toLowerCase()].name : rawWho;
+    who.textContent = `${prettyWho}: `;
+    text.appendChild(who);
+    text.appendChild(document.createTextNode(c.question || ""));
+    top.appendChild(text);
+
+    const btnDismiss = document.createElement("button");
+    btnDismiss.type = "button";
+    btnDismiss.className = "questions-dismiss-btn";
+    btnDismiss.dataset.dismissMissing = String(c.id);
+    btnDismiss.setAttribute("aria-label", "Close this question");
+    btnDismiss.title = "Close this question";
+    btnDismiss.textContent = "×";
+    btnDismiss.onclick = () => dismissMissingCard(c.id);
+    top.appendChild(btnDismiss);
+    item.appendChild(top);
+
+    const actions = document.createElement("div");
+    actions.className = "questions-item-actions";
+
+    const inp = document.createElement("input");
+    inp.id = `miss-${c.id}`;
+    inp.type = "text";
+    inp.className = "questions-input";
+    inp.placeholder = "Type the real fact...";
+    inp.setAttribute("aria-label", `Answer for ${c.question || "question"}`);
+    inp.onkeydown = (ev) => {
+      if (ev.key === "Enter") {
+        ev.preventDefault();
+        const val = inp.value.trim();
+        if (val) resolveMissingCard(c.id, val);
+      }
+    };
+
+    const btnSave = document.createElement("button");
+    btnSave.type = "button";
+    btnSave.className = "comic-btn";
+    btnSave.dataset.miss = String(c.id);
+    btnSave.dataset.saveMissing = String(c.id);
+    btnSave.textContent = "Save Fact";
+    btnSave.onclick = () => {
+      const val = inp.value.trim();
+      if (!val) return;
+      resolveMissingCard(c.id, val);
+    };
+
+    actions.appendChild(inp);
+    actions.appendChild(btnSave);
+    item.appendChild(actions);
+    list.appendChild(item);
+  }
+}
+
+function renderInlineCards(missing_cards, approvals) {
+  const pending = (approvals || []).filter((a) => a.status === "pending");
+
+  updateControlCount(missing_cards, approvals);
+
+  // Approvals stay big, on top / pinned, always visible!
   const aList = el("approvalList");
   aList.replaceChildren();
   for (const a of pending) {
@@ -1863,56 +2140,18 @@ function renderInlineCards(missing_cards, approvals) {
     aList.appendChild(card);
   }
 
-  // MISSING cards
+  // Open questions live in the quiet 1-line drawer across Comic, List, and Focus (never big boxes).
   const mList = el("missingList");
-  mList.replaceChildren();
-  for (const c of openMissing) {
-    const card = document.createElement("div");
-    card.className = "card missing-card grown";
-
-    const title = document.createElement("div");
-    title.className = "card-title";
-    title.textContent = `MISSING · asked by ${c.raised_by}`;
-    card.appendChild(title);
-
-    const body = document.createElement("div");
-    body.className = "card-body";
-    body.textContent = c.question || "";
-    card.appendChild(body);
-
-    const actions = document.createElement("div");
-    actions.className = "card-actions";
-    const inp = document.createElement("input");
-    inp.id = `miss-${c.id}`;
-    inp.placeholder = "Type the real fact...";
-    const btnSave = document.createElement("button");
-    btnSave.type = "button";
-    btnSave.className = "d pearl drawer-close";
-    btnSave.dataset.miss = String(c.id);
-    btnSave.textContent = "Save Fact";
-    btnSave.onclick = async () => {
-      const val = inp.value.trim();
-      if (!val) return;
-      const view = selection;
-      const r = await api(`/api/projects/${currentProjectId}/missing/${c.id}`, {
-        method: "POST",
-        body: JSON.stringify({ answer: val }),
-      });
-      if (view !== selection) return;
-      currentState = r.state;
-      renderState();
-    };
-    actions.appendChild(inp);
-    actions.appendChild(btnSave);
-    card.appendChild(actions);
-    mList.appendChild(card);
-  }
+  if (mList) mList.replaceChildren();
 
   const dock = el("inlineDock");
   if (dock) {
-    dock.classList.toggle("has-items", totalOpen > 0);
+    dock.classList.toggle("has-items", pending.length > 0);
     syncLayoutMode();
   }
+
+  renderQuestionsUI(missing_cards);
+  syncQuestionsSlot();
 }
 
 function renderState(opts = {}) {
@@ -2187,7 +2426,11 @@ async function sendLiveChat(txt, target, draft = txt, useTools = false) {
           if (st) st.textContent = "streaming…";
         }
         placeholder.dataset.rawText = (placeholder.dataset.rawText || "") + ev.delta;
-        if (bodyEl) renderSafeBody(bodyEl, placeholder.dataset.rawText, true);
+        const cleanStream =
+          window.SplitDeckFormat && typeof window.SplitDeckFormat.stripMissingPrefix === "function"
+            ? window.SplitDeckFormat.stripMissingPrefix(placeholder.dataset.rawText)
+            : placeholder.dataset.rawText;
+        if (bodyEl) renderSafeBody(bodyEl, cleanStream, true);
       } else if (ev.type === "agent_stopped" && ev.agent) {
         answeringAgents.delete(ev.agent);
         syncOrbStates();
@@ -2338,6 +2581,31 @@ if (el("btnCloseSound")) el("btnCloseSound").onclick = () => setSoundOpen(false)
 if (el("btnReading")) el("btnReading").onclick = toggleReadingPanel;
 if (el("btnCloseReading")) el("btnCloseReading").onclick = () => setReadingOpen(false, { restoreFocus: true });
 if (el("btnSoundOpenReading")) el("btnSoundOpenReading").onclick = () => setReadingOpen(true);
+if (el("questionsToggle")) {
+  el("questionsToggle").onclick = () => {
+    const next = !questionsOpen;
+    if (next) {
+      setEnergyOpen(false);
+      setSoundOpen(false);
+      setReadingOpen(false);
+      closeModelPicker();
+      if (comicView) comicView.setMoreOpen(false);
+    }
+    setQuestionsOpen(next);
+  };
+}
+if (el("btnCloseAllQuestions")) {
+  el("btnCloseAllQuestions").onclick = () => {
+    const openMissing = getOpenMissingCards(currentState && currentState.missing_cards);
+    if (!openMissing.length) return;
+    if (!closeAllConfirm) {
+      closeAllConfirm = true;
+      syncCloseAllButton(openMissing.length);
+      return;
+    }
+    dismissAllMissingCards();
+  };
+}
 if (el("btnStopSpeaking")) el("btnStopSpeaking").onclick = stopSpeaking;
 if (el("btnPanelStopSpeaking")) el("btnPanelStopSpeaking").onclick = stopSpeaking;
 if (el("chkVoiceEnabled")) {
@@ -2528,6 +2796,10 @@ el("chatForm").onsubmit = async (ev) => {
 document.addEventListener("keydown", (ev) => {
   if (comicView && comicView.handleKeydown(ev)) return;
   if (ev.key === "Escape") {
+    if (questionsOpen) {
+      setQuestionsOpen(false, { restoreFocus: true });
+      return;
+    }
     const anyOverlay =
       energyOpen ||
       soundOpen ||
@@ -2602,16 +2874,13 @@ if (window.SplitDeckComic && typeof window.SplitDeckComic.createComicController 
       fetch(`/api/projects/${currentProjectId}/coach/stop`, { method: "POST" }).catch(() => {});
     },
     decideApproval: (id, decision) => decideApproval(id, decision),
-    resolveMissing: async (cardId, answer) => {
-      if (!currentProjectId) return;
-      const view = selection;
-      const r = await api(`/api/projects/${currentProjectId}/missing/${cardId}`, {
-        method: "POST",
-        body: JSON.stringify({ answer }),
-      });
-      if (view !== selection) return;
-      currentState = r.state;
-      renderState();
+    resolveMissing: (cardId, answer) => resolveMissingCard(cardId, answer),
+    syncQuestions: () => {
+      if (currentState) {
+        renderQuestionsUI(currentState.missing_cards);
+        updateControlCount(currentState.missing_cards, currentState.approvals);
+        syncQuestionsSlot();
+      }
     },
     openModelPicker: (ag) => openModelPicker(ag),
     resetToAuto: (ag) => saveAgentModelPref(ag, "auto", "auto"),
@@ -2678,24 +2947,22 @@ if (window.SplitDeckFocus && typeof window.SplitDeckFocus.createFocusController 
       setEnergyOpen(false);
       setSoundOpen(false);
       setReadingOpen(false);
+      setQuestionsOpen(false);
       closeModelPicker();
       if (el("comicMorePanel")?.classList.contains("open")) {
         el("btnCloseComicMore")?.click();
       }
     },
+    syncQuestionsSlot: () => syncQuestionsSlot(),
     revealApproval: () => {
       const pickApprovalTarget = () => {
         if (viewMode === "comic") {
           return (
             document.querySelector("#comicNowBar [data-comic-approve]") ||
-            document.querySelector("#comicNowBar [data-missing-id] input") ||
             document.querySelector("#comicNowBar button:not([hidden])")
           );
         }
-        return (
-          document.querySelector("#approvalList button:not([hidden])") ||
-          document.querySelector("#missingList input")
-        );
+        return document.querySelector("#approvalList button:not([hidden])");
       };
       const focusNow = () => {
         const target = pickApprovalTarget();

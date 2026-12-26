@@ -41,6 +41,8 @@ _TABLE_SEP_RE = re.compile(r"^\s*\|?[\s:-]+\|[\s|:-]*$")
 _MD_HEADING_RE = re.compile(r"^\s{0,3}#{1,6}\s+")
 _MD_QUOTE_RE = re.compile(r"^\s*>\s?")
 _MD_BULLET_RE = re.compile(r"^\s*(?:[-*+]|\d+[.)])\s+")
+_MD_MISSING_LINE_RE = re.compile(r"^\s*(?:\*\*|__|`)?MISSING(?:\*\*|__|`)?\s*:\s*(?:\*\*|__|`)?\s*")
+_MD_MISSING_INLINE_RE = re.compile(r"(?<!\w)(?:\*\*|__)?MISSING(?:\*\*|__)?\s*:\s*(?:\*\*|__)?\s*")
 
 
 @dataclass
@@ -133,6 +135,8 @@ def _clean_markdown_body(raw: str, *, allow_speech_tags: bool) -> str:
         line = _MD_HEADING_RE.sub("", line)
         line = _MD_QUOTE_RE.sub("", line)
         line = _MD_BULLET_RE.sub("", line)
+        line = _MD_MISSING_LINE_RE.sub("", line)
+        line = _MD_MISSING_INLINE_RE.sub("", line)
         kept_lines.append(line)
     s = "\n".join(kept_lines)
 
