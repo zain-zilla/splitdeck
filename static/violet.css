@@ -100,3 +100,82 @@ body.comic-theme-punk .view-switch-btn {
   .comic-theme-punk .comic-tag-meta { font-size: 13px; white-space: normal; }
   .comic-theme-punk .comic-panel[data-seat="host"] .comic-avatar-wrap { width: 38%; }
 }
+
+/* Shared surfaces, including List and Focus */
+body.comic-theme-punk {
+  --deck-shell: var(--comic-reader-crop);
+  --deck-frame: none;
+  --bg: var(--punk-line);
+  --text: var(--punk-cream);
+  --muted: #decbe8;
+  --claude: var(--comic-c);
+  --gemini: var(--comic-g);
+  --gpt: var(--comic-p);
+  --all: var(--text);
+  --punk-control: #291339;
+  --punk-bar: rgba(16,5,28,.95);
+  --comic-panel-radius: 8px;
+  --comic-bubble-radius: 8px;
+  --comic-code-bg: var(--punk-line);
+  --comic-code-ink: var(--punk-cream);
+  --comic-now-shadow: none;
+}
+body.comic-theme-punk.view-list:not(.focus-mode) .panel-wrap {
+  background: var(--punk-bar);
+  border-image: none;
+}
+body.comic-theme-punk.focus-mode #layout { background-color: var(--punk-line) !important; }
+.comic-theme-punk .host-img { content: var(--comic-host-image); object-fit: contain; }
+body.comic-theme-punk .grown,
+.comic-theme-punk :is(.questions-line, .focus-approval-line, .sound-section, .what-read-box, .action-strip, .msg.speaker_summary) {
+  background: var(--punk-panel);
+  color: var(--text);
+  border-color: var(--comic-pill-border);
+  border-radius: 8px;
+  box-shadow: none;
+}
+.comic-theme-punk :is(.msg-body, .focus-card, .questions-drawer, .comic-reader-bubble) {
+  border-radius: 8px;
+  background: var(--comic-paper);
+  color: var(--comic-paper-ink);
+}
+.comic-theme-punk .questions-drawer { border-color: var(--comic-h); }
+.comic-theme-punk .comic-reader-frame::before { background: var(--comic-backdrop-image) center / cover; }
+.comic-theme-punk :is(.sender-name,.focus-speaker,.comic-reader-speaker) {
+  font-family: "Permanent Marker", var(--comic-body-font);
+}
+.comic-theme-punk :is(button.plate, .read-opt-btn:not(.active), .tools-label, select, .comic-more-row select, input[type="number"], .target-select) {
+  color: var(--text);
+  background: var(--punk-control);
+  border: 1px solid var(--comic-pill-border);
+  box-shadow: none;
+  border-radius: 6px;
+  min-height: 44px;
+}
+.comic-theme-punk :is(.deck-header button.hdr-btn, .comic-btn.dark-pill) {
+  background: var(--comic-pill-bg);
+  color: var(--text);
+}
+.comic-theme-punk :is(button.pearl, #btnSend, #btnWeb[aria-pressed="true"], .view-switch-btn.active) {
+  background: var(--comic-hot);
+  color: var(--comic-hot-ink);
+  border-color: var(--comic-hot);
+  box-shadow: none;
+}
+.comic-theme-punk :is(button,select,input) { accent-color: var(--comic-hot); }
+.comic-theme-punk :is(.grown, .action-strip) button { min-height: 44px; min-width: 44px; }
+body.comic-theme-punk #chatForm .composer-pill {
+  background: var(--punk-bar);
+  border: 2px solid var(--punk-lilac);
+  border-radius: 8px;
+}
+body.comic-theme-punk #btnSend { border-radius: 8px; }
+.comic-theme-punk #btnWeb {
+  background: var(--punk-control);
+  border-color: var(--punk-lilac);
+  border-radius: 8px;
+}
+body.comic-theme-punk #comicTargetBtn { font-size: 15px; border-radius: 6px; }
+.comic-theme-punk #webProgress { color: var(--punk-lilac); }
+.comic-theme-punk .comic-caption-label { font-size: 13px; }
+.comic-theme-punk #webFilesHint { margin: 0; color: var(--muted); }

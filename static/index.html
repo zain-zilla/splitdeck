@@ -34,6 +34,8 @@
     }
 
     :root {
+      --deck-shell: url("/static/look/shell.webp");
+      --deck-frame: url("/static/look/panel_frame.webp");
       --bg: #050708;
       --text: #e6eeea;
       --muted: #b5c4be;
@@ -239,7 +241,7 @@
       flex: none;
       width: 100%;
       height: 292px;
-      background-image: url("/static/look/shell.webp");
+      background-image: var(--deck-shell);
       background-size: 310% 819px;
       background-position: 0 -320px;
       background-repeat: no-repeat;
@@ -640,7 +642,7 @@
       height: 58px;
       margin: 0 auto 4px;
       border-radius: 50%;
-      background-image: url("/static/look/shell.webp");
+      background-image: var(--deck-shell);
       background-size: 742px 499px;
       box-shadow: 0 0 0 1px rgba(230, 238, 234, 0.22);
     }
@@ -1413,7 +1415,7 @@
         flex: none;
         width: calc(440 * var(--s));
         height: 100dvh;
-        background: url("/static/look/shell.webp") 0 0 / calc(1280 * var(--s)) calc(860 * var(--s)) no-repeat;
+        background: var(--deck-shell) 0 0 / calc(1280 * var(--s)) calc(860 * var(--s)) no-repeat;
         overflow: visible;
         z-index: 2;
       }
@@ -1584,7 +1586,7 @@
         background: transparent;
         box-shadow: none;
         border: 0 solid;
-        border-image: url("/static/look/panel_frame.webp") 260 260 260 200 fill / calc(130 * var(--s)) calc(130 * var(--s)) calc(130 * var(--s)) calc(100 * var(--s)) stretch;
+        border-image: var(--deck-frame) 260 260 260 200 fill / calc(130 * var(--s)) calc(130 * var(--s)) calc(130 * var(--s)) calc(100 * var(--s)) stretch;
         padding: calc(36 * var(--s)) calc(42 * var(--s)) calc(34 * var(--s)) calc(32 * var(--s));
       }
 
@@ -1643,7 +1645,7 @@
         var raw = localStorage.getItem("splitdeck.reading.v2");
         if (!raw) return;
         var s = JSON.parse(raw);
-        if (s && (s.paper === "cream" || s.paper === "gray" || s.paper === "dark")) {
+        if (s && (s.paper === "cream" || s.paper === "gray" || s.paper === "white" || s.paper === "dark")) {
           document.body.dataset.paper = s.paper;
         }
       } catch (e) {}
@@ -2023,6 +2025,7 @@
             <div class="read-label">Paper</div>
             <div class="read-choices" role="group" aria-label="Paper">
               <button type="button" class="read-opt-btn" data-read-paper="cream" aria-pressed="false">Cream</button>
+              <button type="button" class="read-opt-btn" data-read-paper="white" aria-pressed="false">White</button>
               <button type="button" class="read-opt-btn" data-read-paper="gray" aria-pressed="false">Soft gray</button>
               <button type="button" class="read-opt-btn active" data-read-paper="dark" aria-pressed="true">Dark</button>
             </div>

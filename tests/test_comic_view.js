@@ -1007,6 +1007,33 @@ async function main() {
         !getComputedStyle(grid.querySelector(".comic-tag-picker")).fontFamily.includes("Permanent Marker") ||
         !getComputedStyle(grid.querySelector(".comic-say")).fontFamily.includes("Atkinson")) throw Error("Punk artwork");
   });
+  await evaluate(() => {
+    const visible = node => node.checkVisibility() && node.getBoundingClientRect().width > 0;
+    for (const [open, selector, close] of [
+      ["btnMap","aside.right","btnCloseMap"], ["btnSound","#soundPanel","btnCloseSound"],
+      ["btnComicMore","#comicMorePanel","btnCloseComicMore"]
+    ]) {
+      el(open).click();
+      const panel = document.querySelector(selector);
+      if (!visible(panel) || getComputedStyle(panel).backgroundColor !== "rgb(18, 5, 31)") throw Error(selector);
+      el(close).click();
+    }
+    el("btnComicMore").click();
+    el("comicMoreReading").click();
+    const preview = el("readingExampleBox");
+    if (!visible(preview)) throw Error("Reading preview");
+    for (const [paper, color] of [["cream","rgb(246, 241, 228)"],["white","rgb(255, 255, 255)"],["dark","rgb(21, 10, 32)"]]) {
+      document.querySelector('[data-read-paper="'+paper+'"]').click();
+      if (getComputedStyle(preview).backgroundColor !== color) throw Error("Reading " + paper);
+    }
+    document.querySelector('[data-read-font="lexend"]').click();
+    document.querySelector('[data-read-size="xl"]').click();
+    const style = getComputedStyle(document.querySelector(".comic-say"));
+    if (!style.fontFamily.includes("Lexend") || parseFloat(style.fontSize)<=18) throw Error("Reading font override");
+    document.querySelector('[data-read-font="atkinson"]').click();
+    document.querySelector('[data-read-size="md"]').click();
+    el("btnCloseReading").click();
+  });
   if (errors.length) throw Error(errors.join("; "));
   console.log("Comic View Chrome tests passed across all 6 sizes (390x660, 390x844, 829x1036, 907x1053, 1280x860, 1920x1000)");
 }
