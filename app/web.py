@@ -111,7 +111,7 @@ def follow_up(messages, web):
         lines = ["Previous question: " + prior[start]["content"], "Previous host: " + host]
     else:
         last = max((i for i,m in enumerate(prior) if m["kind"] == "web"), default=-1)
-        if last < 0:
+        if last < 0 or sum(m["sender"] == "zilla" for m in prior[last+1:]) >= 2:
             return ""
         start = max((i for i,m in enumerate(prior[:last]) if m["sender"] == "zilla"), default=-1)
         lines = [m["sender"] + ": " + present_web(m)["content"][:1200]

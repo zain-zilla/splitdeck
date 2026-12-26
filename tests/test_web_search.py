@@ -107,6 +107,40 @@ def test_fuel_leak_context():
     assert "Fuel leak" not in str(_history_messages(rows))
 
 
+def test_normal_chat_becomes_fast_after_two_followups(tmp_path):
+    from app.web import follow_up, WEB_LABEL
+
+    calls = []
+
+    class Adapter:
+        name = "claude"
+        is_fake = False
+
+        def send(self, **request):
+            calls.append(request)
+            text = (
+                "2026-12-23: Fuel leak delayed launch. https://example.org/news"
+                if request["role"] == "web"
+                else "Normal reply."
+            )
+            return AdapterResult(ok=True, text=text, model="test")
+
+    db = Database(tmp_path / "web_fast.db")
+    pid = db.create_project("Studio", str(tmp_path), [], "Music")["id"]
+    runner = CliAgentRunner(registry=AdapterRegistry(adapters={"claude": Adapter()}))
+    client = TestClient(create_app(db=db, runner=runner))
+
+    assert client.post(f"/api/projects/{pid}/chat", json={"target": "claude", "text": "Space news", "web": True}).json()["ok"]
+    assert client.post(f"/api/projects/{pid}/chat", json={"target": "claude", "text": "Tell me more about that fuel leak"}).json()["ok"]
+    assert client.post(f"/api/projects/{pid}/chat", json={"target": "claude", "text": "When is the next launch?"}).json()["ok"]
+    assert client.post(f"/api/projects/{pid}/chat", json={"target": "claude", "text": "Give me a bass idea"}).json()["ok"]
+
+    assert [c["role"] for c in calls] == ["web", "web_context", "web_context", "chat"]
+    assert WEB_LABEL in calls[1]["prompt"] and WEB_LABEL in calls[2]["prompt"]
+    assert WEB_LABEL not in calls[3]["prompt"]
+    assert follow_up(db.get_messages(pid) + [dict(sender="zilla", kind="chat", content="Another normal question")], False) == ""
+
+
 def test_warning_examples():
     from app.speaker import warnings_in, needs_warning
     for text, expected in json.loads(Path(__file__).with_name("warnings.json").read_text()).items():
