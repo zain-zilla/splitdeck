@@ -158,6 +158,7 @@ function syncMediaMotion() {
   }
 
   syncHostImages();
+  hostFace.refresh();
 
   const still = shouldUseStill();
   document.querySelectorAll(".orb-img").forEach((img) => {
@@ -208,6 +209,7 @@ function swapHost() {
   writeStorage("splitdeck.host", hostChoice);
   comicView?.render({forceRebuild:true});
   syncHostImages();
+  hostFace.refresh();
 }
 
 function toggleCalm() {
@@ -509,6 +511,7 @@ async function pickTarget(target) {
 function setBusy(flag, label = "") {
   if (label === "Loading...") el("webProgress").hidden = true;
   busy = flag;
+  hostFace.busy(flag && label !== "Loading...");
   el("btnPlan").disabled = flag || !currentProjectId;
   el("btnFix").disabled = flag || !currentProjectId;
   el("btnSummarise").disabled = flag || !currentProjectId;
@@ -775,7 +778,9 @@ function setAnswerGlow(target, seq) {
   if (seq !== voicePlaySeq) return;
   document.querySelector(".msg.reading-now")?.classList.remove("reading-now");
   delete document.body.dataset.speakingSeat;
-  const seat = target?.closest("[data-seat]")?.dataset.seat;
+  const seat = target?.closest("[data-seat]")?.dataset.seat ||
+    ["claude","gemini","gpt"].find(name => target?.closest(".msg."+name));
+  hostFace.speak(target ? (["claude","gemini","gpt"].includes(seat) ? seat : "host") : "");
   if (["claude", "gemini", "gpt"].includes(seat)) document.body.dataset.speakingSeat = seat;
   target?.closest(".msg:not(.speaker_summary)")?.classList.add("reading-now");
 }
@@ -998,7 +1003,8 @@ async function speakWithLocalBrowserVoice(cleanedText, seq, { rate = 1.0, target
       readAlongController.start({ container: targetEl, spoken: cleanedText });
       readAlongController.attachUtterance(utt, utt.rate);
     }
-    utt.onstart = () => setAnswerGlow(targetEl, seq);
+    utt.addEventListener?.("boundary",hostFace.boundary);
+    utt.onstart = () => { setAnswerGlow(targetEl || document.body, seq); hostFace.boundary(); };
     utt.onend = () => {
       if (seq === voicePlaySeq) {
         if (readAlongController) readAlongController.stop();
@@ -1210,12 +1216,13 @@ async function speakText(rawText, { manual = false, speaker = "host", style = nu
         // Coach 12 plays clean with no Host character effect and no echo, at pitch-preserved voiceSpeed.
         applyVoicePlaybackRate(audio, { setDirectVolume: true });
       }
+      hostFace.meter(audio, useHostFx ? hostVoice.output : null);
       audio.addEventListener("loadedmetadata", () => {
         if (seq === voicePlaySeq && activeVoiceAudio === audio) {
           applyVoicePlaybackRate(audio, { setDirectVolume: !useHostFx });
         }
       }, { once: true });
-      audio.addEventListener("playing", () => setAnswerGlow(resolveLiveTarget(), seq));
+      audio.addEventListener("playing", () => setAnswerGlow(resolveLiveTarget() || document.body, seq));
       for (const event of ["pause", "waiting", "ended"]) {
         audio.addEventListener(event, () => setAnswerGlow(null, seq));
       }
@@ -1241,7 +1248,7 @@ async function speakText(rawText, { manual = false, speaker = "host", style = nu
       if (media) {
         if (isNdjson) {
           await streamNdjsonMp3(res, media, audio, ctrl.signal, (align) => {
-            if (seq === voicePlaySeq && readAlongController) readAlongController.pushAlignment(align);
+            if (seq === voicePlaySeq) { hostFace.alignment(align); readAlongController?.pushAlignment(align); }
           });
         } else {
           await streamMp3(res, media, audio, ctrl.signal);
@@ -2216,6 +2223,7 @@ function renderState(opts = {}) {
   const oldTop = feed.scrollTop;
   const follow = nearBottom(feed);
   const { project, messages, missing_cards, approvals, stats, active_round } = currentState;
+  hostFace.update(currentState);
 
   el("projTitle").textContent = project.name;
   el("projFolder").textContent = project.folder;

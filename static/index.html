@@ -1663,7 +1663,7 @@
     <!-- Left Stage (Wide) / Top Host Header (Phone) -->
     <section id="stage" class="stage" aria-label="Team host and seats">
       <button id="btnHostStage" type="button" class="host-btn" aria-label="Change host">
-        <img id="hostHood" class="host-img" src="/static/look/hood_still.webp" data-still="/static/look/hood_still.webp" data-anim="/static/look/hood.webp" alt="Your radio host: a floating hooded figure with three glowing eyes and headphones" />
+        <img id="hostHood" class="host-img" src="/static/look/alien_blank.webp" data-still="/static/look/alien_blank.webp" data-anim="/static/look/alien_blank.webp" alt="Your radio host: a floating hooded figure with three glowing eyes and headphones" />
         <img id="hostMask" class="host-img hidden-host" data-still="/static/look/mask_still.webp" data-anim="/static/look/mask.webp" alt="Your radio host: a robotic mask with three eyes, headphones and floating rings" />
       </button>
 
@@ -2121,6 +2121,7 @@
             <button id="comicMoreFix" type="button" class="d plate">Fix Loop (F)</button>
             <button id="comicMoreSummarise" type="button" class="d plate">Summarise</button>
             <button id="comicMoreWhereWasI" type="button" class="d pearl">Where was I?</button>
+            <div id="faceButtons">Faces <span id="faceStatus" role="status"></span></div>
             <button id="comicMoreSwapHost" type="button" class="d plate">Change host</button>
           </div>
           <label class="comic-more-row">
@@ -2180,7 +2181,7 @@
           <div class="focus-inner">
             <button id="focusApprovalBtn" type="button" class="focus-approval-line" hidden></button>
             <article id="focusCard" class="focus-card" data-seat="host">
-              <div class="focus-card-head">
+              <div class="focus-card-head"><img id="focusHost" alt="SplitDeck host" width="72" height="86">
                 <span id="focusSpeaker" class="focus-speaker">Focus</span>
                 <span id="focusWarningBadge" class="focus-warning-badge" hidden></span>
                 <span id="focusCounter" class="focus-counter" hidden></span>
@@ -2390,6 +2391,7 @@
   <script src="/static/host-voice.js"></script>
   <script src="/static/comic.js"></script>
   <script src="/static/code-room.js"></script>
+  <script src="/static/host-face.js"></script>
   <script src="/static/app.js"></script>
 
 </body>

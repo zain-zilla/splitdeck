@@ -151,7 +151,7 @@ body.comic-theme-punk.view-list:not(.focus-mode) .panel-wrap {
   border-image: none;
 }
 body.comic-theme-punk.focus-mode #layout { background-color: var(--punk-line) !important; }
-.comic-theme-punk .host-img { content: var(--comic-host-image); object-fit: contain; }
+.comic-theme-punk .host-img { object-fit: contain; }
 body.comic-theme-punk .grown,
 .comic-theme-punk :is(.questions-line, .focus-approval-line, .sound-section, .what-read-box, .action-strip, .msg.speaker_summary) {
   background: var(--punk-panel);

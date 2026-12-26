@@ -629,8 +629,8 @@
     const $ = (id) => document.getElementById(id);
 
     const hostImage = () => document.body.classList.contains("comic-theme-punk")
-      ? "/static/look/punk_host.webp"
-      : ctx.getHost() === "mask" ? "/static/look/mask_host.webp" : "/static/look/alien_host.webp";
+      ? "/static/look/punk_blank.webp"
+      : ctx.getHost() === "mask" ? "/static/look/mask_host.webp" : "/static/look/alien_blank.webp";
 
     function currentRounds() {
       const appState = ctx.getState();
@@ -1599,7 +1599,7 @@
         btn.className = "comic-mini-seat";
         btn.setAttribute("aria-label", `Jump to ${p.title}`);
         const im = document.createElement("img");
-        im.src = p.seat === "host" ? hostImage() : ORB_SRC[p.seat];
+        im.src = p.seat === "host" ? "/static/look/logo_top.webp" : ORB_SRC[p.seat];
         im.alt = "";
         btn.appendChild(im);
         const lbl = document.createElement("span");
@@ -1619,7 +1619,7 @@
       speaker.appendChild(buildNameTag(panel));
       const orb = document.createElement("img");
       orb.className = "comic-reader-orb";
-      orb.src = panel.seat === "host" ? hostImage() : (ctx.shouldUseStill() ? ORB_SRC[panel.seat] : ORB_ANIM[panel.seat]);
+      orb.src = panel.seat === "host" ? "/static/look/logo_top.webp" : (ctx.shouldUseStill() ? ORB_SRC[panel.seat] : ORB_ANIM[panel.seat]);
       orb.alt = "";
       speaker.appendChild(orb);
 

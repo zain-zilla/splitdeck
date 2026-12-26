@@ -293,7 +293,7 @@ async function checkMoreMenu() {
     const bubble = host.querySelector(".comic-bubble").getBoundingClientRect();
     if (r.height !== 44 || r.width !== 44 || (r.bottom > bubble.top && r.left < bubble.right))
       issues.push("Host swap size or overlap " + JSON.stringify({width:innerWidth, r, bubble}));
-    for (const image of ["mask_host.webp","alien_host.webp"]) {
+    for (const image of ["mask_host.webp","alien_blank.webp"]) {
       click(swap);
       const avatar = host.querySelector(".comic-host-img");
       await avatar.decode();
@@ -809,6 +809,22 @@ async function main() {
 
   const errors = [];
   errors.push(...(await evaluate(runComicChecks)));
+  await evaluate(async () => {
+    hostChoice = "hood";
+    calmPref = true;
+    syncMediaMotion();
+    hostFace.speak("gemini");
+    await new Promise(r => setTimeout(r,150));
+    const face = document.querySelector(".living-face");
+    if (face?.dataset.face !== "speak" || !face.offsetWidth) throw Error("Missing speaking face");
+    const pixels = face.toDataURL();
+    await new Promise(r => setTimeout(r,160));
+    if (pixels !== face.toDataURL()) throw Error("Calm face moved");
+    hostFace.speak("");
+    hostFace.busy(true);
+    if (face.dataset.face !== "think") throw Error("Missing thinking face");
+    hostFace.busy(false);
+  });
   console.log("Opacity test", JSON.stringify(await evaluate(() => window.opacityResult)));
 
   await command("Emulation.setDeviceMetricsOverride", {width:907,height:1053,deviceScaleFactor:1,mobile:false});
@@ -1042,6 +1058,22 @@ async function main() {
   if (!comicPersisted) errors.push("Comic view mode did not persist after reload");
 
   await checkLook("alien", errors);
+  // Keep the other animations still to isolate the resting host.
+  await evaluate(() => {
+    document.body.classList.remove("calm");
+    hostFace.busy(false);
+    hostFace.refresh();
+  });
+  await command("Performance.enable");
+  const sampleCPU = async () => {
+    const {metrics} = await command("Performance.getMetrics");
+    return Object.fromEntries(metrics.map(m=>[m.name,m.value]));
+  };
+  const startCPU = await sampleCPU();
+  await new Promise(resolve => setTimeout(resolve,5000));
+  const endCPU = await sampleCPU();
+  console.log("Resting host renderer CPU percent",100*(endCPU.ThreadTime-startCPU.ThreadTime)/(endCPU.Timestamp-startCPU.Timestamp));
+  await command("Performance.disable");
   await evaluate(() => {
     el("btnViewList").click();
     el("btnComicMore").click();
@@ -1071,7 +1103,7 @@ async function main() {
     const grid = el("comicGrid");
     const paper = grid.querySelector(".comic-paper");
     if (!getComputedStyle(paper).filter.includes("rough") || !paper.children[1].getAttribute("d").startsWith("M8 ") ||
-        !grid.querySelector(".comic-host-img").src.endsWith("/punk_host.webp") ||
+        !grid.querySelector(".comic-host-img").src.endsWith("/punk_blank.webp") ||
         !grid.querySelector(".comic-outline") || grid.querySelector(".comic-art mask") ||
         !grid.querySelector(".comic-art image").getAttribute("href").includes("shell_punk2") ||
         !getComputedStyle(grid.querySelector(".comic-tag-picker")).fontFamily.includes("Permanent Marker") ||
