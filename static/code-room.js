@@ -9,10 +9,30 @@
 })(typeof window !== "undefined" ? window : globalThis, function () {
   "use strict";
 
+  const STORAGE_NOTE = "splitdeck.codeRoom.note";
+  const STORAGE_FOLDER = "splitdeck.codeRoom.folder";
+
   function readCodeToken() {
     if (typeof document === "undefined") return "";
     const meta = document.querySelector('meta[name="splitdeck-code-token"]');
     return meta ? String(meta.getAttribute("content") || "").trim() : "";
+  }
+
+  function readStore(key, fallback) {
+    try {
+      const v = window.localStorage.getItem(key);
+      return v === null ? fallback : v;
+    } catch {
+      return fallback;
+    }
+  }
+
+  function writeStore(key, value) {
+    try {
+      window.localStorage.setItem(key, String(value));
+    } catch {
+      /* ignore */
+    }
   }
 
   function makeNode(tag, attrs, text) {
@@ -37,10 +57,302 @@
       built: false,
       canRun: true,
       enteredAt: 0,
+      notePath: readStore(STORAGE_NOTE, ""),
+      folderPath: readStore(STORAGE_FOLDER, ""),
+      stepInfo: null,
+      files: [],
+      openFile: "",
+      openSha: null,
+      dirty: false,
+      conflictPending: false,
+      conflictDiskContent: "",
+      conflictDiskSha: "",
+      saveTimer: null,
+      saving: false,
       nodes: {},
     };
 
     const $ = (id) => document.getElementById(id);
+
+    function codeHeaders() {
+      return {
+        "Content-Type": "application/json",
+        "X-SplitDeck-Code-Token": readCodeToken(),
+      };
+    }
+
+    function setFileStatus(msg) {
+      if (state.nodes.fileStatus) {
+        state.nodes.fileStatus.textContent = String(msg || "");
+      }
+    }
+
+    function clearConflict() {
+      state.conflictPending = false;
+      state.conflictDiskContent = "";
+      state.conflictDiskSha = "";
+      if (state.nodes.conflictBox) {
+        state.nodes.conflictBox.hidden = true;
+        state.nodes.conflictBox.replaceChildren();
+      }
+    }
+
+    function showConflict(detail, diskContent, diskSha) {
+      state.conflictPending = true;
+      state.conflictDiskContent = String(diskContent || "");
+      state.conflictDiskSha = String(diskSha || "");
+      const box = state.nodes.conflictBox;
+      if (!box) return;
+      box.replaceChildren();
+      box.append(makeNode("div", null, detail || "This file changed outside SplitDeck. Save over it?"));
+      const row = makeNode("div", { className: "cr-row" });
+      const btnOverwrite = makeNode("button", { id: "btnCodeForceSave", type: "button", className: "cr-btn primary" }, "Save over it");
+      const btnReload = makeNode("button", { id: "btnCodeReloadDisk", type: "button", className: "cr-btn" }, "Reload from disk");
+      btnOverwrite.addEventListener("click", () => saveCurrentFile({ force: true }));
+      btnReload.addEventListener("click", () => {
+        if (state.nodes.editor) {
+          state.nodes.editor.value = state.conflictDiskContent;
+          updateLineNumbers();
+        }
+        state.openSha = state.conflictDiskSha;
+        state.dirty = false;
+        clearConflict();
+        setFileStatus(`Reloaded ${state.openFile} from disk.`);
+      });
+      row.append(btnOverwrite, btnReload);
+      box.append(row);
+      box.hidden = false;
+    }
+
+    function updateLineNumbers(highlightLine) {
+      const { editor, gutter } = state.nodes;
+      if (!editor || !gutter) return;
+      const count = Math.max(1, String(editor.value || "").split("\n").length);
+      const frag = document.createDocumentFragment();
+      for (let i = 1; i <= count; i++) {
+        const cls = highlightLine === i ? "cr-gutter-line active-line" : "cr-gutter-line";
+        frag.appendChild(makeNode("span", { className: cls }, String(i)));
+      }
+      gutter.replaceChildren(frag);
+      gutter.scrollTop = editor.scrollTop;
+    }
+
+    function renderFileTabs() {
+      const listEl = state.nodes.fileList;
+      if (!listEl) return;
+      listEl.replaceChildren();
+      if (!state.files.length) {
+        listEl.append(makeNode("span", { className: "cr-muted" }, "No files yet. Press New file to start."));
+        return;
+      }
+      for (const fname of state.files) {
+        const active = fname === state.openFile;
+        const btn = makeNode("button", {
+          type: "button",
+          role: "tab",
+          className: active ? "cr-file-tab active" : "cr-file-tab",
+          "aria-selected": String(active),
+          "data-code-file": fname,
+        }, fname);
+        btn.addEventListener("click", () => openPracticeFile(fname));
+        listEl.append(btn);
+      }
+    }
+
+    async function loadStep(noteOverride) {
+      const targetNote = noteOverride !== undefined ? noteOverride : state.notePath;
+      const qs = targetNote ? `?note=${encodeURIComponent(targetNote)}` : "";
+      try {
+        const res = await fetch(`/api/code/step${qs}`, { cache: "no-store" });
+        const data = await res.json();
+        if (!res.ok || !data.ok) {
+          if (state.nodes.stepText) state.nodes.stepText.textContent = data.detail || "Could not load today's step.";
+          return;
+        }
+        state.stepInfo = data;
+        state.notePath = data.note_path || targetNote;
+        if (state.nodes.stepText) {
+          if (!data.exists) {
+            state.nodes.stepText.textContent = `Note not found: ${data.note_name || state.notePath}`;
+          } else if (data.step_text) {
+            state.nodes.stepText.textContent = data.step_text;
+          } else if (data.all_steps_done) {
+            state.nodes.stepText.textContent = "All steps in this note are checked off.";
+          } else {
+            state.nodes.stepText.textContent = "No open - [ ] step found under ## Steps in this note.";
+          }
+        }
+        if (state.nodes.stepNoteName) {
+          state.nodes.stepNoteName.textContent = data.note_name ? `From ${data.note_name} (read-only)` : "";
+        }
+        if (state.nodes.noteSelect && Array.isArray(data.available_notes)) {
+          state.nodes.noteSelect.replaceChildren();
+          for (const item of data.available_notes) {
+            const opt = makeNode("option", { value: item.path }, item.label);
+            if (item.path.toLowerCase() === String(data.note_path || "").toLowerCase()) {
+              opt.selected = true;
+            }
+            state.nodes.noteSelect.append(opt);
+          }
+        }
+      } catch {
+        if (state.nodes.stepText) state.nodes.stepText.textContent = "Could not load today's step.";
+      }
+    }
+
+    async function loadFiles({ openFirst = true } = {}) {
+      const qs = state.folderPath ? `?folder=${encodeURIComponent(state.folderPath)}` : "";
+      try {
+        const res = await fetch(`/api/code/files${qs}`, { cache: "no-store" });
+        const data = await res.json();
+        if (!res.ok || !data.ok) {
+          setFileStatus(data.detail || "Could not list files.");
+          return;
+        }
+        state.folderPath = data.folder || state.folderPath;
+        if (state.nodes.folderInput) state.nodes.folderInput.value = state.folderPath;
+        state.files = Array.isArray(data.files) ? data.files : [];
+        if (state.openFile && !state.files.includes(state.openFile)) {
+          state.openFile = "";
+          state.openSha = null;
+        }
+        renderFileTabs();
+        if (!data.exists) {
+          setFileStatus(`Folder not created yet (${state.folderPath}). Press New file to create it.`);
+        } else if (!state.files.length) {
+          setFileStatus(`Folder: ${state.folderPath}`);
+        }
+        if (openFirst && !state.openFile && state.files.length) {
+          await openPracticeFile(state.files[0]);
+        } else if (!state.openFile && state.nodes.openFileLabel) {
+          state.nodes.openFileLabel.textContent = "No file open";
+        }
+      } catch {
+        setFileStatus("Could not list practice folder.");
+      }
+    }
+
+    async function openPracticeFile(name) {
+      if (!name) return;
+      if (state.saveTimer) {
+        clearTimeout(state.saveTimer);
+        state.saveTimer = null;
+      }
+      clearConflict();
+      const qs = `?folder=${encodeURIComponent(state.folderPath)}&name=${encodeURIComponent(name)}`;
+      try {
+        const res = await fetch(`/api/code/file${qs}`, { cache: "no-store" });
+        const data = await res.json();
+        if (!res.ok || !data.ok) {
+          setFileStatus(data.detail || `Could not open ${name}.`);
+          return;
+        }
+        state.openFile = data.name;
+        state.openSha = data.sha256;
+        state.dirty = false;
+        if (state.nodes.editor) {
+          state.nodes.editor.value = data.content || "";
+          updateLineNumbers();
+        }
+        if (state.nodes.openFileLabel) state.nodes.openFileLabel.textContent = data.name;
+        renderFileTabs();
+        setFileStatus(`Opened ${data.name}`);
+      } catch {
+        setFileStatus(`Could not open ${name}.`);
+      }
+    }
+
+    async function saveCurrentFile({ force = false, auto = false } = {}) {
+      if (!state.openFile || state.saving) return false;
+      if (auto && state.conflictPending) return false;
+      if (state.saveTimer) {
+        clearTimeout(state.saveTimer);
+        state.saveTimer = null;
+      }
+      state.saving = true;
+      try {
+        const res = await fetch("/api/code/file", {
+          method: "POST",
+          headers: codeHeaders(),
+          body: JSON.stringify({
+            folder: state.folderPath,
+            name: state.openFile,
+            content: state.nodes.editor ? state.nodes.editor.value : "",
+            expected_sha256: state.openSha,
+            force: Boolean(force),
+          }),
+        });
+        const data = await res.json().catch(() => ({}));
+        if (res.status === 409 && data.conflict) {
+          showConflict(data.detail, data.disk_content, data.disk_sha256);
+          setFileStatus("Changed outside SplitDeck. Choose Save over it or Reload.");
+          return false;
+        }
+        if (!res.ok || !data.ok) {
+          setFileStatus(data.detail || "Could not save file.");
+          return false;
+        }
+        state.openSha = data.sha256;
+        state.dirty = false;
+        clearConflict();
+        setFileStatus(auto ? `Auto-saved ${state.openFile}` : `Saved ${state.openFile}`);
+        return true;
+      } catch {
+        setFileStatus("Could not save file.");
+        return false;
+      } finally {
+        state.saving = false;
+      }
+    }
+
+    function scheduleAutoSave() {
+      if (!state.openFile || state.conflictPending) return;
+      state.dirty = true;
+      setFileStatus(`Editing ${state.openFile}…`);
+      if (state.saveTimer) clearTimeout(state.saveTimer);
+      state.saveTimer = setTimeout(() => {
+        state.saveTimer = null;
+        if (state.dirty && state.openFile && !state.conflictPending) {
+          saveCurrentFile({ force: false, auto: true });
+        }
+      }, 1000);
+    }
+
+    async function createNewFile() {
+      const input = state.nodes.newFileInput;
+      const rawName = input ? input.value.trim() : "";
+      if (!rawName) {
+        setFileStatus("Type a file name such as delay.py.");
+        return;
+      }
+      clearConflict();
+      try {
+        const res = await fetch("/api/code/file", {
+          method: "POST",
+          headers: codeHeaders(),
+          body: JSON.stringify({
+            folder: state.folderPath,
+            name: rawName,
+            content: "",
+            create_only: true,
+          }),
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok || !data.ok) {
+          setFileStatus(data.detail || "Could not create file.");
+          return;
+        }
+        if (input) input.value = "";
+        if (state.nodes.newFileRow) state.nodes.newFileRow.hidden = true;
+        await loadFiles({ openFirst: false });
+        await openPracticeFile(data.name);
+        if (state.nodes.editor) {
+          try { state.nodes.editor.focus(); } catch { /* ignore */ }
+        }
+      } catch {
+        setFileStatus("Could not create file.");
+      }
+    }
 
     function buildShell() {
       const rootEl = $("codeRoomView");
@@ -64,7 +376,7 @@
       const stepLabel = makeNode("span", { className: "cr-label" }, "Today's step");
       const btnChangeNote = makeNode("button", { id: "btnCodeChangeNote", type: "button", className: "cr-btn" }, "Pick note");
       stepHead.append(stepLabel, btnChangeNote);
-      const stepText = makeNode("p", { id: "codeStepText", className: "cr-step-text" }, "Ready to load today's step.");
+      const stepText = makeNode("p", { id: "codeStepText", className: "cr-step-text" }, "Loading today's step…");
       const stepNoteName = makeNode("div", { id: "codeStepNoteName", className: "cr-muted" }, "");
       const notePickerRow = makeNode("div", { id: "codeNotePickerRow", className: "cr-row", hidden: true });
       const noteSelect = makeNode("select", { id: "codeNoteSelect", className: "cr-select cr-row-grow", "aria-label": "Choose project note" });
@@ -93,7 +405,7 @@
         id: "codeNewFileInput",
         type: "text",
         className: "cr-input cr-row-grow",
-        placeholder: "example.py",
+        placeholder: "delay.py",
         "aria-label": "New file name",
       });
       const btnCreateFile = makeNode("button", { id: "btnCodeCreateFile", type: "button", className: "cr-btn primary" }, "Create");
@@ -242,6 +554,54 @@
       };
 
       btnBack.addEventListener("click", () => leave());
+      btnChangeNote.addEventListener("click", () => {
+        notePickerRow.hidden = !notePickerRow.hidden;
+      });
+      btnLoadNote.addEventListener("click", () => {
+        const chosen = noteSelect.value;
+        if (!chosen) return;
+        state.notePath = chosen;
+        writeStore(STORAGE_NOTE, chosen);
+        notePickerRow.hidden = true;
+        loadStep(chosen);
+      });
+      btnChangeFolder.addEventListener("click", () => {
+        folderRow.hidden = !folderRow.hidden;
+        if (!folderRow.hidden) {
+          folderInput.value = state.folderPath;
+          try { folderInput.focus(); } catch { /* ignore */ }
+        }
+      });
+      btnApplyFolder.addEventListener("click", async () => {
+        const nextFolder = folderInput.value.trim();
+        state.folderPath = nextFolder;
+        writeStore(STORAGE_FOLDER, nextFolder);
+        state.openFile = "";
+        state.openSha = null;
+        folderRow.hidden = true;
+        await loadFiles({ openFirst: true });
+      });
+      btnNewFile.addEventListener("click", () => {
+        newFileRow.hidden = !newFileRow.hidden;
+        if (!newFileRow.hidden) {
+          try { newFileInput.focus(); } catch { /* ignore */ }
+        }
+      });
+      btnCreateFile.addEventListener("click", () => createNewFile());
+      newFileInput.addEventListener("keydown", (ev) => {
+        if (ev.key === "Enter") {
+          ev.preventDefault();
+          createNewFile();
+        }
+      });
+      btnSaveFile.addEventListener("click", () => saveCurrentFile({ force: false, auto: false }));
+      editor.addEventListener("input", () => {
+        updateLineNumbers();
+        scheduleAutoSave();
+      });
+      editor.addEventListener("scroll", () => {
+        if (state.nodes.gutter) state.nodes.gutter.scrollTop = editor.scrollTop;
+      });
     }
 
     async function refreshStatus() {
@@ -250,6 +610,12 @@
         const data = await res.json();
         if (!res.ok || !data.ok) return;
         state.canRun = Boolean(data.can_run);
+        if (!state.folderPath && data.default_folder) {
+          state.folderPath = data.default_folder;
+        }
+        if (!state.notePath && data.default_note) {
+          state.notePath = data.default_note;
+        }
         const { btnRun, btnTest, runGuardNote } = state.nodes;
         if (btnRun) btnRun.disabled = !state.canRun;
         if (btnTest) btnTest.disabled = !state.canRun;
@@ -262,7 +628,7 @@
       }
     }
 
-    function enter() {
+    async function enter() {
       buildShell();
       if (ctx && typeof ctx.closeOverlays === "function") {
         ctx.closeOverlays();
@@ -274,7 +640,8 @@
       if (rootEl) rootEl.setAttribute("aria-hidden", "false");
       const btn = $("btnCode");
       if (btn) btn.setAttribute("aria-pressed", "true");
-      refreshStatus();
+      await refreshStatus();
+      await Promise.all([loadStep(), loadFiles({ openFirst: true })]);
       if (state.nodes.btnBack) {
         try { state.nodes.btnBack.focus(); } catch { /* ignore */ }
       }

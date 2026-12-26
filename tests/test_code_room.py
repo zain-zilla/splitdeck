@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import os
 import re
 from pathlib import Path
 
@@ -56,3 +57,170 @@ def test_step1_code_room_shell_token_and_css_variables(tmp_path: Path):
     c_remote = TestClient(app1, base_url="http://192.168.1.50:8766")
     st_remote = c_remote.get("/api/code/status").json()
     assert st_remote["ok"] is True and st_remote["can_run"] is False
+
+
+def _make_code_client(tmp_path: Path, **extra_kwargs):
+    vault = tmp_path / "vault"
+    projects_dir = vault / "02 Projects"
+    ideas_dir = vault / "03 Ideas"
+    daily_dir = vault / "05 Daily"
+    projects_dir.mkdir(parents=True)
+    ideas_dir.mkdir(parents=True)
+    daily_dir.mkdir(parents=True)
+
+    tiny_note = projects_dir / "Tiny Agent.md"
+    tiny_note.write_text(
+        "# Tiny Agent\n\n## Steps (one session each)\n"
+        "- [x] **0. Setup:** done already\n"
+        "- [ ] **1. The target:** write delay.py (broken) and test_delay.py (4 tests).\n"
+        "- [ ] **2. The tools:** read_file and run_tests.\n\n"
+        "## Related\n- [ ] Not a step\n",
+        encoding="utf-8",
+    )
+    other_note = projects_dir / "Bass Synth.md"
+    other_note.write_text(
+        "# Bass Synth\n\n## Steps\n- [ ] **1. Oscillator:** build a sine wave.\n",
+        encoding="utf-8",
+    )
+
+    practice = tmp_path / "practice"
+    practice.mkdir()
+
+    app = create_app(
+        db=Database(tmp_path / "code.db"),
+        env_path=tmp_path / ".env",
+        code_room_config={
+            "vault_root": str(vault),
+            "default_note": str(tiny_note),
+            "default_folder": str(practice),
+        },
+        **extra_kwargs,
+    )
+    client = TestClient(app, base_url="http://127.0.0.1:8766")
+    token = _extract_code_token(client.get("/").text)
+    headers = {
+        "Origin": "http://127.0.0.1:8766",
+        "X-SplitDeck-Code-Token": token,
+    }
+    return client, headers, vault, practice, tiny_note, other_note
+
+
+def test_step2_today_step_safe_files_and_conflict(tmp_path: Path):
+    client, headers, vault, practice, tiny_note, other_note = _make_code_client(tmp_path)
+
+    # 1. Today's step reads first open - [ ] under ## Steps (read-only) and lets user pick another note
+    r_step = client.get("/api/code/step")
+    assert r_step.status_code == 200
+    step = r_step.json()
+    assert step["step_number"] == 1
+    assert "write delay.py (broken)" in step["step_text"]
+    assert step["project_name"] == "Tiny Agent"
+    assert len(step["available_notes"]) >= 2
+
+    r_other = client.get("/api/code/step", params={"note": str(other_note)})
+    assert r_other.status_code == 200
+    assert "Oscillator" in r_other.json()["step_text"]
+
+    # Secret or outside-vault notes are refused
+    assert client.get("/api/code/step", params={"note": ".env"}).status_code == 403
+    outside_md = tmp_path / "outside.md"
+    outside_md.write_text("# Outside\n## Steps\n- [ ] secret\n", encoding="utf-8")
+    assert client.get("/api/code/step", params={"note": str(outside_md)}).status_code == 403
+
+    # 2. Seed allowed files + forbidden files (.env, .exe, symlink outside folder)
+    (practice / "delay.py").write_text("def delay_ms(bpm):\n    return 0\n", encoding="utf-8")
+    (practice / "notes.txt").write_text("hello\n", encoding="utf-8")
+    (practice / "data.json").write_text('{"ok": true}\n', encoding="utf-8")
+    (practice / ".env").write_text("SECRET_KEY=do_not_expose\n", encoding="utf-8")
+    (practice / "tool.exe").write_bytes(b"MZ")
+
+    outside_dir = tmp_path / "outside_dir"
+    outside_dir.mkdir()
+    outside_py = outside_dir / "secret_outside.py"
+    outside_py.write_text("SECRET = 1\n", encoding="utf-8")
+    link_path = practice / "escape.py"
+    symlink_created = False
+    try:
+        link_path.symlink_to(outside_py)
+        symlink_created = True
+    except OSError:
+        symlink_created = False
+
+    junction_created = False
+    junction_dir = practice / "escape_dir"
+    if os.name == "nt":
+        import subprocess
+        jr = subprocess.run(
+            ["cmd", "/c", "mklink", "/J", str(junction_dir), str(outside_dir)],
+            capture_output=True,
+            text=True,
+            timeout=10,
+        )
+        junction_created = jr.returncode == 0
+
+    # Listing shows only allowed extensions and NEVER .env, .exe, or symlink/junction out
+    files = client.get("/api/code/files").json()["files"]
+    assert files == ["data.json", "delay.py", "notes.txt"]
+    assert ".env" not in files and "tool.exe" not in files and "escape.py" not in files
+    assert not any("secret_outside.py" in f for f in files)
+
+    # Refuses .., drive letter, .env, disallowed extension, and symlink/junction out
+    for bad in ("../outside.py", "sub/../../x.py", "C:\\Windows\\win.ini", "C:delay.py", ".env", ".env.local", "tool.exe", "run.bat"):
+        assert client.get("/api/code/file", params={"name": bad}).status_code in (400, 403), bad
+        assert client.post("/api/code/file", headers=headers, json={"name": bad, "content": "x"}).status_code in (400, 403), bad
+    if symlink_created:
+        assert client.get("/api/code/file", params={"name": "escape.py"}).status_code == 403
+        assert client.post("/api/code/file", headers=headers, json={"name": "escape.py", "content": "x"}).status_code == 403
+    if junction_created:
+        assert client.get("/api/code/file", params={"name": "escape_dir/secret_outside.py"}).status_code == 403
+        assert client.post("/api/code/file", headers=headers, json={"name": "escape_dir/secret_outside.py", "content": "x"}).status_code == 403
+
+    # 3. Read, Save, New file, and External-change conflict check
+    loaded = client.get("/api/code/file", params={"name": "delay.py"}).json()
+    assert loaded["ok"] is True
+    sha1 = loaded["sha256"]
+
+    # Normal save succeeds
+    saved = client.post(
+        "/api/code/file",
+        headers=headers,
+        json={"name": "delay.py", "content": "def delay_ms(bpm):\n    return 500\n", "expected_sha256": sha1},
+    )
+    assert saved.status_code == 200
+    sha2 = saved.json()["sha256"]
+    assert sha2 != sha1
+
+    # Simulate external edit outside SplitDeck -> save with stale sha256 returns 409 conflict
+    (practice / "delay.py").write_text("# edited externally\n", encoding="utf-8")
+    conflict = client.post(
+        "/api/code/file",
+        headers=headers,
+        json={"name": "delay.py", "content": "my draft\n", "expected_sha256": sha2},
+    )
+    assert conflict.status_code == 409
+    assert conflict.json()["conflict"] is True
+    assert "# edited externally" in conflict.json()["disk_content"]
+    assert (practice / "delay.py").read_text(encoding="utf-8") == "# edited externally\n"
+
+    # Explicit force=True after user confirmation saves over it
+    forced = client.post(
+        "/api/code/file",
+        headers=headers,
+        json={"name": "delay.py", "content": "my draft\n", "expected_sha256": sha2, "force": True},
+    )
+    assert forced.status_code == 200
+    assert (practice / "delay.py").read_text(encoding="utf-8") == "my draft\n"
+
+    # Safety check: Save without valid Origin or Token is rejected (403)
+    assert client.post("/api/code/file", json={"name": "delay.py", "content": "bad"}).status_code == 403
+    assert client.post(
+        "/api/code/file",
+        headers={"Origin": "https://evil.example", "X-SplitDeck-Code-Token": headers["X-SplitDeck-Code-Token"]},
+        json={"name": "delay.py", "content": "bad"},
+    ).status_code == 403
+    assert client.post(
+        "/api/code/file",
+        headers={"Origin": "http://127.0.0.1:8766", "X-SplitDeck-Code-Token": "wrong-key"},
+        json={"name": "delay.py", "content": "bad"},
+    ).status_code == 403
+
