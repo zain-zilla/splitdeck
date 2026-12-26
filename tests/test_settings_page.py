@@ -157,6 +157,7 @@ def test_settings_sections_and_one_truth_browser(tmp_path: Path) -> None:
         if shot_dir:
             cmd.append(shot_dir)
         subprocess.run(cmd, check=True, timeout=160)
+        assert "unsaved edit preserved" in (practice_dir / "hello.py").read_text(encoding="utf-8")
     finally:
         server.should_exit = True
         thread.join(5)

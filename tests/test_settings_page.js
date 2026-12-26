@@ -1,12 +1,14 @@
 const assert = require("node:assert/strict");
 const { spawn } = require("node:child_process");
 
-const [, , browser, profile, url, modeArg] = process.argv;
+const [, , browser, profile, url, modeArg, altFolderArg, shotDirArg] = process.argv;
 if (!browser || !profile || !url) {
   console.error("Usage: node test_settings_page.js <browser> <profile> <url> [mode] [altFolder] [shotDir]");
   process.exit(1);
 }
 const testMode = modeArg || "full";
+const altFolder = altFolderArg || "";
+const shotDir = shotDirArg || "";
 
 const chrome = spawn(
   browser,
@@ -27,6 +29,21 @@ const pending = new Map();
 let sid;
 let seq = 0;
 let buf = "";
+let testCompleted = false;
+
+chrome.on("exit", (code, signal) => {
+  if (!testCompleted) {
+    console.error(`Chrome exited early (code=${code}, signal=${signal})`);
+    process.exit(1);
+  }
+});
+
+process.on("beforeExit", () => {
+  if (!testCompleted) {
+    console.error("Test process ended before completing all assertions");
+    process.exit(1);
+  }
+});
 
 function cmd(method, params = {}) {
   return new Promise((resolve, reject) => {
@@ -183,9 +200,10 @@ async function sendEscape() {
     assert.equal(helpCheck.hasInput, false, "Help must NEVER have an input field to type a key");
     assert.equal(helpCheck.version, "0.3.0");
 
+    testCompleted = true;
     chrome.kill();
     console.log("Settings no-project tests passed!");
-    return;
+    process.exit(0);
   }
 
   await waitFor(() => typeof currentProjectId !== "undefined" && Boolean(currentProjectId), "project loaded");
@@ -340,13 +358,26 @@ async function sendEscape() {
     let spokenLocal = null;
     const origGetVoices = window.speechSynthesis.getVoices.bind(window.speechSynthesis);
     const origSpeak = window.speechSynthesis.speak.bind(window.speechSynthesis);
-    window.speechSynthesis.getVoices = () => [{ name: "Microsoft David", lang: "en-US", localService: true }];
-    window.speechSynthesis.speak = (utt) => { spokenLocal = { text: utt.text, voice: utt.voice?.name, local: utt.voice?.localService }; };
+    const origUtt = window.SpeechSynthesisUtterance;
+    window.SpeechSynthesisUtterance = function FakeUtt(text) {
+      this.text = text;
+      this.voice = null;
+      this.volume = 1;
+      this.rate = 1;
+    };
+    window.speechSynthesis.getVoices = () => [
+      { name: "Cloud Voice", lang: "en-US", localService: false },
+      { name: "Microsoft David", lang: "en-US", localService: true },
+    ];
+    window.speechSynthesis.speak = (utt) => {
+      spokenLocal = { text: utt.text, voice: utt.voice?.name, local: utt.voice?.localService };
+    };
     document.getElementById("settingsVoicePlay").click();
     await tick();
     window.fetch = origFetch;
     window.speechSynthesis.getVoices = origGetVoices;
     window.speechSynthesis.speak = origSpeak;
+    window.SpeechSynthesisUtterance = origUtt;
 
     // Test Monthly voice limit save via real control
     const limInp = document.getElementById("settingsVoiceLimitInput");
@@ -482,6 +513,7 @@ async function sendEscape() {
   assert.equal(stillInSettings, true, "Escape while model picker is open must keep Settings open");
 
   // Check now reloads /api/usage only
+  await waitFor(() => !document.getElementById("settingsCheckUsage")?.disabled, "Check now button ready");
   const checkNowRes = await evalFn(async () => {
     const urls = [];
     const orig = window.fetch;
@@ -527,20 +559,136 @@ async function sendEscape() {
   assert.equal(webCheck.filesOff2, true);
   assert.equal(webCheck.uiFilesOff2, "false");
 
-  // Section 6: Code room (basic controls)
+  // Section 6: Code room (Step 4: folder Save button, server refusal keeps old folder, unsaved code guard, opens with new folder & fontSize)
   await realClick('[data-settings-section="code"]', "Select Code room");
-  const codeCheck = await evalFn(async () => {
-    const tick = () => new Promise((r) => setTimeout(r, 30));
+  await waitFor(() => Boolean(document.getElementById("settingsCodeFolderInput")?.value), "Default folder loaded");
+
+  const folderStep4 = await evalFn(async (targetAlt) => {
+    const tick = (ms = 80) => new Promise((r) => setTimeout(r, ms));
+    const inp = document.getElementById("settingsCodeFolderInput");
+    const saveBtn = document.getElementById("settingsCodeFolderSave");
+    const status = document.getElementById("settingsCodeFolderStatus");
+    const initialFolder = inp.value;
+
+    // 1. Typing must NOT save!
+    inp.value = "C:\\should\\not\\save\\while\\typing";
+    inp.dispatchEvent(new Event("input", { bubbles: true }));
+    await tick(40);
+    const savedAfterTyping = localStorage.getItem("splitdeck.codeRoom.folder");
+
+    // 2. Refused folder with '..' -> plain reason, keeps old folder
+    inp.value = initialFolder + "\\..\\secret";
+    saveBtn.click();
+    await tick(180);
+    const errDotDot = status.textContent;
+    const isErrDotDot = status.classList.contains("is-error");
+    const keptAfterDotDot = localStorage.getItem("splitdeck.codeRoom.folder");
+
+    // 3. Refused secret folder '.env' -> plain reason, keeps old folder
+    inp.value = initialFolder + "\\.env";
+    saveBtn.click();
+    await tick(180);
+    const errEnv = status.textContent;
+    const isErrEnv = status.classList.contains("is-error");
+    const keptAfterEnv = localStorage.getItem("splitdeck.codeRoom.folder");
+
+    // 4. Text size -> Big (21px)
     document.querySelector('[data-code-font-choice="big"]').click();
-    await tick();
+    await tick(30);
     const storedPx = localStorage.getItem("splitdeck.codeRoom.fontSize");
+
+    // 5. Open code room, make an UNSAVED edit (cancel auto-save timer by editing & immediately leaving), then try changing folder in Settings!
+    document.getElementById("settingsOpenCodeRoom").click();
+    await tick(350);
+    const codeActive1 = document.body.classList.contains("code-room-mode");
+    const openFile1 = document.getElementById("codeOpenFileLabel").textContent;
+    const editorFont1 = parseFloat(getComputedStyle(document.getElementById("codeEditor")).fontSize);
+
+    // Edit editor to create unsaved changes, then immediately open Settings before auto-save
+    const ed = document.getElementById("codeEditor");
+    ed.value = "print('unsaved edit preserved')\n";
+    ed.dispatchEvent(new Event("input", { bubbles: true }));
+    document.getElementById("btnCodeBack").click();
+    await tick(40);
+
+    // Open Settings -> Code room and try saving altFolder
+    window.SplitDeckSettings.getController().open({ section: "code" });
+    await tick(40);
+    const inp2 = document.getElementById("settingsCodeFolderInput");
+    inp2.value = targetAlt;
+    document.getElementById("settingsCodeFolderSave").click();
+    await tick(180);
+
+    const unsavedBox = document.getElementById("settingsCodeUnsavedBox");
+    const promptedUnsaved = Boolean(unsavedBox && !unsavedBox.hidden && unsavedBox.textContent.includes("unsaved"));
+    const folderBeforeConfirm = localStorage.getItem("splitdeck.codeRoom.folder");
+
+    // First test Cancel -> keeps old folder and unsaved code intact
+    document.getElementById("settingsCodeCancelSwitch").click();
+    await tick(40);
+    const stillDirtyAfterCancel = window.SplitDeckCodeRoom.getActiveController().hasUnsavedCode();
+
+    // Now try again and press "Save code and switch"
+    inp2.value = targetAlt;
+    document.getElementById("settingsCodeFolderSave").click();
+    await tick(180);
+    document.getElementById("settingsCodeSaveAndSwitch").click();
+    await tick(250);
+    const savedNewFolder = localStorage.getItem("splitdeck.codeRoom.folder");
+
+    // Open Code room again -> must show second.py from altFolder AND 21px code font!
+    document.getElementById("settingsOpenCodeRoom").click();
+    await tick(350);
+    const openFile2 = document.getElementById("codeOpenFileLabel").textContent;
+    const editorFont2 = parseFloat(getComputedStyle(document.getElementById("codeEditor")).fontSize);
+    document.getElementById("btnCodeBack").click();
+    await tick(40);
+
+    // Re-open Settings for remaining checks
+    window.SplitDeckSettings.getController().open({ triggerEl: document.getElementById("btnSettings"), section: "code" });
+    await tick(40);
+
     return {
+      savedAfterTyping,
+      errDotDot,
+      isErrDotDot,
+      keptAfterDotDot,
+      errEnv,
+      isErrEnv,
+      keptAfterEnv,
       storedPx,
-      hasOpenBtn: Boolean(document.getElementById("settingsOpenCodeRoom")),
+      codeActive1,
+      openFile1,
+      editorFont1,
+      promptedUnsaved,
+      folderBeforeConfirm,
+      stillDirtyAfterCancel,
+      savedNewFolder,
+      openFile2,
+      editorFont2,
     };
-  });
-  assert.equal(codeCheck.storedPx, "21");
-  assert.equal(codeCheck.hasOpenBtn, true);
+  }, altFolder);
+
+  assert.equal(folderStep4.savedAfterTyping, null, "Typing into folder input must NOT save");
+  assert.equal(folderStep4.isErrDotDot, true, "'..' folder must be refused");
+  assert.ok(folderStep4.errDotDot.includes(".."), `Expected plain reason for '..', got: ${folderStep4.errDotDot}`);
+  assert.equal(folderStep4.keptAfterDotDot, null, "Old folder must stay unchanged on '..' refusal");
+  assert.equal(folderStep4.isErrEnv, true, "'.env' folder must be refused");
+  assert.ok(folderStep4.errEnv.toLowerCase().includes("secret"), `Expected plain reason for '.env', got: ${folderStep4.errEnv}`);
+  assert.equal(folderStep4.keptAfterEnv, null, "Old folder must stay unchanged on '.env' refusal");
+  assert.equal(folderStep4.storedPx, "21");
+  assert.equal(folderStep4.codeActive1, true, "Open button must open Code room");
+  assert.equal(folderStep4.openFile1, "hello.py");
+  assert.equal(folderStep4.editorFont1, 21, "Code room must open with chosen text size (21px)");
+  assert.equal(folderStep4.promptedUnsaved, true, "Must prompt before losing unsaved code");
+  assert.equal(folderStep4.folderBeforeConfirm, null, "Must not overwrite folder before confirmation");
+  assert.equal(folderStep4.stillDirtyAfterCancel, true, "Cancel must keep unsaved code intact");
+  assert.ok(
+    String(folderStep4.savedNewFolder || "").toLowerCase().endsWith("practice_b"),
+    `Expected practice_b saved, got: ${folderStep4.savedNewFolder}`
+  );
+  assert.equal(folderStep4.openFile2, "second.py", "Code room must open new folder's file");
+  assert.equal(folderStep4.editorFont2, 21, "Code room must keep new text size");
 
   // Section 7: Help (voice key Found, NEVER reveals secret key, no input field, version 0.3.0)
   await realClick('[data-settings-section="help"]', "Select Help");
@@ -564,9 +712,12 @@ async function sendEscape() {
   const focusAfterClose = await evalFn(() => document.activeElement?.id || "");
   assert.equal(focusAfterClose, "btnSettings");
 
+  testCompleted = true;
   chrome.kill();
-  console.log("Settings page Step 3 tests passed!");
+  console.log("Settings page Step 4 tests passed!");
+  process.exit(0);
 })().catch((err) => {
+  testCompleted = true;
   console.error(err);
   chrome.kill();
   process.exit(1);

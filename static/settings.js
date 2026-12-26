@@ -591,7 +591,7 @@
     // Free local Windows voice sample (NEVER calls ElevenLabs or /api/voice/speak)
     // -----------------------------------------------------------------------
 
-    function playFreeWindowsVoiceSample(statusEl) {
+    async function playFreeWindowsVoiceSample(statusEl) {
       if (!window.speechSynthesis || typeof window.SpeechSynthesisUtterance !== "function") {
         if (statusEl) {
           statusEl.textContent = "Free Windows voice is not available in this browser.";
@@ -599,9 +599,28 @@
         }
         return false;
       }
-      const voices = window.speechSynthesis.getVoices() || [];
-      const locals = voices.filter((v) => v && v.localService === true);
-      const chosen = locals.find((v) => /^en\b/i.test(v.lang || "")) || locals[0] || null;
+      const pickLocal = () => {
+        const voices = window.speechSynthesis.getVoices() || [];
+        const locals = voices.filter((v) => v && v.localService === true);
+        return locals.find((v) => /^en\b/i.test(v.lang || "")) || locals[0] || null;
+      };
+      let chosen = pickLocal();
+      if (!chosen && !(window.speechSynthesis.getVoices() || []).length) {
+        await new Promise((resolve) => {
+          const finish = () => {
+            clearTimeout(timer);
+            window.speechSynthesis.removeEventListener?.("voiceschanged", onChange);
+            resolve();
+          };
+          const onChange = () => {
+            if (pickLocal()) finish();
+          };
+          const timer = setTimeout(finish, 600);
+          window.speechSynthesis.addEventListener?.("voiceschanged", onChange);
+          onChange();
+        });
+        chosen = pickLocal();
+      }
       if (!chosen) {
         if (statusEl) {
           statusEl.textContent = "No free local Windows voice found in this browser.";
@@ -1171,8 +1190,30 @@
       main.append(makeRow("Always on", "No AI ever gets your files and the web at the same time.", null, { controlKey: "webFilesRule" }));
     }
 
+    function getCodeRoomController() {
+      if (window.SplitDeckCodeRoom && typeof window.SplitDeckCodeRoom.getActiveController === "function") {
+        const c = window.SplitDeckCodeRoom.getActiveController();
+        if (c) return c;
+      }
+      try {
+        // eslint-disable-next-line no-undef
+        if (typeof codeRoomController !== "undefined" && codeRoomController) return codeRoomController;
+      } catch {
+        /* ignore */
+      }
+      return null;
+    }
+
+    function readCodeRoomToken() {
+      if (window.SplitDeckCodeRoom && typeof window.SplitDeckCodeRoom.readCodeToken === "function") {
+        return window.SplitDeckCodeRoom.readCodeToken();
+      }
+      const meta = document.querySelector('meta[name="splitdeck-code-token"]');
+      return meta ? String(meta.getAttribute("content") || "").trim() : "";
+    }
+
     function renderCodeSection(main) {
-      // 1. Practice folder (input + Save button; full validation + unsaved guard wired in Step 4)
+      // 1. Practice folder (saved ONLY when pressing Save, validated by server, protects unsaved code)
       const form = makeNode("div", { className: "st-inline-form" });
       const folderInput = makeNode("input", {
         id: "settingsCodeFolderInput",
@@ -1185,10 +1226,29 @@
 
       const folderRow = makeRow("Practice folder", "Only files in here can run", form, { controlKey: "codeRoomFolder" });
       const folderStatus = makeNode("div", { id: "settingsCodeFolderStatus", className: "st-status", role: "status", hidden: true }, "");
-      folderRow.append(folderStatus);
+      const unsavedBox = makeNode("div", { id: "settingsCodeUnsavedBox", className: "st-confirm-box", role: "alert", hidden: true });
+      folderRow.append(folderStatus, unsavedBox);
 
-      const storedFolder = readStore(STORAGE_CODE_FOLDER, "");
-      folderInput.value = storedFolder || (state.codeStatusCache && state.codeStatusCache.default_folder) || "";
+      const getSavedFolder = () => {
+        const stored = readStore(STORAGE_CODE_FOLDER, "");
+        if (stored) return stored;
+        const cr = getCodeRoomController();
+        if (cr && typeof cr.getFolderPath === "function" && cr.getFolderPath()) return cr.getFolderPath();
+        return (state.codeStatusCache && state.codeStatusCache.default_folder) || "";
+      };
+
+      folderInput.value = getSavedFolder();
+
+      const setFolderStatus = (msg, kind = "") => {
+        folderStatus.className = kind ? `st-status ${kind}` : "st-status";
+        folderStatus.textContent = String(msg || "");
+        folderStatus.hidden = !msg;
+      };
+
+      const clearUnsavedBox = () => {
+        unsavedBox.hidden = true;
+        unsavedBox.replaceChildren();
+      };
 
       fetch("/api/code/status", { cache: "no-store" })
         .then((r) => (r.ok ? r.json() : null))
@@ -1201,12 +1261,101 @@
         })
         .catch(() => {});
 
-      btnSave.addEventListener("click", () => {
-        const nextFolder = folderInput.value.trim();
-        writeStore(STORAGE_CODE_FOLDER, nextFolder);
-        folderStatus.className = "st-status is-ok";
-        folderStatus.textContent = "Saved.";
-        folderStatus.hidden = false;
+      const commitFolder = (canonicalFolder, exists) => {
+        writeStore(STORAGE_CODE_FOLDER, canonicalFolder);
+        const cr = getCodeRoomController();
+        if (cr && typeof cr.applyExternalFolder === "function") {
+          cr.applyExternalFolder(canonicalFolder);
+        }
+        folderInput.value = canonicalFolder;
+        clearUnsavedBox();
+        setFolderStatus(
+          exists ? "Folder saved. Code room will open this folder next." : "Folder saved. It will be created when you make a new file.",
+          "is-ok"
+        );
+      };
+
+      const promptUnsavedCode = (canonicalFolder, exists, cr) => {
+        const fname = (cr && typeof cr.getOpenFile === "function" && cr.getOpenFile()) || "your open file";
+        unsavedBox.replaceChildren();
+        unsavedBox.append(
+          makeNode("p", null, `You have unsaved code in ${fname}. Save it before changing the practice folder?`)
+        );
+        const actions = makeNode("div", { className: "st-group" });
+        const btnSaveSwitch = makeNode("button", { id: "settingsCodeSaveAndSwitch", type: "button", className: "on" }, "Save code and switch");
+        const btnDiscardSwitch = makeNode("button", { id: "settingsCodeDiscardAndSwitch", type: "button" }, "Switch without saving");
+        const btnCancel = makeNode("button", { id: "settingsCodeCancelSwitch", type: "button" }, "Cancel");
+
+        btnSaveSwitch.addEventListener("click", async () => {
+          btnSaveSwitch.disabled = true;
+          btnDiscardSwitch.disabled = true;
+          btnCancel.disabled = true;
+          const ok = cr && typeof cr.saveUnsavedCode === "function" ? await cr.saveUnsavedCode() : false;
+          if (ok) {
+            commitFolder(canonicalFolder, exists);
+          } else {
+            clearUnsavedBox();
+            folderInput.value = getSavedFolder();
+            setFolderStatus(
+              `Could not save ${fname} because it changed outside SplitDeck. Open the code room to choose what to keep.`,
+              "is-error"
+            );
+          }
+        });
+        btnDiscardSwitch.addEventListener("click", () => {
+          if (cr && typeof cr.discardUnsavedCode === "function") cr.discardUnsavedCode();
+          commitFolder(canonicalFolder, exists);
+        });
+        btnCancel.addEventListener("click", () => {
+          clearUnsavedBox();
+          folderInput.value = getSavedFolder();
+          setFolderStatus("Kept your old folder and unsaved code.");
+        });
+
+        actions.append(btnSaveSwitch, btnDiscardSwitch, btnCancel);
+        unsavedBox.append(actions);
+        unsavedBox.hidden = false;
+        try { btnSaveSwitch.focus(); } catch { /* ignore */ }
+      };
+
+      const saveFolder = async () => {
+        clearUnsavedBox();
+        const raw = folderInput.value.trim();
+        const prevFolder = getSavedFolder();
+        btnSave.disabled = true;
+        setFolderStatus("Checking folder...");
+        try {
+          const qs = raw ? `?folder=${encodeURIComponent(raw)}` : "";
+          const token = readCodeRoomToken();
+          const headers = token ? { "X-SplitDeck-Code-Token": token } : {};
+          const res = await fetch(`/api/code/files${qs}`, { cache: "no-store", headers });
+          const data = await res.json().catch(() => ({}));
+          if (!res.ok || !data.ok) {
+            setFolderStatus(data.detail || "That folder cannot be used. Kept your old folder.", "is-error");
+            return;
+          }
+          const canonical = String(data.folder || raw);
+          const cr = getCodeRoomController();
+          const folderChanged = canonical.toLowerCase() !== String(prevFolder || "").toLowerCase();
+          if (folderChanged && cr && typeof cr.hasUnsavedCode === "function" && cr.hasUnsavedCode()) {
+            setFolderStatus("");
+            promptUnsavedCode(canonical, Boolean(data.exists), cr);
+            return;
+          }
+          commitFolder(canonical, Boolean(data.exists));
+        } catch {
+          setFolderStatus("Could not check that folder right now. Kept your old folder.", "is-error");
+        } finally {
+          btnSave.disabled = false;
+        }
+      };
+
+      btnSave.addEventListener("click", saveFolder);
+      folderInput.addEventListener("keydown", (ev) => {
+        if (ev.key === "Enter") {
+          ev.preventDefault();
+          saveFolder();
+        }
       });
       main.append(folderRow);
 
@@ -1225,6 +1374,10 @@
         );
         b.addEventListener("click", () => {
           writeStore(STORAGE_CODE_FONT, String(opt.px));
+          const cr = getCodeRoomController();
+          if (cr && typeof cr.applyExternalFontSize === "function") {
+            cr.applyExternalFontSize(opt.px);
+          }
           scheduleSync();
         });
         sizeGrp.append(b);

@@ -21,6 +21,20 @@ body.view-list .deck-header #btnReading {
   display: none !important;
 }
 
+@media (min-width: 681px) and (max-width: 960px) {
+  body.view-list .deck-header {
+    gap: 4px;
+    padding: 1px 8px;
+  }
+  body.view-list .deck-header .header-actions {
+    gap: 4px;
+  }
+  body.view-list .deck-header .hdr-btn,
+  body.view-list .deck-header .view-switch-btn {
+    padding: 0 7px;
+  }
+}
+
 @media (max-width: 520px) {
   body.view-list .deck-header {
     gap: 3px;
