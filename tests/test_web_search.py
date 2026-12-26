@@ -174,4 +174,38 @@ def test_dates_only_for_news():
     for question in ["news", "latest", "today", "new with", "update", "price", "facts"]:
         shown = present_web({"content":"A report. https://example.org"}, question)["content"]
         assert ("News date not confirmed." in shown) == (question not in ["price","facts"])
-    assert present_web({"content":"2026-12-23: Launch. https://example.org"}, "news")["content"] == "23 December 2026 Launch."
+    assert present_web({"content":"2026-12-23: Launch. https://example.org"}, "news")["content"] == "23 December 2026: Launch."
+
+
+def test_host_text_details():
+    from app.web import present_web, web_summary
+
+    dated = present_web({"content": "2026-12-23: NASA moved the next Moon flight to March. https://nasa.gov"}, "news")
+    assert dated["content"] == "23 December 2026: NASA moved the next Moon flight to March."
+    assert web_summary([dict(sender="claude", content="2026-12-23: NASA moved the next Moon flight to March. https://nasa.gov", total_ms=5)]) == (
+        "23 December 2026: NASA moved the next Moon flight to March. Claude gave sources."
+    )
+
+    inline = web_summary([dict(
+        sender="claude",
+        content="Here are the top stories: - **Dec 23, 2026**: NASA picked March. https://nasa.gov",
+        total_ms=5,
+    )])
+    assert inline == "Dec 23, 2026: NASA picked March. Claude gave sources."
+    assert "*" not in inline and "- " not in inline
+
+    multiline = web_summary([dict(
+        sender="claude",
+        content="Here are the top stories:\n- **Dec 23, 2026**: NASA picked March. https://nasa.gov",
+        total_ms=5,
+    )])
+    assert multiline == "Dec 23, 2026: NASA picked March. Claude gave sources."
+    assert "*" not in multiline and "- " not in multiline
+
+    failed_all = [
+        dict(sender="claude", content="SEARCH_FAILED", total_ms=2),
+        dict(sender="gemini", content="SEARCH_FAILED", total_ms=3),
+        dict(sender="gpt", content="SEARCH_FAILED", total_ms=4),
+    ]
+    assert web_summary(failed_all) == "Web search failed. I couldn't verify an answer."
+    assert web_summary([dict(sender="gpt", content="", total_ms=1)]) == "Web search failed. I couldn't verify an answer."

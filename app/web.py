@@ -52,20 +52,25 @@ def present_web(msg: dict, question: str = "") -> dict:
     text = re.sub(r"\[([^\]]+)\]\(https?://[^)]*\)", r"\1", raw, flags=re.I)
     text = URL.sub("", text)
     text = re.sub(r"(?im)^\s*(?:[-*#\d. ]*|(?:\*\*)?sources?:?(?:\*\*)?)\s*$", "", text).strip()
-    text = re.sub(r"\b(\d{4}-\d\d-\d\d)\b:?", human_date, text)
+    text = re.sub(r"\b(\d{4}-\d\d-\d\d)\b", human_date, text)
     news = re.search(r"\b(?:news|latest|today|new with|updates?)\b", question, re.I)
-    if not text or "SEARCH_FAILED" in text:
-        text = "Web search failed. I couldn't verify an answer."
+    if not text or "SEARCH_FAILED" in text or text == SEARCH_FAILED_TEXT:
+        text = SEARCH_FAILED_TEXT
         sources = []
     elif not sources or (news and not DATED.search(text)):
         text = ("Unverified. " if not sources else "News date not confirmed. ") + text
     return {**msg, "content": text, "sources": sources}
 
 
+SEARCH_FAILED_TEXT = "Web search failed. I couldn't verify an answer."
+
+
 def web_summary(answers: list[dict], question: str = "") -> str:
     from app.speaker import needs_warning, preserve_warning, warnings_in
 
     rows = [present_web(m, question) for m in answers]
+    if not rows or all(m["content"] == SEARCH_FAILED_TEXT for m in rows):
+        return SEARCH_FAILED_TEXT
     names = {"claude": "Claude", "gemini": "Gemini", "gpt": "GPT"}
     def rank(m):
         cited = bool(m["sources"])
@@ -79,7 +84,21 @@ def web_summary(answers: list[dict], question: str = "") -> str:
     texts = [m["content"] for m in rows]
     body = re.sub(r"^(Unverified\. |News date not confirmed\. )", "", best["content"])
     body = re.sub(r"^(?:Web search worked|I have web search|I['’]ll check)[^.!?\n]*[.!?]+\s+", "", body, flags=re.I) or body
-    lead = " ".join(re.split(r"(?<=[.!?])\s+|\n+", body.strip())[:2])
+    lines = [ln.strip() for ln in body.splitlines() if ln.strip()]
+    if len(lines) > 1 and lines[0].rstrip("* ").endswith(":"):
+        lines = lines[1:]
+    if lines:
+        lines[0] = re.sub(r"^[^.!?\n]+:\**\s+(?=(?:[-*•+]|\d+[.)])\s+)", "", lines[0])
+    cleaned = []
+    for ln in lines:
+        ln = re.sub(r"^\s*(?:#{1,6}\s+|>\s?|(?:[-*•+]|\d+[.)])\s+)+", "", ln)
+        ln = re.sub(r"\s+", " ", ln.replace("*", "")).strip()
+        if ln:
+            cleaned.append(ln)
+    body = "\n".join(cleaned) or body
+    parts = [re.sub(r"^\s*(?:[-*•+]|\d+[.)])\s+", "", p).strip()
+             for p in re.split(r"(?<=[.!?])\s+|\n+", body.strip()) if p.strip()]
+    lead = " ".join(parts[:2])
     lead = re.sub(r"\bwe all agree\b[:,]?\s*", "", lead, flags=re.I)
     if not lead.endswith((".", "!", "?")):
         lead += "."
@@ -89,7 +108,11 @@ def web_summary(answers: list[dict], question: str = "") -> str:
         lead += " " + join(cited) + " gave sources."
     if missing:
         lead += " " + join(missing) + " gave none."
-    lead = preserve_warning(lead, needs_warning(*texts), warnings_in(*texts))
+    warns = tuple(
+        re.sub(r"^\s*(?:[-*•+]|\d+[.)])\s+", "", w).replace("*", "").strip()
+        for w in warnings_in(*texts)
+    )
+    lead = preserve_warning(lead, needs_warning(*texts), warns)
     return lead if cited else "Unverified. " + lead
 
 
