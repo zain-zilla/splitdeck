@@ -14,9 +14,18 @@ let pickerAgent = null;
 let voiceEnabled = readStorage("splitdeck.voice.enabled", "0") === "1";
 const storedVoiceVolume = parseFloat(readStorage("splitdeck.voice.volume", "0.85"));
 let voiceVolume = Number.isFinite(storedVoiceVolume) ? Math.max(0, Math.min(1, storedVoiceVolume)) : 0.85;
+let voiceChoice = readStorage("splitdeck.voice.choice", "coach12") === "my_voice" ? "my_voice" : "coach12";
+const storedVoiceSpeed = parseFloat(readStorage("splitdeck.voice.speed", readStorage("splitdeck.coach.speed", "1.1")));
+let voiceSpeed = Number.isFinite(storedVoiceSpeed) ? Math.max(1.0, Math.min(1.3, Math.round(storedVoiceSpeed * 20) / 20)) : 1.1;
+let coachStylePref = ["auto", "big_brother", "dry_calm"].includes(readStorage("splitdeck.coach.style", "auto"))
+  ? readStorage("splitdeck.coach.style", "auto")
+  : "auto";
+let coachAutoSpeak = readStorage("splitdeck.coach.autoSpeak", "1") !== "0";
 const hostVoice = createHostVoice(voiceVolume);
 let voiceTailTimer = null;
 let voiceSpeaking = false;
+let activeVoiceSpeaker = "host";
+let activeVoiceUsesHostFx = false;
 let voicePlaySeq = 0;
 let activeVoiceAbort = null;
 let activeVoiceAudio = null;
@@ -655,11 +664,53 @@ function syncSoundsUI() {
   if (vol) vol.value = String(s.getVolume());
 }
 
+const COACH_TEST_LINES = {
+  big_brother: {
+    label: "Big brother",
+    text: "Okay, you wandered off. Happens to the best of us. One button left, man. Hit it.",
+    tagLen: "[relaxed, teasing, quick] ".length,
+  },
+  dry_calm: {
+    label: "Dry and calm",
+    text: "The computer is upset about one missing bracket. Line 12. Let us give it what it wants.",
+    tagLen: "[calm, dry, amused] ".length,
+  },
+};
+
 function syncVoiceUI() {
   const chk = el("chkVoiceEnabled");
   if (chk) chk.checked = Boolean(voiceEnabled);
   const vol = el("voiceVolume");
   if (vol) vol.value = String(voiceVolume);
+  const vc = el("voiceChoice");
+  if (vc) vc.value = voiceChoice;
+  const spd = el("voiceSpeed");
+  if (spd) spd.value = voiceSpeed.toFixed(2);
+  const spdLbl = el("voiceSpeedValue");
+  if (spdLbl) spdLbl.textContent = `${voiceSpeed.toFixed(2).replace(/0$/, "")}x`;
+  const cStyle = el("coachStyle");
+  if (cStyle) cStyle.value = coachStylePref;
+  const cAuto = el("chkCoachAutoSpeak");
+  if (cAuto) cAuto.checked = Boolean(coachAutoSpeak);
+  const btnBb = el("btnTestCoachBigBrother");
+  if (btnBb) {
+    const bbChars = COACH_TEST_LINES.big_brother.text.length + COACH_TEST_LINES.big_brother.tagLen;
+    btnBb.textContent = `Test Big brother (${bbChars} chars)`;
+  }
+  const btnDry = el("btnTestCoachDryCalm");
+  if (btnDry) {
+    const dryChars = COACH_TEST_LINES.dry_calm.text.length + COACH_TEST_LINES.dry_calm.tagLen;
+    btnDry.textContent = `Test Dry and calm (${dryChars} chars)`;
+  }
+  const hc = el("hostCharacter");
+  if (hc) hc.disabled = voiceChoice !== "my_voice";
+  const hcHint = el("hostCharacterHint");
+  if (hcHint) {
+    hcHint.textContent =
+      voiceChoice === "my_voice"
+        ? "Applies to My voice only (the free Windows voice cannot use this effect)."
+        : "Only for My voice. Coach 12 plays clean with no echo.";
+  }
   const btnBar = el("btnStopSpeaking");
   if (btnBar) btnBar.style.display = voiceSpeaking ? "inline-flex" : "none";
   const btnPanel = el("btnPanelStopSpeaking");
@@ -762,11 +813,36 @@ function pickLocalSpeechVoice() {
   return locals.find((v) => /^en\b/i.test(v.lang || "")) || locals[0];
 }
 
-function withoutVoiceTags(text) {
-  return text.replace(/\[(calm|serious|upbeat)\]/gi, " ").replace(/\s+/g, " ").trim();
+function applyVoicePlaybackRate(audio, { setDirectVolume = false } = {}) {
+  if (!audio) return;
+  if (setDirectVolume) audio.volume = voiceVolume;
+  if ("preservesPitch" in audio) audio.preservesPitch = true;
+  if ("mozPreservesPitch" in audio) audio.mozPreservesPitch = true;
+  if ("webkitPreservesPitch" in audio) audio.webkitPreservesPitch = true;
+  audio.playbackRate = voiceSpeed;
 }
 
-async function speakWithLocalBrowserVoice(cleanedText, seq) {
+function setVoiceSpeed(raw) {
+  const v = parseFloat(raw);
+  if (Number.isNaN(v)) return;
+  voiceSpeed = Math.max(1.0, Math.min(1.3, Math.round(v * 20) / 20));
+  writeStorage("splitdeck.voice.speed", voiceSpeed.toFixed(2));
+  if (activeVoiceAudio) {
+    applyVoicePlaybackRate(activeVoiceAudio, { setDirectVolume: false });
+  }
+  syncVoiceUI();
+}
+
+function resolveCoachStyle(kind = "explain") {
+  if (coachStylePref === "big_brother" || coachStylePref === "dry_calm") return coachStylePref;
+  return kind === "where" ? "big_brother" : "dry_calm";
+}
+
+function withoutVoiceTags(text) {
+  return String(text || "").replace(/\[\s*[A-Za-z][^\[\]\r\n]*\]/g, " ").replace(/\s+/g, " ").trim();
+}
+
+async function speakWithLocalBrowserVoice(cleanedText, seq, { rate = 1.0 } = {}) {
   cleanedText = withoutVoiceTags(cleanedText);
   if (!cleanedText) return stopSpeaking();
   if (seq !== voicePlaySeq) return;
@@ -810,6 +886,7 @@ async function speakWithLocalBrowserVoice(cleanedText, seq) {
     const utt = new SpeechSynthesisUtterance(cleanedText);
     utt.voice = localVoice;
     utt.volume = voiceVolume;
+    utt.rate = Math.max(0.5, Math.min(2.0, Number(rate) || 1.0));
     utt.onend = () => {
       if (seq === voicePlaySeq) {
         voiceSpeaking = false;
@@ -865,22 +942,32 @@ async function streamMp3(res, media, audio, signal) {
   }
 }
 
-async function speakText(rawText, { manual = false } = {}) {
+async function speakText(rawText, { manual = false, speaker = "host", style = null } = {}) {
   const txt = String(rawText || "").trim();
   if (!txt) return;
+  const isCoach = speaker === "coach";
+  // Coach always uses Coach 12. Host uses Coach 12 by default, or My voice if selected.
+  const effectiveVoice = isCoach ? "coach12" : voiceChoice;
+  const useHostFx = !isCoach && effectiveVoice === "my_voice";
   // Never allow two voices at once!
   stopSpeaking();
   const seq = voicePlaySeq;
+  activeVoiceSpeaker = isCoach ? "coach" : "host";
+  activeVoiceUsesHostFx = useHostFx;
   const ctrl = new AbortController();
   activeVoiceAbort = ctrl;
   voiceSpeaking = true;
   syncVoiceUI();
 
+  const payload = isCoach
+    ? { text: txt, speaker: "coach", style: style === "big_brother" ? "big_brother" : "dry_calm", voice: "coach12" }
+    : { text: txt, speaker: "host", tone: el("voiceTone") ? el("voiceTone").value : "professional", voice: effectiveVoice };
+
   try {
     const res = await fetch("/api/voice/speak", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ text: txt, tone: el("voiceTone").value }),
+      body: JSON.stringify(payload),
       signal: ctrl.signal,
     });
     if (seq !== voicePlaySeq) return;
@@ -903,11 +990,22 @@ async function speakText(rawText, { manual = false } = {}) {
       activeVoiceUrl = objUrl;
       const audio = new Audio();
       activeVoiceAudio = audio;
-      await hostVoice.start(audio, ctrl.signal);
-      if (seq !== voicePlaySeq) return;
+      if (useHostFx) {
+        await hostVoice.start(audio, ctrl.signal);
+        if (seq !== voicePlaySeq) return;
+        applyVoicePlaybackRate(audio, { setDirectVolume: false });
+      } else {
+        // Coach 12 plays clean with no Host character effect and no echo, at pitch-preserved voiceSpeed.
+        applyVoicePlaybackRate(audio, { setDirectVolume: true });
+      }
+      audio.addEventListener("loadedmetadata", () => {
+        if (seq === voicePlaySeq && activeVoiceAudio === audio) {
+          applyVoicePlaybackRate(audio, { setDirectVolume: !useHostFx });
+        }
+      }, { once: true });
       audio.onended = () => {
         if (seq !== voicePlaySeq) return;
-        if (!hostVoice.tailMs) return stopSpeaking();
+        if (!useHostFx || !hostVoice.tailMs) return stopSpeaking();
         voiceTailTimer = setTimeout(() => {
           if (seq === voicePlaySeq) stopSpeaking(true);
         }, hostVoice.tailMs);
@@ -919,6 +1017,7 @@ async function speakText(rawText, { manual = false } = {}) {
         }
       };
       audio.src = objUrl;
+      applyVoicePlaybackRate(audio, { setDirectVolume: !useHostFx });
       if (media) await streamMp3(res, media, audio, ctrl.signal);
       else await audio.play();
       return;
@@ -937,7 +1036,7 @@ async function speakText(rawText, { manual = false } = {}) {
       return;
     }
     if (data.reason) setVoiceNote(data.reason, { once: !manual });
-    await speakWithLocalBrowserVoice(data.spoken_text, seq);
+    await speakWithLocalBrowserVoice(data.spoken_text, seq, { rate: voiceSpeed });
   } catch (err) {
     if (err && err.name === "AbortError") return;
     if (seq === voicePlaySeq) {
@@ -1364,9 +1463,10 @@ function createMessageElement(m) {
   const rightMeta = document.createElement("span");
   rightMeta.style.display = "inline-flex";
   rightMeta.style.alignItems = "center";
+  rightMeta.style.flexWrap = "wrap";
   rightMeta.style.gap = "6px";
 
-  if (isAiSender && m.content) {
+  if ((isAiSender || isSummary) && m.content) {
     const playBtn = document.createElement("button");
     playBtn.type = "button";
     playBtn.className = "msg-play-btn";
@@ -1375,6 +1475,21 @@ function createMessageElement(m) {
     playBtn.textContent = "▶ Play";
     playBtn.onclick = () => speakText(m.content, { manual: true });
     rightMeta.appendChild(playBtn);
+
+    if (typeof m.id === "number" && !["error", "stopped", "thinking"].includes(m.kind || "")) {
+      const explainBtn = document.createElement("button");
+      explainBtn.type = "button";
+      explainBtn.className = "msg-play-btn msg-explain-btn";
+      explainBtn.dataset.explainMsg = String(m.id);
+      explainBtn.setAttribute("aria-label", `Explain ${metaInfo.name} answer simply`);
+      explainBtn.textContent = "Explain it to me";
+      explainBtn.onclick = () => {
+        if (comicView && typeof comicView.openCoachExplainForMessage === "function") {
+          comicView.openCoachExplainForMessage(m, explainBtn);
+        }
+      };
+      rightMeta.appendChild(explainBtn);
+    }
   }
 
   const idSpan = document.createElement("span");
@@ -2044,6 +2159,42 @@ if (el("chkVoiceEnabled")) {
 }
 el("voiceTone").value = readStorage("splitdeck.voice.tone", "professional") === "friendly" ? "friendly" : "professional";
 el("voiceTone").onchange = () => writeStorage("splitdeck.voice.tone", el("voiceTone").value);
+if (el("voiceChoice")) {
+  el("voiceChoice").value = voiceChoice;
+  el("voiceChoice").onchange = () => {
+    voiceChoice = el("voiceChoice").value === "my_voice" ? "my_voice" : "coach12";
+    writeStorage("splitdeck.voice.choice", voiceChoice);
+    syncVoiceUI();
+  };
+}
+if (el("voiceSpeed")) {
+  el("voiceSpeed").value = voiceSpeed.toFixed(2);
+  el("voiceSpeed").oninput = () => setVoiceSpeed(el("voiceSpeed").value);
+}
+if (el("coachStyle")) {
+  el("coachStyle").value = coachStylePref;
+  el("coachStyle").onchange = () => {
+    const val = el("coachStyle").value;
+    coachStylePref = ["auto", "big_brother", "dry_calm"].includes(val) ? val : "auto";
+    writeStorage("splitdeck.coach.style", coachStylePref);
+    syncVoiceUI();
+  };
+}
+if (el("chkCoachAutoSpeak")) {
+  el("chkCoachAutoSpeak").checked = Boolean(coachAutoSpeak);
+  el("chkCoachAutoSpeak").onchange = () => {
+    coachAutoSpeak = Boolean(el("chkCoachAutoSpeak").checked);
+    writeStorage("splitdeck.coach.autoSpeak", coachAutoSpeak ? "1" : "0");
+  };
+}
+if (el("btnTestCoachBigBrother")) {
+  el("btnTestCoachBigBrother").onclick = () =>
+    speakText(COACH_TEST_LINES.big_brother.text, { manual: true, speaker: "coach", style: "big_brother" });
+}
+if (el("btnTestCoachDryCalm")) {
+  el("btnTestCoachDryCalm").onclick = () =>
+    speakText(COACH_TEST_LINES.dry_calm.text, { manual: true, speaker: "coach", style: "dry_calm" });
+}
 if (el("voiceVolume")) {
   el("voiceVolume").oninput = () => {
     const v = parseFloat(el("voiceVolume").value);
@@ -2051,6 +2202,9 @@ if (el("voiceVolume")) {
       voiceVolume = Math.max(0, Math.min(1, v));
       writeStorage("splitdeck.voice.volume", String(voiceVolume));
       hostVoice.setVolume(voiceVolume);
+      if (activeVoiceAudio && !activeVoiceUsesHostFx) {
+        activeVoiceAudio.volume = voiceVolume;
+      }
     }
   };
 }
@@ -2216,6 +2370,36 @@ if (window.SplitDeckComic && typeof window.SplitDeckComic.createComicController 
     renderSafeBody: (container, text, streaming) => renderSafeBody(container, text, streaming),
     speakText: (text, opts) => speakText(text, opts),
     stopSpeaking: () => stopSpeaking(),
+    resolveCoachStyle: (kind) => resolveCoachStyle(kind),
+    shouldCoachAutoSpeak: () => Boolean(coachAutoSpeak),
+    explainMessage: async (messageId, style, level, signal) => {
+      if (!currentProjectId) return { ok: false, error: "Select a project first." };
+      const res = await fetch(`/api/projects/${currentProjectId}/coach/explain`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ message_id: messageId, style, level }),
+        signal,
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) return { ok: false, error: data.detail || data.error || "Coach could not explain this right now." };
+      return data;
+    },
+    whereWasI: async (style, signal) => {
+      if (!currentProjectId) return { ok: false, error: "Select a project first." };
+      const res = await fetch(`/api/projects/${currentProjectId}/coach/where-was-i`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ style }),
+        signal,
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) return { ok: false, error: data.detail || data.error || "Coach could not check where you were right now." };
+      return data;
+    },
+    cancelCoach: () => {
+      if (!currentProjectId) return;
+      fetch(`/api/projects/${currentProjectId}/coach/stop`, { method: "POST" }).catch(() => {});
+    },
     decideApproval: (id, decision) => decideApproval(id, decision),
     resolveMissing: async (cardId, answer) => {
       if (!currentProjectId) return;

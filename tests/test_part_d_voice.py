@@ -144,8 +144,8 @@ def test_voice_reads_dotenv_fresh_streams_eleven_v4_caches_replay_and_enforces_l
     assert secret_key not in json.dumps(st1)
     assert voice_id not in json.dumps(st1)
 
-    # 3. Speak streams MP3 using eleven_v4 + Robust stability 1.0 + 75% similarity + mp3_44100_128
-    r1 = client.post("/api/voice/speak", json={"text": "[calm] Hello team. Ready to go."})
+    # 3. Speak with My voice streams MP3 using eleven_v4 + Robust stability 1.0 + 75% similarity + mp3_44100_128
+    r1 = client.post("/api/voice/speak", json={"text": "[calm] Hello team. Ready to go.", "voice": "my_voice"})
     assert r1.status_code == 200
     assert r1.headers["content-type"].startswith("audio/mpeg")
     assert r1.content == b"ID3-chunk-1-chunk-2"
@@ -161,7 +161,7 @@ def test_voice_reads_dotenv_fresh_streams_eleven_v4_caches_replay_and_enforces_l
     assert used_after_1 == len(spoken_decoded)
 
     # 4. Replay exact same text -> served from cache, 0 extra ElevenLabs calls, 0 extra chars charged!
-    r2 = client.post("/api/voice/speak", json={"text": "[calm] Hello team. Ready to go."})
+    r2 = client.post("/api/voice/speak", json={"text": "[calm] Hello team. Ready to go.", "voice": "my_voice"})
     assert r2.status_code == 200
     assert r2.content == b"ID3-chunk-1-chunk-2"
     assert r2.headers["x-voice-cached"] == "1"

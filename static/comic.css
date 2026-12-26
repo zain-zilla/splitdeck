@@ -824,6 +824,105 @@ body.view-comic #btnSend svg {
   --panel-accent: var(--comic-h);
   --panel-tint: rgba(207, 232, 255, 0.24);
 }
+.comic-reader-frame[data-seat="coach"] {
+  --panel-accent: var(--comic-hot);
+  --panel-tint: rgba(169, 240, 220, 0.28);
+}
+
+.comic-coach-error {
+  flex: none;
+  margin-bottom: 10px;
+  padding: 10px 14px;
+  border-radius: 12px;
+  background: #fde8e8;
+  border: 2px solid #dc2626;
+  color: #7f1d1d;
+  font-family: var(--comic-body-font);
+  font-size: 16px;
+  font-weight: 700;
+  line-height: 1.35;
+}
+
+.comic-coach-view {
+  flex: 1 1 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  overflow-y: auto;
+  font-family: var(--comic-body-font);
+  color: var(--comic-paper-ink);
+}
+
+.comic-coach-view[hidden],
+.comic-coach-error[hidden],
+.comic-reader-body[hidden] {
+  display: none !important;
+}
+
+.comic-coach-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.comic-coach-tag {
+  display: inline-flex;
+  align-items: center;
+  min-height: 32px;
+  padding: 3px 12px;
+  border-radius: 14px;
+  background: #0b0f0e;
+  color: var(--comic-hot);
+  font-family: var(--comic-display-font);
+  font-size: 13px;
+  font-weight: 500;
+  letter-spacing: 0.03em;
+}
+
+.comic-coach-style-note {
+  font-size: 14px;
+  font-weight: 700;
+  color: var(--comic-paper-muted);
+}
+
+.comic-coach-text {
+  font-size: 21px;
+  line-height: 1.5;
+  color: var(--comic-paper-ink);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.comic-coach-thinking {
+  margin: 4px 0 0;
+  font-size: 20px;
+  font-weight: 700;
+  color: var(--comic-paper-ink);
+}
+
+.comic-coach-actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  margin-top: 4px;
+}
+
+.msg-explain-btn {
+  min-height: 44px;
+  min-width: 44px;
+  padding: 0 12px;
+}
+
+@media (max-width: 720px) {
+  .comic-coach-text,
+  .comic-coach-thinking {
+    font-size: 18px;
+    line-height: 1.45;
+  }
+}
 
 .comic-reader-others {
   grid-column: 1;

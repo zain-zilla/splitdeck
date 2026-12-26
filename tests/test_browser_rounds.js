@@ -539,8 +539,12 @@ async function rounds() {
   // Feed silent MPEG-1 Layer III frames to real Chrome, keeping the response open.
   const character = el("hostCharacter");
   const settings = el("hostVoiceSettings");
+  const vChoice = el("voiceChoice");
   const line = "Host voice: me 40, pitch -1, shadow 16, trio 1, metal 5, mask 25, space 47";
-  check(character.checked && settings.value === line, "lab defaults");
+  check(!character.checked && vChoice.value === "coach12" && character.disabled && settings.value === line,
+        "defaults: Coach 12 voice, host character OFF");
+  // Verify Coach 12 plays clean with zero WebAudio effect and pitch-preserved 1.1x speed even if legacy key exists
+  localStorage.setItem("splitdeck.hostVoice.enabled", "1");
   const paste = text => {
     settings.value = text;
     settings.dispatchEvent(new Event("input"));
@@ -595,6 +599,29 @@ async function rounds() {
   const mp3 = new Uint8Array(417 * 100);
   for (let i = 0; i < mp3.length; i += 417) mp3.set([0xff, 0xfb, 0x90, 0x64], i);
   try {
+    // First confirm Coach 12 (default) plays clean with NO Host character effect and 1.1x speed
+    {
+      let coachSource;
+      window.fetch = (path, opts) => {
+        if (path !== "/api/voice/speak") return real(path, opts);
+        return Promise.resolve(new Response(new ReadableStream({
+          start(c) { coachSource = c; c.enqueue(mp3); }
+        }), {headers: {"Content-Type":"audio/mpeg", "X-Voice-Spoken-B64":btoa("Clean coach host.")}}));
+      };
+      const cleanPlay = speakText("Clean coach host");
+      for (let i = 0; i < 60 && !activeVoiceAudio?.currentTime; i++) await wait(50);
+      check(builds === 0 && hostVoice.tailMs === 0 && Math.abs((activeVoiceAudio?.playbackRate || 0) - 1.1) < 0.01 && activeVoiceAudio?.preservesPitch === true,
+            "Coach 12 plays clean at 1.1x with no effect");
+      stopSpeaking();
+      try { coachSource?.close(); } catch { /* ignore */ }
+      await Promise.race([cleanPlay, wait(1000)]);
+    }
+    // Now switch to My voice + enable Host character to verify the preserved DSP chain
+    vChoice.value = "my_voice";
+    vChoice.dispatchEvent(new Event("change"));
+    check(!character.disabled, "My voice enables Host character toggle");
+    character.click();
+    check(character.checked, "Host character enabled for My voice test");
     for (const cancel of ["fallback", "stop", "escape", "send"]) {
       makeVoiceFx = (context, params) => {
         if (cancel === "fallback") throw Error("test effect unavailable");

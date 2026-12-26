@@ -352,6 +352,8 @@ def resolve_model_and_effort(
     """
     if phase == "speaker_summary":
         return choose_model(agent, phase, text), ("low" if (agent == "gpt" and is_persistent_chat) else "")
+    if phase in ("coach_explain", "coach_where"):
+        return choose_model(agent, phase, ""), "low"
 
     prefs = normalize_model_prefs(model_prefs).get(agent, {"model": "auto", "strength": "auto"})
     chosen_model = prefs["model"]
