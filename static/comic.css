@@ -4,7 +4,7 @@
    CSS variables on `.comic-theme-alien` so Stage 2 (Punk) swaps cleanly.
    ============================================================================ */
 
-.comic-theme-alien {
+.comic-theme-alien, .comic-theme-punk {
   --comic-ink: #07100f;
   --comic-paper: #141918;
   --comic-paper-ink: #eef3f1;

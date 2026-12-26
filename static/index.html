@@ -1619,6 +1619,13 @@
 </head>
 <body class="comic-theme-alien view-comic" data-paper="dark">
   <script>
+    // Apply the saved look before parsing any visible content.
+    try {
+      if (localStorage.getItem("splitdeck.look") === "punk")
+        document.body.classList.replace("comic-theme-alien", "comic-theme-punk");
+    } catch {}
+  </script>
+  <script>
     (function () {
       try {
         var raw = localStorage.getItem("splitdeck.reading.v2");
@@ -2093,6 +2100,13 @@
             <button id="comicMoreWhereWasI" type="button" class="d pearl">Where was I?</button>
             <button id="comicMoreSwapHost" type="button" class="d plate">Change host</button>
           </div>
+          <label class="comic-more-row">
+            <span>Look</span>
+            <select id="deckLook">
+              <option value="alien">Alien</option>
+              <option value="punk">Punk</option>
+            </select>
+          </label>
           <label class="comic-more-row" style="cursor:pointer;">
             <span>Use files</span>
             <input id="comicMoreUseTools" type="checkbox" />

@@ -1935,6 +1935,10 @@
       turnPage,
       setMoreOpen,
       syncComposerTarget,
+      redrawArt() {
+        $("comicGrid").querySelectorAll(".comic-panel").forEach(drawPanel);
+        $("comicGrid").querySelectorAll(".comic-bubble").forEach(drawBubble);
+      },
       syncMoreMenuState,
       syncVoiceSpeaking,
       handleKeydown,

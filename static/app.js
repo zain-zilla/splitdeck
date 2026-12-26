@@ -167,6 +167,17 @@ function syncMediaMotion() {
   if (focusController) focusController.render();
 }
 
+const lookControl = el("deckLook");
+lookControl.value = document.body.classList.contains("comic-theme-punk") ? "punk" : "alien";
+lookControl.onchange = () => {
+  const punk = lookControl.value === "punk";
+  document.body.classList.toggle("comic-theme-alien", !punk);
+  document.body.classList.toggle("comic-theme-punk", punk);
+  writeStorage("splitdeck.look", lookControl.value);
+  syncMediaMotion();
+  comicView?.redrawArt();
+};
+
 function setViewMode(mode, { persist = true } = {}) {
   viewMode = mode === "list" ? "list" : "comic";
   if (persist) writeStorage("splitdeck.view", viewMode);
