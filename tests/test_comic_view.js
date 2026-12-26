@@ -949,10 +949,38 @@ async function main() {
       click(label.querySelector("button"));
       if (label.checkVisibility() || el("chkUseTools").checked) issues.push("remove web answer");
       click(attach);
+      const beforePick = (currentState?.messages || []).length;
+      el("chatInput").value = "What does this project do?";
+      click(el("btnSend"));
+      const pickUntil = performance.now() + 4000;
+      while (!el("roundNotice").querySelector(".file-pick-chip") && performance.now() < pickUntil) await delay(30);
+      if (!el("roundNotice").innerText.includes("Which file?") ||
+          !el("roundNotice").innerText.includes("readme.md") ||
+          !el("roundNotice").querySelector(".file-pick-chip") ||
+          busy || !label.checkVisibility() ||
+          (currentState?.messages || []).length !== beforePick) {
+        issues.push("web answer without file name must show file list and not send");
+      }
       el("chatInput").value = "Compare with readme.md";
       click(el("btnSend"));
-      while (busy && performance.now() < until) await delay(30);
+      const attachedUntil = performance.now() + 10000;
+      while (busy && performance.now() < attachedUntil) await delay(30);
       if (label.checkVisibility() || el("chkUseTools").checked) issues.push("one use only");
+      const beforeNormal = (currentState?.messages || []).length;
+      el("chkUseTools").checked = true;
+      el("chatInput").value = "What does this project do?";
+      click(el("btnSend"));
+      const normalUntil = performance.now() + 10000;
+      while (busy && performance.now() < normalUntil) await delay(30);
+      await delay(100);
+      const afterNormal = currentState?.messages || [];
+      if (el("roundNotice").innerText.includes("Which file?") ||
+          el("roundNotice").querySelector(".file-pick-chip") ||
+          afterNormal.length <= beforeNormal ||
+          !afterNormal.some(m => m.sender === "zilla" && m.content === "What does this project do?")) {
+        issues.push("normal Use files without file name must send");
+      }
+      el("chkUseTools").checked = false;
       return issues;
     }));
     await captureShot("web-" + width + "x" + height + ".png");

@@ -399,3 +399,12 @@ def test_use_with_my_files_requires_file_name_and_lists_12_newest_safe_files(tmp
     assert r_ok.json()["ok"] is True
     assert len(calls) == 1 and "body 14" in calls[0]["prompt"]
 
+    # Normal "Use files" without web_answer_id and without a filename MUST be sent
+    r_normal = client.post(
+        f"/api/projects/{pid}/chat",
+        json={"text": "What does this project do?", "target": "claude", "use_tools": True},
+    )
+    assert r_normal.status_code == 200
+    assert r_normal.json()["ok"] is True
+    assert len(calls) == 2
+

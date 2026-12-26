@@ -2904,7 +2904,7 @@ el("chatForm").onsubmit = async (ev) => {
 
   const target = el("chatTarget").value;
   const useTools = Boolean(el("chkUseTools") && el("chkUseTools").checked);
-  if (useTools && !webOn() && target !== "note" && !hasFileRefInText(txt)) {
+  if (useTools && selectedAnswerId != null && !webOn() && target !== "note" && !hasFileRefInText(txt)) {
     try {
       const checkRes = await fetch(`/api/projects/${currentProjectId}/text-files?q=${encodeURIComponent(txt)}`, { cache: "no-store" });
       if (checkRes.ok) {
