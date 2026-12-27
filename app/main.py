@@ -30,6 +30,7 @@ from app.jobs import Jobs, current_job, short_title, submit
 from app.coach import build_coach_explain_prompt, build_where_was_i_prompt, run_coach_call
 from app.code_room import inject_code_token_meta, register_code_room_routes
 from app.ears import SPOKEN_NOTE, Ears, register_live_routes
+from app.shared_files import MAX_FILES, SharedFiles, files_note, media, register_share_routes
 from app.db import Database
 from app.models_catalog import (
     STRENGTH_ORDER,
@@ -162,6 +163,7 @@ class ChatInput(BaseModel):
     trust_search: bool = False
     spoken: bool = False
     web_answer_id: int | None = None
+    files: list[str] = Field(default_factory=list, max_length=MAX_FILES)
 
 
 class MissingAnswer(BaseModel):
@@ -218,6 +220,7 @@ def create_app(
     server_code_version = compute_code_version()
     code_room_token = secrets.token_urlsafe(32)
     store = db or Database()
+    shared = SharedFiles(store.path.parent / "shared")
     effective_gpt_mode = get_gpt_mode(gpt_mode)
     agent_runner: AgentRunner = runner or CliAgentRunner(gpt_mode=effective_gpt_mode)
     quota_provider: UsageProvider = usage_provider or CliUsageProvider()
@@ -342,7 +345,8 @@ def create_app(
             current_job.get().waiting_on = list(waiting_on)
 
     def history_for(pid, agent, cutoff):
-        return [m for m in store.get_messages(pid)
+        return [{**m, "content": m["content"] + "\n[Files with this message: " + ", ".join(f["name"] for f in m["files"]) + "]"} if m["files"] else m
+                for m in store.get_messages(pid)
                 if (cutoff is None or m["id"] <= cutoff)
                 and (not m["audience"] or agent in m["audience"].split(","))]
 
@@ -812,12 +816,17 @@ def create_app(
         chat_seen = state["chat_last_seen_msg_id"]
         chat_sess = state["chat_session_id"]
         seen_up_to = max((m["id"] for m in all_msgs), default=chat_seen)
-        context = research["prompt"] if research else excerpt if use_tools else follow_up(all_msgs, web)
+        files = proj.get("_files") or []
+        context = "" if files else research["prompt"] if research else excerpt if use_tools else follow_up(all_msgs, web)
         can_use_pool = (
             not use_tools and not web and not context
             and persistent_pool is not None
             and (agent != "gpt" or effective_gpt_mode == "codex" or custom_chat_pool_injected)
         )
+        if files and not can_use_pool:      # never answer as if the file had been seen
+            reason = "Files only work in the normal chat. It is not running right now."
+            msg = store.add_message(pid, "system", f"{agent.upper()} did not answer (chat): {reason}", kind="error")
+            return {"ok": False, "agent": agent, "message": msg, "text": "", "error": reason, "is_fake": False}
         job = "web" if web else "chat"
         decision = decide(proj, agent, job, hint_text)
         info = auto_info(proj, agent, hint_text, decision, question=hint_text,
@@ -868,6 +877,7 @@ def create_app(
                     )
                 char_box["delta"] = d_c
                 char_box["full"] = f_c
+                p += files_note(files)
                 return p + SPOKEN_NOTE if proj.get("_spoken") else p
 
             def _fallback_one_shot(recap_prompt: str) -> AdapterResult:
@@ -908,7 +918,8 @@ def create_app(
                 project_folder=proj["folder"],
                 on_delta=on_delta,
                 cancel_event=cancel_event,
-                fallback_fn=_fallback_one_shot,
+                fallback_fn=None if media(files) else _fallback_one_shot,
+                **({"files": media(files)} if media(files) else {}),
             )
 
             effective_model, effective_strength = _effective_model_and_strength(cres, model, effort, cres.is_fake)
@@ -2166,6 +2177,11 @@ def create_app(
         else:
             targets = [target]
 
+        if body.files and (web or body.use_tools):     # an AI never has my files and the web at the same time
+            raise HTTPException(400, "A question with a file has no web search and no project files. Turn them off first.")
+        files = shared.for_question(project_id, body.files, targets)
+        proj["_files"] = files
+
         ev_queue: queue.Queue[dict[str, Any] | None] = queue.Queue()
 
         def emit(payload: dict[str, Any]) -> None:
@@ -2406,7 +2422,9 @@ def create_app(
         cancel_ev = job.cancel
         try:
             remember_target(proj, target)
-            user_msg = store.add_message(project_id, "zilla", body.text.strip(), kind="chat", model="web-files" if excerpt or (web and body.use_tools) else "")
+            user_msg = store.add_message(project_id, "zilla", body.text.strip(), kind="chat", model="web-files" if excerpt or (web and body.use_tools) else "",
+                                         files=[shared.public(f) for f in files])
+            shared.sent(project_id, files)
             threading.Thread(target=worker, daemon=True).start()
         except BaseException:
             jobs.release()
@@ -2425,6 +2443,8 @@ def create_app(
     @app.post("/api/projects/{project_id}/chat")
     def post_chat(project_id: int, body: ChatInput):
         proj = require_project(project_id)
+        if body.files:
+            raise HTTPException(400, "Files only work in the normal chat window.")
         proj.update(_stronger_from=body.stronger_from, _answer_id=body.web_answer_id)
         target, clean_text = _resolve_chat_target(proj, body.text, body.target)
         excerpt = selected_web_answer(project_id, body)
@@ -2568,6 +2588,7 @@ def create_app(
         return {"allowed": False, "blocked_secret": False, "approval": ap}
 
     register_live_routes(app, ears, code_room_token)
+    register_share_routes(app, shared, require_project, code_room_token)
     register_code_room_routes(
         app,
         token=code_room_token,

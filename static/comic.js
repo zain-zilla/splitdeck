@@ -784,8 +784,9 @@
 
       if (capText) {
         const appState = ctx.getState();
+        const shared = (round.userMessage?.files || []).map(f => f.name).join(", ");
         const rawCap =
-          (round.userMessage && round.userMessage.content) ||
+          (round.userMessage && round.userMessage.content + (shared ? " (" + shared + ")" : "")) ||
           (appState && appState.project && appState.project.brief) ||
           "New conversation";
         if (capText.textContent !== String(rawCap).trim()) {

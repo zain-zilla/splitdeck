@@ -1922,6 +1922,7 @@ function createMessageElement(m) {
 
   article.appendChild(head);
   article.appendChild(body);
+  if (m.files?.length) article.appendChild(shareFiles.shown(m));
   addStronger(article, m);
 
   if (m.kind === "error") {
@@ -2621,7 +2622,8 @@ function addStronger(parent, message) {
       showRoundNotice("Switch this AI to Auto to use Stronger.");
       return;
     }
-    sendLiveChat(info.question, message.sender, "", info.use_tools, info.web, info);
+    sendLiveChat(info.question, message.sender, "", info.use_tools, info.web,
+      { ...info, files: currentState?.messages?.find(m => m.id === message.question_id)?.files });
   };
   (parent.querySelector(".web-sources") || parent).append(button);
 }
@@ -2665,6 +2667,7 @@ async function sendLiveChat(txt, target, draft = txt, useTools = false, web = we
   const feed = el("feed");
   const msgList = el("messagesList");
   stoppedAgentsNotice = [];
+  const files = retry ? retry.files || [] : web || useTools ? [] : shareFiles.take(id);
   const web_answer_id = retry ? retry.web_answer_id : useTools && !web && target !== "note" ? selectedAnswerId : null;
   if (!retry && web_answer_id) clearWebAnswer();
   const progress = el("webProgress");
@@ -2679,7 +2682,7 @@ async function sendLiveChat(txt, target, draft = txt, useTools = false, web = we
     const res = await fetch(`/api/projects/${currentProjectId}/chat/stream`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ text: txt, target, use_tools: useTools, web, web_answer_id, stronger_from: retry?.level, trust_search: localStorage.getItem(trustKey(id)) === "true", spoken: Boolean(spoken) }),
+      body: JSON.stringify({ text: txt, target, use_tools: useTools, web, web_answer_id, stronger_from: retry?.level, trust_search: localStorage.getItem(trustKey(id)) === "true", spoken: Boolean(spoken), files: files.map(f => f.id) }),
     });
 
     if (res.status === 409) {
@@ -2893,6 +2896,7 @@ async function sendLiveChat(txt, target, draft = txt, useTools = false, web = we
     if (!completed) notice = "Chat stream interrupted. Check saved replies before retrying.";
   } catch (e) {
     notice = e.message || "Chat stream interrupted.";
+    if (!streaming && !retry) shareFiles.giveBack(id, files);     // the question never started
   } finally {
     endSearch(request);
     if (streaming && !completed && view === selection) {
@@ -3166,7 +3170,7 @@ el("chatForm").onsubmit = async (ev) => {
   ev.preventDefault();
   stopSpeaking();
   const draft = el("chatInput").value;
-  const txt = draft.trim();
+  const txt = draft.trim() || (shareFiles.list().length ? "Look at this." : "");
   if (!txt) return;
   if (txt === "/new") {
     el("chatInput").value = "";
@@ -3184,6 +3188,8 @@ el("chatForm").onsubmit = async (ev) => {
   }
   const blocked = conflictFor(target);
   if (blocked) return showRoundNotice(waitMessage(blocked));
+  const fileProblem = shareFiles.problem(target);
+  if (fileProblem) return showRoundNotice(fileProblem);
   const useTools = Boolean(el("chkUseTools") && el("chkUseTools").checked);
   if (useTools && selectedAnswerId != null && !webOn() && target !== "note" && !hasFileRefInText(txt)) {
     try {

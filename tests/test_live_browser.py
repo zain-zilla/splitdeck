@@ -32,7 +32,7 @@ class Writer:
     def start(self):
         self.alive = True
 
-    def send_turn(self, prompt, *, on_delta=None, cancel_event=None):
+    def send_turn(self, prompt, *, on_delta=None, cancel_event=None, files=None):
         for _ in range(60 if "slow please" in prompt[-1200:] else 0):
             if cancel_event and cancel_event.is_set():
                 return ChatTurnResult(ok=False, text="", model=self.model, stopped=True)

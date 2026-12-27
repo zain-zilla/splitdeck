@@ -23,6 +23,7 @@ from app.adapters import (
     sanitized_subprocess_env,
 )
 from app.protocol import QUICK_CHAT_NO_TOOLS_RULE, contains_secret_material
+from app.shared_files import claude_blocks, codex_inputs
 from app.win_job import WindowsJobObject, reap_process_tree
 
 DEFAULT_IDLE_TIMEOUT_SEC = 600.0  # 10 minutes
@@ -200,12 +201,13 @@ class ClaudeChatWorker:
         *,
         on_delta: Callable[[str], None] | None = None,
         cancel_event: threading.Event | None = None,
+        files: list[dict] | None = None,
         timeout_sec: float = 180.0,
     ) -> ChatTurnResult:
         if not self.is_alive():
             self.start()
         assert self._proc is not None and self._proc.stdin is not None
-        payload = {"type": "user", "message": {"role": "user", "content": [{"type": "text", "text": prompt}]}}
+        payload = {"type": "user", "message": {"role": "user", "content": [*claude_blocks(files or []), {"type": "text", "text": prompt}]}}
         t0 = time.perf_counter()
         self._proc.stdin.write(json.dumps(payload) + "\n")
         self._proc.stdin.flush()
@@ -449,6 +451,7 @@ class CodexChatWorker:
         *,
         on_delta: Callable[[str], None] | None = None,
         cancel_event: threading.Event | None = None,
+        files: list[dict] | None = None,
         timeout_sec: float = 180.0,
     ) -> ChatTurnResult:
         if not self.is_alive():
@@ -465,7 +468,7 @@ class CodexChatWorker:
                 "method": "turn/start",
                 "params": {
                     "threadId": self._thread_id,
-                    "input": [{"type": "text", "text": prompt}],
+                    "input": [{"type": "text", "text": prompt}, *codex_inputs(files or [])],
                     "effort": self.effort or "low",
                 },
             }
@@ -691,11 +694,14 @@ class GeminiChatWorker:
         *,
         on_delta: Callable[[str], None] | None = None,
         cancel_event: threading.Event | None = None,
+        files: list[dict] | None = None,
         timeout_sec: float = 180.0,
     ) -> ChatTurnResult:
         if not self.is_alive():
             self.start()
         assert self._proc is not None and self._proc.stdin is not None
+        if files:      # agy takes only text here; the page and the server stop this earlier
+            return ChatTurnResult(ok=False, text="", model=self.model, error="Gemini cannot read pictures here.")
         payload = {"event": "user", "message": {"role": "user", "content": prompt}}
         t0 = time.perf_counter()
         self._proc.stdin.write(json.dumps(payload) + "\n")
@@ -989,6 +995,7 @@ class ChatSessionPool:
         on_delta: Callable[[str], None] | None = None,
         cancel_event: threading.Event | None = None,
         fallback_fn: Callable[[str], AdapterResult] | None = None,
+        files: list[dict] | None = None,
     ) -> ChatTurnResult:
         with self._lock_for(project_id, agent):
             if self._closed or (cancel_event and cancel_event.is_set()):
@@ -996,7 +1003,7 @@ class ChatSessionPool:
             return self._send_locked(project_id, agent, model, prompt_builder,
                 effort=effort,
                 work_dir=work_dir, extra_dirs=extra_dirs, project_folder=project_folder,
-                on_delta=on_delta, cancel_event=cancel_event, fallback_fn=fallback_fn)
+                on_delta=on_delta, cancel_event=cancel_event, fallback_fn=fallback_fn, files=files)
 
     def _send_locked(
         self,
@@ -1012,6 +1019,7 @@ class ChatSessionPool:
         on_delta: Callable[[str], None] | None = None,
         cancel_event: threading.Event | None = None,
         fallback_fn: Callable[[str], AdapterResult] | None = None,
+        files: list[dict] | None = None,
     ) -> ChatTurnResult:
         # 1. Pre-check folder guards BEFORE spawning anything
         pre_err = check_adapter_guards(
@@ -1071,7 +1079,7 @@ class ChatSessionPool:
 
         entry.last_used = time.monotonic()
         try:
-            res = entry.worker.send_turn(prompt, on_delta=on_delta, cancel_event=cancel_event)
+            res = entry.worker.send_turn(prompt, on_delta=on_delta, cancel_event=cancel_event, **({"files": files} if files else {}))
             res.used_recap = needs_recap
             if not res.strength and effort:
                 res.strength = effort

@@ -1652,6 +1652,7 @@
   <link rel="stylesheet" href="/static/violet.css" />
   <link rel="stylesheet" href="/static/lanes.css" />
   <link rel="stylesheet" href="/static/live.css" />
+  <link rel="stylesheet" href="/static/share.css" />
   <link rel="stylesheet" href="/static/settings.css" />
 </head>
 <body class="comic-theme-alien view-comic" data-paper="dark"><dialog id="searchCheck" class="grown">
@@ -2277,6 +2278,8 @@
             <button type="button" class="comic-seat" data-orb-target="all" aria-pressed="false" aria-label="Same question to all three" style="--ink:#e6eeea"><img class="team-still" data-agent="all" src="/static/look/orb_team_alien.webp" alt="" /><span>All 3</span></button>
             <button type="button" class="comic-seat" id="comicSwapHost" aria-label="Change host"><img src="/static/look/hood_still.webp" alt="" /><span>Host ⇄</span></button>
           </div>
+          <div id="shareRow" aria-label="Files for this message" hidden></div>
+          <input id="sharePick" type="file" multiple hidden accept="image/png,image/jpeg,image/gif,image/webp,.pdf,.txt,.md,.csv,.tsv,.json,.xml,.yaml,.yml,.html,.css,.js,.ts,.jsx,.tsx,.py,.cs,.sql" />
           <div class="composer-pill">
             <button id="comicTargetBtn" type="button" aria-label="Switch AI target">
               <img src="/static/look/orb_gpt_still.webp" alt="" />
@@ -2284,6 +2287,9 @@
             </button>
             <span id="toAgent" aria-live="polite">GPT</span>
             <span id="targetDot" class="sender-dot" aria-hidden="true" style="--dot-c:#86ebc7;"></span>
+            <button id="btnAttach" type="button" aria-label="Add a file or picture" title="Add a file or picture">
+              <svg width="23" height="23" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
+            </button>
             <label class="composer-input-wrap">
               <input id="chatInput" type="text" placeholder="Message GPT" aria-label="Your message" autocomplete="off" />
             </label>
@@ -2447,6 +2453,7 @@
   <script src="/static/team-logo.js"></script>
   <script src="/static/lanes.js"></script>
   <script src="/static/app.js"></script>
+  <script src="/static/share.js"></script>
   <script src="/static/keys.js"></script>
   <script src="/static/live.js"></script>
   <script src="/static/settings.js"></script>

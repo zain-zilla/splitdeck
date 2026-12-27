@@ -318,6 +318,100 @@ async function keysCheck() {
   return failures;
 }
 
+async function shareCheck() {
+  const failures = [];
+  const check = (ok, name) => { if (!ok) failures.push("share: " + name); };
+  const wait = ms => new Promise(r => setTimeout(r, ms));
+  const until = async (test, ms = 6000) => { for (let i = 0; i < ms / 50 && !test(); i++) await wait(50); return Boolean(test()); };
+  const names = () => shareFiles.list().map(f => f.name + ":" + f.kind).join(",");
+  const ready = () => until(() => shareFiles.list().every(f => f.id));
+  const text = (name, body = "hello") => new File([body], name, { type: "text/plain" });
+  const picture = (w, h, type) => new Promise(done => {
+    const c = Object.assign(document.createElement("canvas"), { width: w, height: h });
+    c.getContext("2d").fillRect(0, 0, w / 2, h);
+    c.toBlob(b => done(new File([b], "image.png", { type })), type);
+  });
+  const carry = (...items) => { const d = new DataTransfer(); for (const i of items) typeof i === "string" ? d.setData("text/plain", i) : d.items.add(i); return d; };
+  const paste = data => { const e = new ClipboardEvent("paste", { clipboardData: data, bubbles: true, cancelable: true }); el("chatInput").dispatchEvent(e); return e.defaultPrevented; };
+  const drag = (type, data) => { const e = new DragEvent(type, { dataTransfer: data, bubbles: true, cancelable: true }); document.body.dispatchEvent(e); return e.defaultPrevented; };
+  const send = () => el("chatForm").requestSubmit();
+  const clear = () => { for (const b of document.querySelectorAll("#shareRow button")) b.click(); };
+  setViewMode("list"); pickTarget("claude"); setWeb(true);
+
+  check(!paste(carry("just words")) && !names(), "text stays text");
+  check(paste(carry(await picture(3000, 1500, "image/png"))), "a screenshot is taken");
+  check(!webOn(), "web search goes off");
+  await ready();
+  check(/^Screenshot \d+-\d\d\.png:picture$/.test(names()), "screenshot name " + names());
+  const pic = await new Promise(done => { const i = new Image(); i.onload = () => done(i.naturalWidth); i.onerror = () => done(0); i.src = "/api/projects/" + currentProjectId + "/shared/" + shareFiles.list()[0].id; });
+  check(pic === 2000, "big picture gets smaller: " + pic);
+  check(drag("dragover", carry(text("a.md"))) && !el("shareDrop").hidden, "drop place shows");
+  check(drag("drop", carry(text("a.md"))) && el("shareDrop").hidden, "drop is taken");
+  check(!drag("dragover", carry("words")), "dragging words is not touched");
+  await ready();
+  check(names().endsWith("a.md:text"), "dropped file");
+
+  pickTarget("gemini"); el("chatInput").value = "What is this"; send(); await wait(200);
+  check(shareFiles.list().length === 2 && el("chatInput").value === "What is this" && el("roundNotice").textContent.includes("Gemini cannot read pictures"), "Gemini is stopped before sending");
+  pickTarget("claude"); setWeb(true); send(); await wait(200);
+  check(shareFiles.list().length === 2 && el("roundNotice").textContent.includes("no web search"), "never with web");
+  setWeb(false);
+  const real = window.fetch;
+  window.fetch = async (u, o) => String(u).endsWith("/chat/stream") ? new Response(JSON.stringify({ detail: "Not now." }), { status: 400 }) : real(u, o);
+  send(); await wait(500);
+  check(shareFiles.list().length === 2 && el("chatInput").value === "What is this", "files and words come back");
+  let body = null;
+  window.fetch = async (u, o) => { if (String(u).endsWith("/chat/stream")) body = JSON.parse(o.body); return real(u, o); };
+  const before = document.querySelectorAll(".shared-files").length;
+  send();
+  await until(() => document.querySelectorAll(".shared-files").length > before);
+  check(body.files.length === 2 && body.web === false && !shareFiles.list().length && el("shareRow").hidden, "both go along once");
+  await until(() => !conflictFor("claude"));
+  el("chatInput").value = "Next"; send(); await wait(300);
+  check(body.files.length === 0, "the next question carries nothing");
+  await until(() => !conflictFor("claude"));
+
+  document.querySelector(".shared-files button").click();
+  check(el("shareBig").open, "picture opens big"); el("shareBig").close();
+
+  shareFiles.add(Array.from({ length: 7 }, (_, i) => text(i + ".txt"))); await ready();
+  check(shareFiles.list().length === 5, "5 at most");
+  clear(); check(!shareFiles.list().length, "remove");
+  shareFiles.add([text("bad.exe"), text("empty.txt", "")]); await ready(); await wait(200);
+  check(!shareFiles.list().length && el("roundNotice").textContent.length > 10, "refused files say why");
+
+  let open; const gate = new Promise(r => { open = r; });
+  window.fetch = async (u, o) => { if (String(u).endsWith("/shared")) await gate; return real(u, o); };
+  shareFiles.add([text("slow.txt")]); await wait(100);
+  el("chatInput").value = "Too early"; send(); await wait(100);
+  check(el("chatInput").value === "Too early" && el("roundNotice").textContent.includes("still being copied"), "waits for the copy");
+  clear(); open(); await wait(500);
+  check(!shareFiles.list().length, "removed while it was copied");
+  window.fetch = async (u, o) => { if (String(u).endsWith("/shared")) throw new TypeError("x"); return real(u, o); };
+  shareFiles.add([text("gone.txt")]); await wait(200);
+  check(!shareFiles.list().length && el("roundNotice").textContent.includes("does not answer"), "server gone");
+  window.fetch = real;
+
+  shareFiles.add([text("mine.txt")]); await ready(); await wait(450);
+  const here = currentProjectId;
+  currentProjectId = here + 1000; await wait(450);
+  check(el("shareRow").hidden, "files stay with their project");
+  currentProjectId = here; await wait(450);
+  check(!el("shareRow").hidden && names() === "mine.txt:text", "and are there again");
+  for (const target of ["all", "gpt"]) {
+    pickTarget(target); await wait(450);
+    check(el("shareRow").innerText.includes(target === "all" ? "All three will see it" : "Only GPT will see it"), "says who sees it: " + el("shareRow").innerText);
+  }
+  check(document.documentElement.scrollWidth <= innerWidth + 1, "fits");
+  let words = null;
+  window.fetch = async (u, o) => { if (String(u).endsWith("/chat/stream")) words = JSON.parse(o.body); return real(u, o); };
+  await sendLiveChat("Say something", "claude", "Say something", false, false, null, { onEvent() {} });
+  check(words.spoken && words.files.length === 1 && !shareFiles.list().length, "a spoken question takes the file along");
+  window.fetch = real;
+  el("chatInput").value = "";
+  return failures;
+}
+
 async function main() {
   const { targetId } = await command("Target.createTarget", { url: "about:blank" });
   sessionId = (await command("Target.attachToTarget", { targetId, flatten: true })).sessionId;
@@ -336,6 +430,8 @@ async function main() {
   failures.push(...await evaluate(closing));
   await size(829, 1036);
   failures.push(...await evaluate(keysCheck));
+  await size(390, 844);
+  failures.push(...await evaluate(shareCheck));
   if (failures.length) throw Error(failures.join("\n"));
 }
 

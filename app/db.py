@@ -32,6 +32,7 @@ def _message(row):
     """Separate the file request before display, summary, or speech, including saved turns."""
     msg = dict(row)
     msg["auto_info"] = json.loads(msg.get("auto_info") or "null")
+    msg["files"] = json.loads(msg.get("files") or "[]")
     if msg["kind"] in ("chat", "web") and msg["sender"] in VALID_AGENTS:
         marker = re.compile(r"(?m)^[ \t]*NEED FILE:[ \t]*([^\r\n]+)(?:\r?\n|$)")
         request = marker.search(msg["content"])
@@ -102,7 +103,7 @@ class Database:
             if not required_cols.issubset(cols):
                 return True
             msg_cols = {row[1] for row in conn.execute("PRAGMA table_info(messages)").fetchall()}
-            if not {"first_word_ms", "total_ms", "strength", "used_auto", "auto_info", "question_id", "audience", "job_title"}.issubset(msg_cols):
+            if not {"first_word_ms", "total_ms", "strength", "used_auto", "auto_info", "question_id", "audience", "job_title", "files"}.issubset(msg_cols):
                 return True
             turn_cols = {row[1] for row in conn.execute("PRAGMA table_info(turns)").fetchall()}
             if "strength" not in turn_cols:
@@ -276,6 +277,7 @@ class Database:
                 ("question_id", "INTEGER"),
                 ("audience", "TEXT NOT NULL DEFAULT ''"),
                 ("job_title", "TEXT NOT NULL DEFAULT ''"),
+                ("files", "TEXT NOT NULL DEFAULT '[]'"),
             ):
                 if col_name not in msg_cols:
                     conn.execute(f"ALTER TABLE messages ADD COLUMN {col_name} {col_def}")
@@ -467,6 +469,7 @@ class Database:
         strength: str = "",
         used_auto: bool | None = None,
         auto_info: dict | None = None,
+        files: list[dict] | None = None,
     ) -> dict[str, Any]:
         now = utc_now()
         job = current_job.get()
@@ -477,10 +480,10 @@ class Database:
         with self.connect() as conn:
             cur = conn.execute(
                 """
-                INSERT INTO messages (project_id, sender, kind, model, strength, content, first_word_ms, total_ms, created_at, used_auto, auto_info, question_id, audience, job_title)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                INSERT INTO messages (project_id, sender, kind, model, strength, content, first_word_ms, total_ms, created_at, used_auto, auto_info, question_id, audience, job_title, files)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
-                (project_id, sender, kind, model, strength or "", content, first_word_ms, total_ms, now, used_auto, json.dumps(auto_info), question_id, audience, title),
+                (project_id, sender, kind, model, strength or "", content, first_word_ms, total_ms, now, used_auto, json.dumps(auto_info), question_id, audience, title, json.dumps(files or [])),
             )
             mid = int(cur.lastrowid)
             if chat and sender == "zilla":
