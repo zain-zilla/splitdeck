@@ -210,7 +210,7 @@ def bounded_files(items):
     return result
 
 
-def research_files(folder: Path, question: str, names=None) -> dict[str, str]:
+def research_files(folder: Path, question: str, names=None, *, fallback_readme=False) -> dict[str, str]:
     """Prefer explicit requests. Otherwise rank bounded, guarded project text locally."""
     if _names(question):
         return collect_files(folder, question, limit=6)
@@ -219,6 +219,7 @@ def research_files(folder: Path, question: str, names=None) -> dict[str, str]:
     ignored = set("what where when which with from this that about your files project search compare newest latest using find".split())
     terms = set(re.findall(r"[a-z0-9]{3,}", question.casefold())) - ignored
     ranked = []
+    readme = {}
     for name in (names if names is not None else list_recent_text_files(folder, limit=60)):
         try:
             content = collect_files(folder, f'"{name}"')[name]
@@ -229,5 +230,10 @@ def research_files(folder: Path, question: str, names=None) -> dict[str, str]:
         score = len(terms & words) + 3 * len(terms & filename)
         if score:
             ranked.append((score, name, content))
+        elif fallback_readme and Path(name).stem.casefold() == "readme":
+            if not readme or len(Path(name).parts) < len(Path(next(iter(readme))).parts):
+                readme = {name: content}
+    if not ranked:
+        return readme
     ranked.sort(key=lambda item: -item[0])
     return bounded_files((name, content) for _, name, content in ranked)

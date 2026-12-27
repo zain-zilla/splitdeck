@@ -419,6 +419,17 @@ def test_research_discovers_related_text_without_file_name(tmp_path):
     assert not research_files(tmp_path, "Compare missing.txt with loudness standards")
 
 
+def test_readme_fallback_only_for_files_without_web(tmp_path):
+    from app.chat_files import research_files
+    (tmp_path / "README.md").write_text("Audio utility")
+    question = "What does this project do?"
+    assert research_files(tmp_path, question, fallback_readme=True) == {"README.md": "Audio utility"}
+    assert research_files(tmp_path, question) == {}
+    (tmp_path / "mix.md").write_text("volume")
+    assert research_files(tmp_path, "volume", fallback_readme=True) == {"mix.md": "volume"}
+    assert not research_files(tmp_path, "missing.md", fallback_readme=True)
+
+
 def test_research_file_budget_and_fallback(tmp_path):
     from app.chat_files import research_files
     from app.web import plan_search

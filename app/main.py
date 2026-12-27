@@ -1026,7 +1026,7 @@ def create_app(
                 files = collect_files(folder, hint_text, missing=missing_files, limit=6 if on_delta else 3)
                 if use_tools and on_delta and not excerpt and not files and not missing_files:
                     from app.chat_files import research_files
-                    files = research_files(folder, hint_text, names)
+                    files = research_files(folder, hint_text, names, fallback_readme=True)
                 if excerpt and not files:
                     from app.chat_files import search_project
                     files = search_project(folder, hint_text)
