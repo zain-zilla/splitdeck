@@ -1021,6 +1021,7 @@
         actions.appendChild(btnAll);
       }
 
+      if (ai && !panel.streaming) window.SplitDeckSide?.attach(actions, {id:panel.messageId, sender:panel.seat, content:panel.fullText});
       if (ai && panel.autoInfo) ctx.addStronger?.(actions, { sender: panel.seat, auto_info: panel.autoInfo });
       if (panel.retryQuestion) {
         const retry = document.createElement("button");

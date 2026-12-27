@@ -30,6 +30,7 @@ from app.jobs import Jobs, current_job, short_title, submit
 from app.coach import build_coach_explain_prompt, build_where_was_i_prompt, run_coach_call
 from app.code_room import inject_code_token_meta, register_code_room_routes
 from app.auto_web import AUTO_WEB_NOTE, NO_WEB_ANSWER, NO_WEB_NOTE, hold_back, search_first, search_question, wanted_search
+from app.side_view import SideView, snapshot
 from app.ears import SPOKEN_NOTE, Ears, register_live_routes
 from app.shared_files import MAX_FILES, SharedFiles, files_note, media, register_share_routes
 from app.db import Database
@@ -311,6 +312,8 @@ def create_app(
     ears = ears or Ears()
     app = FastAPI(title="SplitDeck (Claude + Gemini + GPT)", version="0.3.0", lifespan=lifespan)
 
+    from app.local_origin import allowed_request
+
     allowed_hosts = {"127.0.0.1", "localhost"}
     if os.environ.get("PYTEST_CURRENT_TEST") or "pytest" in sys.modules:
         allowed_hosts.add("testserver")
@@ -332,10 +335,10 @@ def create_app(
                 )
             except ValueError:
                 ok_host = False
-        if not ok_host:
+        if not ok_host or not allowed_request(request):
             return JSONResponse(
                 status_code=403,
-                content={"detail": "Host not allowed. SplitDeck only answers on 127.0.0.1 or localhost."},
+                content={"detail": "Host not allowed or request from another origin."},
             )
         return await call_next(request)
 
@@ -361,6 +364,7 @@ def create_app(
             raise HTTPException(status_code=404, detail="Project not found")
         return proj
 
+    side = SideView(app, store, require_project)
     PLACEHOLDER_MODELS = {"", "gemini-default", "gpt-default", "codex-default"}
 
     def _effective_model_and_strength(
@@ -1262,7 +1266,9 @@ def create_app(
         html = (STATIC_DIR / "index.html").read_text(encoding="utf-8")
         return HTMLResponse(
             inject_code_token_meta(html, code_room_token),
-            headers={"Cache-Control": "no-store"},
+            # A page in the locked box must not leave for a website, not even by itself.
+            headers={"Cache-Control": "no-store",
+                     "Content-Security-Policy": "frame-src 'self' http://127.0.0.1:* http://localhost:*"},
         )
 
     @app.get("/manifest.webmanifest")
@@ -1943,6 +1949,7 @@ def create_app(
         active = jobs.snapshot()
         return {
             "project": public_project(proj),
+            "side_changes": side.entries(project_id),
             "messages": list(public_history(project_id)),
             "missing_cards": store.list_missing_cards(project_id),
             "approvals": store.list_approvals(project_id),
@@ -2042,6 +2049,7 @@ def create_app(
             store.update_project(project_id, stage="building")
             before_manifest = capture_folder_manifest(proj["folder"])
             store.update_project(project_id, baseline_manifest=before_manifest)
+            before = snapshot(proj["folder"], before_manifest)
             build_res = execute_agent_turn(proj, builder, "build", allow_edits=True)
             if not build_res["ok"]:
                 store.update_project(project_id, stage="error")
@@ -2050,6 +2058,7 @@ def create_app(
             changed_files, deleted_files, secret_files_changed = diff_folder_manifests_detailed(
                 before_manifest, capture_folder_manifest(proj["folder"])
             )
+            side.record(proj, build_res, before, before_manifest, changed_files, deleted_files)
             update_project_round(project_id, list(checkers))
             store.update_project(project_id, stage="reviewing")
             gate = run_build_checkers(
@@ -2099,14 +2108,16 @@ def create_app(
             if not isinstance(baseline, dict):
                 baseline = capture_folder_manifest(proj["folder"])
                 store.update_project(project_id, baseline_manifest=baseline)
+            original = capture_folder_manifest(proj["folder"])
+            before = snapshot(proj["folder"], original)
             fix_res = execute_agent_turn(proj, builder, "fix", allow_edits=True, extra_instruction=extra_fix)
             if not fix_res["ok"]:
                 store.update_project(project_id, stage="error")
                 return {"ok": False}
 
-            changed_files, deleted_files, secret_files_changed = diff_folder_manifests_detailed(
-                baseline, capture_folder_manifest(proj["folder"])
-            )
+            after = capture_folder_manifest(proj["folder"])
+            side.record(proj, fix_res, before, original, *diff_folder_manifests_detailed(original, after)[:2])
+            changed_files, deleted_files, secret_files_changed = diff_folder_manifests_detailed(baseline, after)
             update_project_round(project_id, list(checkers))
             store.update_project(project_id, stage="reviewing")
             gate = run_build_checkers(

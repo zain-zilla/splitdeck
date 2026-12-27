@@ -304,6 +304,7 @@
             bodyEl.textContent = nextText;
           }
           ctx.addStronger?.(bodyEl, cur.message);
+          window.SplitDeckSide?.attach(bodyEl, cur.message);
         }
       }
 

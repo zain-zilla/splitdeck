@@ -1,11 +1,12 @@
 // List owns the message nodes, including the placeholders used by live streams.
 const compactLanes = matchMedia("(max-width: 999px)");
+const singleLane = () => compactLanes.matches || document.body.classList.contains("sideSplit");
 let selectedLane = "gpt";
 const unreadLanes = new Set();
 const laneKey = agent => currentProjectId + "/" + agent;
 const laneBody = agent => el("lane-" + agent)?.querySelector(".lane-body");
 const laneVisible = agent => viewMode === "list" && !document.hidden &&
-  (!compactLanes.matches || selectedLane === agent);
+  (!singleLane() || selectedLane === agent);
 
 function syncLaneSelection() {
   if (seats.includes(currentChatTarget())) selectedLane = currentChatTarget();
@@ -13,7 +14,7 @@ function syncLaneSelection() {
     const lane = el("lane-" + agent);
     if (!lane) continue;
     const selected = selectedLane === agent;
-    const hidden = compactLanes.matches && !selected;
+    const hidden = singleLane() && !selected;
     const wasHidden = lane.hidden;
     lane.hidden = hidden;
     lane.classList.toggle("selected", selected);

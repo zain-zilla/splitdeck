@@ -463,6 +463,7 @@ function syncHostLine() {
 function syncOrbStates() {
   teamBadge.sync();
   const target = currentChatTarget();
+  window.SplitDeckSide?.mark(target);
   const isAll = target === "all";
 
   document.querySelectorAll("[data-orb-target]").forEach((btn) => {
@@ -1742,6 +1743,7 @@ async function selectProject(id) {
     clearWebAnswer();
   }
   currentProjectId = id;
+  window.SplitDeckSide?.select(id);
   currentState = null;
   syncModelTriggers();
   stoppedAgentsNotice = [];
@@ -1924,6 +1926,7 @@ function createMessageElement(m) {
   article.appendChild(body);
   if (m.files?.length) article.appendChild(shareFiles.shown(m));
   addStronger(article, m);
+  window.SplitDeckSide?.attach(article, m);
 
   if (m.kind === "error") {
     const errMatch = String(m.content || "").match(/^(CLAUDE|GEMINI|GPT)\s+did not answer/i);
@@ -2389,6 +2392,7 @@ function renderState(opts = {}) {
   const oldTop = feed.scrollTop;
   const follow = opts.newest || nearBottom(feed);
   const { project, messages, missing_cards, approvals, stats, active_round } = currentState;
+  window.SplitDeckSide?.sync(currentState);
   hostFace.update(currentState);
 
   el("projTitle").textContent = project.name;
