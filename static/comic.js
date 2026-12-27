@@ -351,7 +351,7 @@
             id: `think-${ag}`,
             sender: ag,
             kind: "thinking",
-            content: liveTurn.web ? liveTurn.stage : `${SEAT_NAMES[ag]} is thinking…`,
+            content: liveTurn.searching?.has(ag) ? "Searching the web..." : liveTurn.web ? liveTurn.stage : `${SEAT_NAMES[ag]} is thinking…`,
             model: "",
             strength: "",
             thinking: true,
@@ -1902,6 +1902,9 @@
         lt.stage = ev.label || "Searching the web...";
         lt.agents = ev.agents.slice();
         for (const ag of ev.agents) lt.thinking.add(ag);
+        renderComicPage();
+      } else if (ev.type === "searching") {
+        (lt.searching ||= new Set()).add(ev.agent);
         renderComicPage();
       } else if (ev.type === "stage") {
         lt.stage = ev.label;

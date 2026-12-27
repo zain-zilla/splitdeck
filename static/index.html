@@ -1078,6 +1078,7 @@
       color: #e6eeea;
       background: #14201e;
     }
+    #btnWeb[hidden] { display: none; }
     #btnWeb[aria-pressed="true"] {
       background: #a9f0dc;
       color: #08211b;
@@ -2179,7 +2180,7 @@
             <input id="comicMoreUseTools" type="checkbox" />
           </label>
           <label class="comic-more-row">
-            <span>Web</span>
+            <span>Always search the web</span>
             <input id="comicMoreWeb" type="checkbox" />
           </label>
           <label class="comic-more-row">
@@ -2287,17 +2288,17 @@
             </button>
             <span id="toAgent" aria-live="polite">GPT</span>
             <span id="targetDot" class="sender-dot" aria-hidden="true" style="--dot-c:#86ebc7;"></span>
-            <button id="btnAttach" type="button" aria-label="Add a file or picture" title="Add a file or picture">
-              <svg width="23" height="23" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
-            </button>
             <label class="composer-input-wrap">
               <input id="chatInput" type="text" placeholder="Message GPT" aria-label="Your message" autocomplete="off" />
             </label>
             <button id="btnStop" type="button" class="d danger" style="display:none;">Stop</button>
-            <button id="btnWeb" type="button" aria-label="Web search" aria-pressed="false" title="Search the web">
+            <button id="btnWeb" type="button" aria-label="Always search the web" aria-pressed="false" title="Always search: on" hidden>
               <svg width="23" height="23" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
                 <circle cx="12" cy="12" r="10"/><ellipse cx="12" cy="12" rx="4.5" ry="10"/><path d="M2 12h20M4 6.5h16M4 17.5h16"/>
               </svg>
+            </button>
+            <button id="btnAttach" type="button" aria-label="Add a file or picture" title="Add a file or picture">
+              <svg width="23" height="23" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
             </button>
             <button id="btnLive" type="button" aria-label="Live mode: talk" title="Talk (live mode)">
               <svg width="23" height="23" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true">

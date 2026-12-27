@@ -2586,7 +2586,7 @@ function selectWebAnswer(id, seat) {
 function setWeb(enabled) {
   if (enabled && selectedAnswerId != null) clearWebAnswer();
   el("btnWeb").setAttribute("aria-pressed", String(enabled));
-  el("btnWeb").title = enabled ? "Web search on" : "Search the web";
+  el("btnWeb").hidden = !enabled;       // normally the AI decides; the globe only shows while "always" is on
   el("comicMoreWeb").checked = enabled;
   el("toolsMaster").checked = enabled || el("chkUseTools").checked;
 }
@@ -2682,7 +2682,7 @@ async function sendLiveChat(txt, target, draft = txt, useTools = false, web = we
     const res = await fetch(`/api/projects/${currentProjectId}/chat/stream`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ text: txt, target, use_tools: useTools, web, web_answer_id, stronger_from: retry?.level, trust_search: localStorage.getItem(trustKey(id)) === "true", spoken: Boolean(spoken), files: files.map(f => f.id) }),
+      body: JSON.stringify({ text: txt, target, use_tools: useTools, web, web_answer_id, auto_web: !spoken && !web && !useTools && !files.length, stronger_from: retry?.level, trust_search: localStorage.getItem(trustKey(id)) === "true", spoken: Boolean(spoken), files: files.map(f => f.id) }),
     });
 
     if (res.status === 409) {
@@ -2768,6 +2768,10 @@ async function sendLiveChat(txt, target, draft = txt, useTools = false, web = we
           laneBody(ag).appendChild(createThinkingElement(`think-${ag}`, ag, web ? progress.textContent : `${pretty} is thinking...`));
         }
         syncOrbStates();
+      } else if (ev.type === "searching") {
+        const body = el("think-" + ev.agent)?.querySelector(".msg-body");
+        if (body) body.textContent = "Searching the web: " + ev.question;
+        el("activeWorkerText").textContent = "Searching the web...";
       } else if (ev.type === "agent_delta" && ev.agent && ev.delta) {
         let placeholder = el(`think-${ev.agent}`);
         if (!placeholder) {
@@ -3257,7 +3261,6 @@ if (window.SplitDeckComic && typeof window.SplitDeckComic.createComicController 
     shouldUseStill: () => shouldUseStill(),
     isVoiceSpeaking: () => voiceSpeaking,
     searchAgain: (question, target) => {
-      setWeb(true);
       return sendLiveChat(question, target, question, false, true);
     },
     getTarget: () => currentChatTarget(),

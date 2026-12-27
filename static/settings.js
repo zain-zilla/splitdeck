@@ -1211,8 +1211,8 @@
 
       const webRow = buildCheckboxSwitchRow({
         realId: "comicMoreWeb",
-        title: "Web",
-        desc: "AIs may search the web",
+        title: "Always search the web",
+        desc: "Normally off: the AI searches by itself when it needs to",
         watchIds: ["btnWeb", "chkUseTools", "comicMoreUseTools", "toolsMaster"],
       });
       if (webRow) main.append(webRow);

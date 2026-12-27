@@ -83,10 +83,10 @@ async function checkSize(width, height) {
   // ResizeObserver draws after layout. Check the painted frame, even on a
   // slow resize or a simultaneous usage refresh.
   await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
-  const globe = el("btnWeb");
+  const globe = el("btnAttach");
   const rect = globe.getBoundingClientRect();
   if (rect.width < 44 || rect.height < 44 || !globe.contains(document.elementFromPoint(rect.x+22, rect.y+22))) {
-    issues.push("Web button not reachable at " + width);
+    issues.push("Plus button not reachable at " + width);
   }
   if (document.documentElement.scrollWidth > window.innerWidth + 1) {
     issues.push(`horizontal overflow ${width}x${height}: ${document.documentElement.scrollWidth} > ${window.innerWidth}`);
@@ -589,10 +589,9 @@ function checkFixes(warnings) {
   try {
     speakText = text => spoken.push(text);
     const globe = el("btnWeb");
-    const off = getComputedStyle(globe).backgroundColor;
-    check("web", !webOn(), "off at startup");
-    globe.click();
-    check("web", webOn() && getComputedStyle(globe).backgroundColor !== off, "visible on");
+    check("web", !webOn() && globe.hidden, "no globe in normal use");
+    setWeb(true);
+    check("web", webOn() && !globe.hidden, "visible on");
     globe.click();
     show(msg("gpt","chat","I cannot check the web in quick chat."));
     const retry = [...panel("host").querySelectorAll("button")].find(b => b.innerText === "Search the web for this");
@@ -601,10 +600,9 @@ function checkFixes(warnings) {
     try {
       sendLiveChat = (...args) => { sent = args; };
       retry.click();
-      check("retry", webOn() && sent[0] === question.content && sent[1] === "gpt" && sent[4], "same question with web");
+      check("retry", !webOn() && sent[0] === question.content && sent[1] === "gpt" && sent[4], "same question with web");
     } finally {
       sendLiveChat = send;
-      globe.click();
     }
     const failure = "GPT is out of usage. Back at 10:49.";
     show({...msg("system", "error", failure), error_agent: "gpt", details: "codex exit 1"});

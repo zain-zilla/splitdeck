@@ -29,6 +29,7 @@ from app.chat_sessions import ChatSessionPool
 from app.jobs import Jobs, current_job, short_title, submit
 from app.coach import build_coach_explain_prompt, build_where_was_i_prompt, run_coach_call
 from app.code_room import inject_code_token_meta, register_code_room_routes
+from app.auto_web import AUTO_WEB_NOTE, hold_back, search_first, search_question, wanted_search
 from app.ears import SPOKEN_NOTE, Ears, register_live_routes
 from app.shared_files import MAX_FILES, SharedFiles, files_note, media, register_share_routes
 from app.db import Database
@@ -160,6 +161,7 @@ class ChatInput(BaseModel):
     target: str | None = Field(default=None, pattern="^(claude|gemini|gpt|all|both|note)$")
     use_tools: bool = False
     web: bool = False
+    auto_web: bool = False      # the AI may ask SplitDeck for a search
     trust_search: bool = False
     spoken: bool = False
     web_answer_id: int | None = None
@@ -802,6 +804,7 @@ def create_app(
         on_delta: Callable[[str], None] | None = None,
         cancel_event: threading.Event | None = None,
         max_msg_id: int | None = None,
+        on_search: Callable[[str, str], None] | None = None,
     ) -> dict[str, Any]:
         """
         Read-only chat turn with its own `chat_last_seen_msg_id` & `chat_session_id` (separate from work turns).
@@ -817,6 +820,16 @@ def create_app(
         chat_sess = state["chat_session_id"]
         seen_up_to = max((m["id"] for m in all_msgs), default=chat_seen)
         files = proj.get("_files") or []
+
+        def search(question: str) -> dict[str, Any]:
+            on_search(agent, question)
+            return execute_chat_turn(proj, agent, question, web=True, on_delta=on_delta,
+                                     cancel_event=cancel_event, max_msg_id=max_msg_id)
+
+        if on_search and search_first(hint_text):
+            return search(hint_text)
+        if on_search:
+            on_delta = hold_back(on_delta)
         context = "" if files else research["prompt"] if research else excerpt if use_tools else follow_up(all_msgs, web)
         can_use_pool = (
             not use_tools and not web and not context
@@ -878,6 +891,8 @@ def create_app(
                 char_box["delta"] = d_c
                 char_box["full"] = f_c
                 p += files_note(files)
+                if on_search:
+                    p += AUTO_WEB_NOTE
                 return p + SPOKEN_NOTE if proj.get("_spoken") else p
 
             def _fallback_one_shot(recap_prompt: str) -> AdapterResult:
@@ -978,6 +993,8 @@ def create_app(
                     "model_override_active": _has_model_override(proj, agent),
                 }
 
+            if on_search and (asked := wanted_search(cres.text)):
+                return search(search_question(asked, hint_text, all_msgs))
             formatted = strip_missing_prefix(_format_reply_text(cres.text, cres.is_fake))
             msg = store.add_message(
                 pid,
@@ -1080,6 +1097,8 @@ def create_app(
             delta_chars = len(prompt)
             full_chars = max(full_chars, delta_chars)
 
+        if on_search:
+            prompt += AUTO_WEB_NOTE
         if proj.get("_spoken"):
             prompt += SPOKEN_NOTE
         t0 = time.perf_counter()
@@ -1148,6 +1167,8 @@ def create_app(
                 "model_override_active": _has_model_override(proj, agent),
             }
 
+        if on_search and (asked := wanted_search(res.text)):
+            return search(search_question(asked, hint_text, all_msgs))
         formatted = strip_missing_prefix(_format_reply_text(res.text, is_fake))
         if web and not research and agent == "gemini":
             formatted = resolve_google_links(formatted)
@@ -2296,6 +2317,9 @@ def create_app(
                         }
                     )
 
+            # Never together with my files, project files or live mode
+            on_search = (lambda ag, question: emit({"type": "searching", "agent": ag, "question": question})) if (
+                body.auto_web and not (web or use_tools or files or body.spoken)) else None
             early_recap = None
             if len(targets) == 1:
                 ag = targets[0]
@@ -2306,7 +2330,7 @@ def create_app(
                         hint_text=clean_text,
                         use_tools=use_tools, web=web, excerpt=excerpt, research=research,
                         on_delta=_make_delta_cb(ag),
-                        cancel_event=cancel_ev, max_msg_id=user_msg["id"],
+                        cancel_event=cancel_ev, max_msg_id=user_msg["id"], on_search=on_search,
                     )
                 except Exception as exc:
                     msg = store.add_message(project_id, "system", f"{ag.upper()} did not answer (chat): {exc}", kind="error")
@@ -2324,7 +2348,7 @@ def create_app(
                             clean_text,
                             use_tools=use_tools, web=web, excerpt=excerpt, research=research,
                             on_delta=_make_delta_cb(ag),
-                            max_msg_id=cutoff_id,
+                            max_msg_id=cutoff_id, on_search=on_search,
                         ): ag
                         for ag in targets
                     }
@@ -2365,7 +2389,9 @@ def create_app(
                     )
                     emit({"type": "notice", "message": notice_msg})
 
-                if web and proj.get("auto_summary", 1) and any(r["ok"] for r in replies):
+                # Text from web pages never goes to another AI: then the host only reports.
+                searched = web or any(r["ok"] and r["message"]["kind"] == "web" for r in replies)
+                if searched and proj.get("auto_summary", 1) and any(r["ok"] for r in replies):
                     if early_recap is None:
                         recap = web_recap(project_id, [r["message"] for r in replies if r["ok"]])
                         emit({"type": "speaker_summary", **recap})
@@ -2377,7 +2403,7 @@ def create_app(
                         revised = web_summary([r["message"] for r in replies if r["ok"]], clean_text)
                         if revised != saved["content"]:
                             store.update_web_recap(project_id, saved["id"], revised)
-                if not web and not excerpt and bool(proj.get("auto_summary", 1)):
+                if not searched and not excerpt and bool(proj.get("auto_summary", 1)):
                     speaker = (proj.get("speaker") or DEFAULT_SPEAKER).strip().lower()
                     update_project_round(project_id, [f"{speaker} (speaker)"])
                     emit({"type": "thinking_speaker", "speaker": speaker})
