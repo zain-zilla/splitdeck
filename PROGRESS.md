@@ -66,3 +66,9 @@ The same seven tests failed as in the previous sandbox run.
 - Tests. Node syntax passed. Browser checks in point 6.
 - Next. Point 3.
 - Open. None.
+
+## Batch 3A step small round 3 - Keep Auto visible and show the model on List answers
+- Done. Show the last Auto level separately in List and Settings. List answers include the reported model. Added precise picker and answer assertions.
+- Tests. Syntax passed. Browser rounds found the fixture already ran Plan. Updated both expectations to Medium, rerun in full suite.
+- Next. Point 4.
+- Open. Confirm browser rounds in point 6.

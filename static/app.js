@@ -1493,25 +1493,27 @@ function formatModelPrefPill(agent, pref) {
   const m = pref.model || "auto";
   const s = pref.strength || "auto";
   let label = shortModelName(agent, m);
-  let strength = s;
+  const strength = s;
   if (m === "auto" && s === "auto") {
-    return currentState?.messages?.findLast(msg => msg.sender === agent &&
-      msg.kind !== "speaker_summary" && msg.auto_info)?.auto_info.label || "Auto";
-  }
-  if (m === "auto") {
     const last = currentState?.messages?.findLast(msg =>
       msg.sender === agent && msg.used_auto && !["error", "speaker_summary", "speaker_error"].includes(msg.kind) &&
       !/^fake/i.test(msg.model) && !msg.content?.includes("[FAKE GPT]"));
-    const defaults = {claude:"Haiku/Sonnet", gemini:"not reported", gpt:"low"};
-    const reported = last && formatReportedModelLabel(agent, last.model, last.strength);
-    if (reported) label += " · " + reported;
-    else if (s === "auto" || agent !== "gpt") label += " · " + defaults[agent];
-    if (s === "auto" && last?.strength && reported !== "not reported") strength = last.strength;
+    const level = last?.auto_info?.level;
+    return level ? "Auto · last: " + level[0].toUpperCase() + level.slice(1) : "Auto";
   }
   if (agent === "gemini") {
     label = label.replace(/\bGemini(?:-(?:\d+-)?|\s+)(\w)/i, (_, first) => first.toUpperCase());
   }
   return strength === "auto" ? label : `${label} · ${strength}`;
+}
+
+function setModelButtonText(btn, text) {
+  btn.textContent = text;
+  if (text.startsWith("Auto · last: ")) {
+    const last = document.createElement("small");
+    last.textContent = text.slice(4);
+    btn.replaceChildren("Auto", last);
+  }
 }
 
 function syncModelTriggers() {
@@ -1520,7 +1522,7 @@ function syncModelTriggers() {
     const text = formatModelPrefPill(ag, pref);
     const isCustom = pref.model !== "auto" || pref.strength !== "auto";
     document.querySelectorAll(`[data-model-picker="${ag}"]`).forEach((btn) => {
-      btn.textContent = text;
+      setModelButtonText(btn, text);
       btn.classList.toggle("custom", isCustom);
       btn.title = `${AGENT_META[ag].name}: ${text}`;
     });
@@ -1785,7 +1787,9 @@ function createMessageElement(m) {
     const metaText = rawStrength ? `${modelLabel} · ${rawStrength}` : modelLabel;
     const modelSpan = document.createElement("span");
     modelSpan.className = "msg-time msg-model-meta";
-    modelSpan.textContent = m.auto_info?.label || metaText;
+    modelSpan.textContent = m.auto_info
+      ? [!isFake && modelLabel !== "not reported" && modelLabel, m.auto_info.label].filter(Boolean).join(" · ")
+      : metaText;
     if (rawModel && !PLACEHOLDER_MODELS.has(rawModel.toLowerCase())) {
       modelSpan.title = rawStrength ? `${rawModel} (${rawStrength})` : rawModel;
     }

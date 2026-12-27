@@ -1127,7 +1127,7 @@
 
           if (ref.modelBtn) {
             const realPicker = document.querySelector(`[data-model-picker="${ref.ai.key}"]`);
-            ref.modelBtn.textContent = realPicker ? realPicker.textContent.trim() || "Auto" : "Auto";
+            setModelButtonText(ref.modelBtn, realPicker?.textContent.trim() || "Auto");
             ref.modelBtn.disabled = !projOpen;
             ref.modelBtn.setAttribute("aria-disabled", String(!projOpen));
             ref.card.classList.toggle("is-locked", !projOpen);
