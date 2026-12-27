@@ -60,3 +60,9 @@ The same seven tests failed as in the previous sandbox run.
 - Tests. 48 matrix and coach cases passed.
 - Next. Point 2.
 - Open. None.
+
+## Batch 3A step small round 2 - Use a quiet outlined Stronger action
+- Done. Removed the filled style. Kept a 44 px target after Files and Read all, including List and Focus.
+- Tests. Node syntax passed. Browser checks in point 6.
+- Next. Point 3.
+- Open. None.

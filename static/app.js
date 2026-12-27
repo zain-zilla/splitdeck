@@ -2582,7 +2582,7 @@ function addStronger(parent, message) {
   if (!info?.question || info.level === "high") return;
   const button = document.createElement("button");
   button.type = "button";
-  button.className = "comic-btn stronger";
+  button.className = "stronger";
   button.textContent = "Stronger";
   button.onclick = event => {
     event.stopPropagation();
@@ -2594,7 +2594,7 @@ function addStronger(parent, message) {
     }
     sendLiveChat(info.question, message.sender, "", info.use_tools, info.web, info);
   };
-  parent.append(button);
+  (parent.querySelector(".web-sources") || parent).append(button);
 }
 
 async function sendLiveChat(txt, target, draft = txt, useTools = false, web = webOn(), retry = null) {
