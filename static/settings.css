@@ -7,8 +7,10 @@
 #btnSettings {
   display: none;
 }
-body.view-list #btnSettings {
-  display: inline-flex;
+@media (min-width: 1000px) {
+  body.view-list #btnSettings {
+    display: inline-flex;
+  }
 }
 body.view-comic #btnSettings {
   display: none !important;
