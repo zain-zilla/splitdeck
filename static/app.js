@@ -2641,7 +2641,7 @@ function endSearch(request) {
   nextSearch();
 }
 
-async function sendLiveChat(txt, target, draft = txt, useTools = false, web = webOn(), retry = null) {
+async function sendLiveChat(txt, target, draft = txt, useTools = false, web = webOn(), retry = null, spoken = null) {
   const view = selection;
   const id = currentProjectId;
   target = targetFor(txt, target);
@@ -2677,7 +2677,7 @@ async function sendLiveChat(txt, target, draft = txt, useTools = false, web = we
     const res = await fetch(`/api/projects/${currentProjectId}/chat/stream`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ text: txt, target, use_tools: useTools, web, web_answer_id, stronger_from: retry?.level, trust_search: localStorage.getItem(trustKey(id)) === "true" }),
+      body: JSON.stringify({ text: txt, target, use_tools: useTools, web, web_answer_id, stronger_from: retry?.level, trust_search: localStorage.getItem(trustKey(id)) === "true", spoken: Boolean(spoken) }),
     });
 
     if (res.status === 409) {
@@ -2706,6 +2706,7 @@ async function sendLiveChat(txt, target, draft = txt, useTools = false, web = we
 
     const handleEvent = (ev) => {
       if (view !== selection) return;
+      spoken?.onEvent(ev);
       const bodies = request.agents.map(laneBody).filter(Boolean);
       const following = bodies.filter(nearBottom);
       const follow = nearBottom(feed);
@@ -2849,7 +2850,7 @@ async function sendLiveChat(txt, target, draft = txt, useTools = false, web = we
       } else if (ev.type === "done" && ev.state) {
         completed = true;
         if (ev.state.messages.length >= currentState.messages.length) currentState = ev.state;
-        if (ev.ok && !ev.stopped && seats.includes(ev.target)) {
+        if (ev.ok && !ev.stopped && !spoken && seats.includes(ev.target)) {
           const question = ev.state.messages.find(m => m.id === request.question_id);
           jobCompleted(ev.target, question?.job_title || request.title);
         }

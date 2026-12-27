@@ -28,6 +28,7 @@ from app.chat_sessions import ChatSessionPool
 from app.jobs import Jobs, current_job, short_title, submit
 from app.coach import build_coach_explain_prompt, build_where_was_i_prompt, run_coach_call
 from app.code_room import inject_code_token_meta, register_code_room_routes
+from app.ears import SPOKEN_NOTE, Ears, register_live_routes
 from app.db import Database
 from app.models_catalog import (
     STRENGTH_ORDER,
@@ -154,6 +155,7 @@ class ChatInput(BaseModel):
     use_tools: bool = False
     web: bool = False
     trust_search: bool = False
+    spoken: bool = False
     web_answer_id: int | None = None
 
 
@@ -204,6 +206,7 @@ def create_app(
     env_path: Path | None = None,
     voice_opener: Callable[..., Any] | None = None,
     code_room_config: dict[str, Any] | None = None,
+    ears: Ears | None = None,
 ) -> FastAPI:
     # Computed ONCE at server startup so a running old server never claims to match edited code on disk.
     server_code_version = compute_code_version()
@@ -219,6 +222,9 @@ def create_app(
     def decide(proj, agent, phase, text):
         limits = (parse_claude_rate_limit_event(store.get_provider_limit(agent))
                   if agent == "claude" else usage_snapshot.get(agent, {}))
+        if phase == "chat" and proj.get("_spoken"):     # quick, unless the words sound risky
+            level, reason = smart_strength(phase, text)
+            return (level, reason) if level == "high" else ("low", "spoken")
         return smart_strength(phase, text, proj.get("strength_mode", "balanced"),
                               [w for w in limits.get("windows", []) if not w.get("reset_epoch")
                                or w["reset_epoch"] > time.time()], proj.get("_stronger_from"))
@@ -286,9 +292,11 @@ def create_app(
         try:
             yield
         finally:
+            ears.close()
             if persistent_pool is not None:
                 persistent_pool.close_all()
 
+    ears = ears or Ears()
     app = FastAPI(title="SplitDeck (Claude + Gemini + GPT)", version="0.3.0", lifespan=lifespan)
 
     allowed_hosts = {"127.0.0.1", "localhost"}
@@ -853,7 +861,7 @@ def create_app(
                     )
                 char_box["delta"] = d_c
                 char_box["full"] = f_c
-                return p
+                return p + SPOKEN_NOTE if proj.get("_spoken") else p
 
             def _fallback_one_shot(recap_prompt: str) -> AdapterResult:
                 fb_model, fb_effort = resolve_model_and_effort(
@@ -1054,6 +1062,8 @@ def create_app(
             delta_chars = len(prompt)
             full_chars = max(full_chars, delta_chars)
 
+        if proj.get("_spoken"):
+            prompt += SPOKEN_NOTE
         t0 = time.perf_counter()
         res = run_one_shot(prompt, chat_sess, "web_context" if research or (use_tools and on_delta) else "web" if web else "web_context" if context else "chat_tools" if gpt_tools else "chat")
         if files:
@@ -2110,7 +2120,12 @@ def create_app(
     def post_chat_stream(project_id: int, body: ChatInput):
         proj = require_project(project_id)
         target, clean_text = _resolve_chat_target(proj, body.text, body.target)
-        proj.update(_stronger_from=body.stronger_from, _answer_id=body.web_answer_id)
+        if body.spoken:     # spoken words are only a question: one AI, no files, no web
+            if target not in VALID_AGENTS:
+                raise HTTPException(400, "Live mode talks to one AI.")
+            body.web = body.use_tools = False
+            body.web_answer_id = None
+        proj.update(_stronger_from=body.stronger_from, _answer_id=body.web_answer_id, _spoken=body.spoken)
         excerpt = selected_web_answer(project_id, body)
         if excerpt and not has_file_reference(clean_text):
             return JSONResponse(
@@ -2535,6 +2550,7 @@ def create_app(
         )
         return {"allowed": False, "blocked_secret": False, "approval": ap}
 
+    register_live_routes(app, ears, code_room_token)
     register_code_room_routes(
         app,
         token=code_room_token,

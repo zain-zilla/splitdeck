@@ -1,0 +1,248 @@
+// Run with test_live_browser.py. Always runs headless with --mute-audio.
+const { spawn } = require("node:child_process");
+const fs = require("node:fs");
+const path = require("node:path");
+
+const [, , browser, profile, url] = process.argv;
+const chrome = spawn(
+  browser,
+  [
+    "--headless=new",
+    "--mute-audio",
+    "--autoplay-policy=no-user-gesture-required",
+    "--remote-debugging-pipe",
+    "--no-first-run",
+    "--no-default-browser-check",
+    "--disable-background-networking",
+    "--disable-extensions",
+    "--user-data-dir=" + profile,
+    "about:blank",
+  ],
+  { stdio: ["ignore", "ignore", "ignore", "pipe", "pipe"] }
+);
+
+const pending = new Map();
+let sessionId;
+let seq = 0;
+let buffer = "";
+
+function command(method, params = {}) {
+  return new Promise((resolve, reject) => {
+    const id = ++seq;
+    pending.set(id, { resolve, reject });
+    chrome.stdio[3].write(JSON.stringify({ id, method, params, sessionId }) + "\0");
+  });
+}
+
+chrome.stdio[4].setEncoding("utf8").on("data", (chunk) => {
+  const parts = (buffer + chunk).split("\0");
+  buffer = parts.pop();
+  for (const part of parts) {
+    const { id, result, error } = JSON.parse(part);
+    if (!pending.has(id)) continue;
+    const req = pending.get(id);
+    pending.delete(id);
+    if (error) req.reject(Error(error.message));
+    else req.resolve(result);
+  }
+});
+
+async function evaluate(fn, argument) {
+  const r = await command("Runtime.evaluate", {
+    expression: "(" + fn.toString() + ")(" + JSON.stringify(argument) + ")",
+    awaitPromise: true,
+    returnByValue: true,
+    userGesture: true,
+  });
+  if (r.exceptionDetails) {
+    throw Error(r.exceptionDetails.exception?.description || r.exceptionDetails.text);
+  }
+  return r.result.value;
+}
+
+// Runs inside the page. The microphone is a quiet tone from the browser, the ears and the AIs are pretend ones.
+async function liveChecks() {
+  const failures = [];
+  const check = (ok, name) => { if (!ok) failures.push(name + " " + JSON.stringify(liveMode.state()) + " " + el("liveLine")?.textContent); };
+  const wait = ms => new Promise(r => setTimeout(r, ms));
+  const until = async (fn, ms = 6000) => { for (let i = 0; i < ms / 40 && !fn(); i++) await wait(40); return fn(); };
+  const st = () => liveMode.state();
+  const key = (type, code, more = {}) => window.dispatchEvent(new KeyboardEvent(type, { code, key: code === "Escape" ? "Escape" : " ", bubbles: true, cancelable: true, ...more }));
+  const say = async ms => { key("keydown", "Space"); await until(() => st().phase === "recording"); await wait(ms ?? 450); key("keyup", "Space"); };
+  const count = async () => (await api("/api/projects/1")).messages.length;
+
+  await until(() => typeof liveMode !== "undefined" && currentProjectId);
+  const ctx = new AudioContext(), tone = ctx.createOscillator(), out = ctx.createMediaStreamDestination();
+  tone.connect(out); tone.start();
+  let asked = 0, refuse = false;
+  const tracks = [];
+  navigator.mediaDevices.getUserMedia = async () => {
+    asked++;
+    if (refuse) throw new DOMException("no", "NotAllowedError");
+    const stream = out.stream.clone();
+    tracks.push(...stream.getTracks());
+    return stream;
+  };
+  const spoken = [];
+  let speaking = 0;
+  speakText = async text => {            // a pretend voice, 600 ms long
+    stopSpeaking();
+    const seq = voicePlaySeq;
+    spoken.push(text);
+    voiceSpeaking = true;
+    speaking++;
+    setTimeout(() => { if (seq === voicePlaySeq) stopSpeaking(); }, 600);
+  };
+  const realFetch = window.fetch;
+  let heard = null;
+  window.fetch = (path, options) => heard && path === "/api/live/hear" ? Promise.resolve(Response.json(heard)) : realFetch(path, options);
+
+  // names count only when I really speak to them
+  for (const [text, want] of [["Claude, what is next?", "claude"], ["Ask Gemini to search", "gemini"], ["Hey ChatGPT, hello", "gpt"], ["Tell Codex to stop", "gpt"],
+      ["Gemini is low this week", ""], ["What does Claude think?", ""], ["I told Claude, stop", ""]]) check(liveMode.named(text) === want, "name: " + text);
+
+  pickTarget("gpt");
+  el("btnLive").click();
+  check(st().open && !st().mic && asked === 0, "opening does not touch the microphone");
+  check(el("layout").inert && document.activeElement.id === "liveHold", "page below is closed");
+
+  refuse = true;
+  key("keydown", "Space"); await wait(80); key("keyup", "Space");
+  check(!st().mic && el("liveLine").textContent.includes("allow it"), "refused microphone");
+  refuse = false;
+
+  let before = await count();
+  await say();
+  check(await until(() => st().phase === "speaking"), "speaks");
+  check(st().mic && el("liveMic").textContent.startsWith("Microphone is on"), "microphone sign");
+  check(el("liveWords").textContent === "What is a looper?", "my words are shown");
+  check(document.querySelector(".living-face")?.previousElementSibling?.id === "liveHost", "host is here");
+  check(await until(() => st().phase === "idle"), "gets quiet again");
+  check(spoken.length === 2 && spoken[0].trim() === "A looper repeats what you play." && spoken[1].trim().startsWith("You press once"), "first sentence first, nothing twice: " + JSON.stringify(spoken));
+  check(await count() === before + 2, "one question, one answer");
+  check(!completionQueue.length, "no 'is done' line");
+
+  // cut in while it talks: silence at once
+  await say();
+  await until(() => voiceSpeaking);
+  const t0 = performance.now();
+  key("keydown", "Space");
+  check(!voiceSpeaking && performance.now() - t0 < 150, "silence after pressing");
+  await until(() => st().phase === "recording"); await wait(400); key("keyup", "Space");
+  check(await until(() => st().phase === "speaking"), "second question is answered");
+  el("liveAgain").click();
+  check(!voiceSpeaking && st().phase === "idle", "say it again");
+
+  // cut in while the AI still writes
+  heard = { status: "ok", text: "slow please" };
+  await say();
+  check(await until(() => conflictFor("gpt")), "AI is writing");
+  heard = null;
+  await say();
+  check(await until(() => st().phase === "speaking", 9000), "answer after cutting in");
+  check(el("liveWords").textContent === "What is a looper?", "newest words");
+  await until(() => st().phase === "idle");
+
+  // nothing may be sent
+  before = await count();
+  for (let i = 0; i < 10; i++) { key("keydown", "Space"); key("keyup", "Space"); }
+  await wait(300);
+  key("keydown", "Space"); await until(() => st().phase === "recording"); await wait(400);
+  key("keydown", "Escape");
+  check(st().open && st().phase === "idle", "Esc throws the recording away");
+  key("keyup", "Space");
+  key("keydown", "Space"); await until(() => st().phase === "recording"); await wait(400);
+  window.dispatchEvent(new Event("blur"));
+  key("keyup", "Space");
+  for (const [status, words] of [["nothing", "heard nothing"], ["full", "graphics card is full"], ["not_set_up", "not set up"], ["failed", "did not work"]]) {
+    heard = { status };
+    await say();
+    check(await until(() => el("liveLine").textContent.includes(words)) && st().phase === "idle", "problem: " + status);
+  }
+  await wait(300);
+  check(await count() === before, "nothing was sent");
+
+  // the chosen AI is busy with another job, which is not disturbed
+  heard = { status: "ok", text: "Gemini, hello" };
+  const other = sendLiveChat("slow please", "gemini");
+  await until(() => conflictFor("gemini"));
+  pickTarget("gpt");
+  await say();
+  check(await until(() => st().waiting, 9000), "waits for a free AI");
+  document.querySelector('[data-live-seat="claude"]').click();
+  check(await until(() => st().phase === "speaking") && currentChatTarget() === "claude", "goes to the one I tap");
+  await until(() => st().phase === "idle");
+  await other;
+  const all = (await api("/api/projects/1")).messages;
+  check(all.some(m => m.sender === "gemini"), "the other job ended well");
+
+  // the right key, and sizes in both looks
+  heard = null;
+  writeStorage("splitdeck.live.key", "ctrl");
+  key("keydown", "Space"); await wait(60);
+  check(!st().pressed, "space is off now");
+  key("keyup", "Space");
+  key("keydown", "ControlRight"); await until(() => st().phase === "recording");
+  check(st().phase === "recording", "right Ctrl");
+  key("keydown", "Escape"); key("keyup", "ControlRight");
+  writeStorage("splitdeck.live.key", "space");
+  return failures;
+}
+
+function layoutCheck() {
+  const p = el("livePanel"), bad = [];
+  if (p.scrollWidth > p.clientWidth + 1 || p.scrollHeight > p.clientHeight + 1) bad.push("panel does not fit");
+  for (const b of p.querySelectorAll("button")) if (b.offsetParent && (b.offsetHeight < 44 || b.scrollWidth > b.clientWidth + 1 || parseFloat(getComputedStyle(b).fontSize) < 16)) bad.push(b.id || b.textContent);
+  if (document.querySelector(".live-stage").clientHeight < 120) bad.push("host too small");
+  if (document.querySelector(".live-talk").clientHeight < 80) bad.push("no space for words");
+  return bad.map(x => innerWidth + "x" + innerHeight + " " + document.body.className + ": " + x);
+}
+
+async function closing() {
+  const failures = [];
+  const wait = ms => new Promise(r => setTimeout(r, ms));
+  const got = [];
+  const ask = navigator.mediaDevices.getUserMedia;
+  navigator.mediaDevices.getUserMedia = async o => { const s = await ask(o); got.push(...s.getTracks()); return s; };
+  el("liveClose").click();
+  if (liveMode.state().mic || !el("livePanel").hidden || el("layout").inert || document.activeElement.id !== "btnLive") failures.push("close");
+  SplitDeckSettings.init().open({ section: "voice" });
+  await wait(300);
+  const box = el("settingsLiveWords");
+  box.value = " Looper \n\nBoss RC-5"; box.dispatchEvent(new Event("change"));
+  if (JSON.stringify(liveMode.words()) !== '["Looper","Boss RC-5"]') failures.push("my words " + JSON.stringify(liveMode.words()));
+  const n = (await api("/api/projects/1")).messages.length;
+  el("settingsLiveTest").click();
+  liveMode.press();
+  for (let i = 0; i < 50 && liveMode.state().phase !== "recording"; i++) await wait(30);
+  await wait(400);
+  liveMode.release();
+  for (let i = 0; i < 100 && !el("liveLine").textContent.includes("what I heard"); i++) await wait(40);
+  if (!el("liveLine").textContent.includes("Nothing was sent") || (await api("/api/projects/1")).messages.length !== n) failures.push("test sends nothing");
+  el("liveClose").click();
+  if (!got.length || got.some(t => t.readyState !== "ended")) failures.push("microphone still open");
+  await wait(400);
+  return failures;
+}
+
+async function main() {
+  const { targetId } = await command("Target.createTarget", { url: "about:blank" });
+  sessionId = (await command("Target.attachToTarget", { targetId, flatten: true })).sessionId;
+  const size = (width, height) => command("Emulation.setDeviceMetricsOverride", { width, height, deviceScaleFactor: 1, mobile: false });
+  await size(829, 1036);
+  await command("Page.enable");
+  await command("Page.navigate", { url });
+  await new Promise(r => setTimeout(r, 1500));
+  await evaluate(async () => { await selectProject(1); el("chkUseTools").checked = false; setWeb(false); });
+  const failures = await evaluate(liveChecks);
+  for (const look of ["punk", "alien"]) for (const [w, h] of [[390, 844], [390, 660], [829, 1036], [1366, 768]]) {
+    await size(w, h);
+    await evaluate(look => { el("deckLook").value = look; el("deckLook").onchange(); return new Promise(r => setTimeout(r, 150)); }, look);
+    failures.push(...await evaluate(layoutCheck));
+  }
+  failures.push(...await evaluate(closing));
+  if (failures.length) throw Error(failures.join("\n"));
+}
+
+const limit = setTimeout(() => { console.error("live mode browser test took too long"); chrome.kill(); process.exit(1); }, 100000);
+main().then(() => 0, e => { console.error(e.message); return 1; }).then(code => { clearTimeout(limit); chrome.kill(); process.exit(code); });
