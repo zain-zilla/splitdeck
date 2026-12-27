@@ -187,8 +187,8 @@ def test_resolve_model_and_effort_auto_vs_overrides_and_speaker() -> None:
         "gpt": parse_codex_model_list(SAMPLE_CODEX_LIST),
     }
 
-    # Auto uses only catalog entries. This fixture has no Haiku.
-    assert resolve_model_and_effort("claude", "chat", "hi", None, catalog, is_persistent_chat=True) == ("", "")
+    # Missing Claude entries must still pin an economical model.
+    assert resolve_model_and_effort("claude", "chat", "hi", None, catalog, is_persistent_chat=True) == ("haiku", "")
     assert resolve_model_and_effort("claude", "chat", "please @opus help", None, catalog, is_persistent_chat=True) == ("opus", "")
     assert resolve_model_and_effort("gpt", "chat", "hi", None, catalog, is_persistent_chat=True) == ("gpt-default", "low")
     assert resolve_model_and_effort("gpt", "plan", "hi", None, catalog, is_persistent_chat=False) == ("gpt-default", "medium")

@@ -375,9 +375,7 @@ def auto_command(agent, level, catalog):
     if agent == "claude":
         model = "haiku" if level == "low" else "sonnet"
         match = next((m for m in entries if m["id"] == model), None)
-        if not match:
-            return "", ""
-        return model, "high" if level == "high" and "high" in match.get("strengths", []) else ""
+        return model, "high" if level == "high" and match and "high" in match.get("strengths", []) else ""
     if agent == "gpt":
         default = next((m for m in entries if m.get("is_default")), None)
         if not default and len(entries) == 1:

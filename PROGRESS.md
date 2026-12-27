@@ -78,3 +78,9 @@ The same seven tests failed as in the previous sandbox run.
 - Tests. Three Node syntax checks passed. Phone checks in full suite.
 - Next. Point 5.
 - Open. None.
+
+## Batch 3A step small round 5 - Pin Claude to Haiku or Sonnet when catalog entries are absent
+- Done. Low selects Haiku, Medium and High select Sonnet. Only pass High effort if supported.
+- Tests. All four targeted catalog and override tests passed.
+- Next. Point 6.
+- Open. None.

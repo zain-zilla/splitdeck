@@ -65,7 +65,7 @@ def test_auto_commands(level):
     assert command("gpt") == ("gpt-default", level)
     assert command("gpt", {}) == ("gpt-default", "")
     assert command("gemini", {}) == ("gemini-default", "")
-    assert command("claude", {}) == ("", "")
+    assert command("claude", {}) == ("haiku" if level == "low" else "sonnet", "")
     assert command("gpt", {"gpt": [{"id": "x", "strengths": ["max"]}]}) == ("gpt-default", "")
 
 
