@@ -64,3 +64,6 @@
   #livePanel #liveHold, #livePanel #liveAgain { min-height: 58px; }
 }
 #settingsLiveWords { width: 100%; font: 400 16px/1.5 var(--font-body); padding: 8px 10px; border-radius: 10px; color: inherit; background: #0000003d; border: 1px solid #ffffff45; }
+.st-key { flex: 0 1 auto; flex-wrap: nowrap; }
+.st-key button:first-child { min-width: 150px; }
+.st-key button:last-child { min-width: 44px; }

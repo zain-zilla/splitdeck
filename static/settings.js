@@ -23,6 +23,7 @@
   const ICONS = {
     look: '<path d="M12 3a9 9 0 1 0 0 18c2 0 1-3 3-3h3a3 3 0 0 0 3-3A9 9 0 0 0 12 3Z"/><circle cx="8" cy="10" r="1"/><circle cx="13" cy="7.5" r="1"/>',
     voice: '<path d="M4 10v4h4l5 4V6L8 10H4ZM17 9a4 4 0 0 1 0 6M19.5 6a8 8 0 0 1 0 12"/>',
+    keys: '<rect x="3" y="6" width="18" height="12" rx="2"/><path d="M7 10h.01M11 10h.01M15 10h.01M8 14h8"/>',
     read: '<path d="M12 6C9 4 6 4 3 5v14c3-1 6-1 9 1 3-2 6-2 9-1V5c-3-1-6-1-9 1Zm0 0v14"/>',
     ais: '<circle cx="12" cy="6" r="3"/><circle cx="6" cy="17" r="3"/><circle cx="18" cy="17" r="3"/>',
     web: '<circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c3 3 3 15 0 18M12 3c-3 3-3 15 0 18"/>',
@@ -33,6 +34,7 @@
   const SECTIONS = [
     { key: "look", label: "Look", color: "#ff8ac0" },
     { key: "voice", label: "Voice and sound", color: "#ffb05c" },
+    { key: "keys", label: "Keys", color: "#ff9d8a" },
     { key: "read", label: "Reading", color: "#ffe27a" },
     { key: "ais", label: "The three AIs", color: "#8fe8bd" },
     { key: "web", label: "Web and files", color: "#8dc3ff" },
@@ -1531,6 +1533,7 @@
 
       if (key === "look") renderLookSection(main);
       else if (key === "voice") renderVoiceSection(main);
+      else if (key === "keys") keyPad.settings(main, makeRow, makeNode);
       else if (key === "read") renderReadingSection(main);
       else if (key === "ais") renderAisSection(main);
       else if (key === "web") renderWebSection(main);

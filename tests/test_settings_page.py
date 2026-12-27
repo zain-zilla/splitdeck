@@ -104,7 +104,7 @@ def test_settings_pure_helpers_unit() -> None:
     script = """
     const assert = require("node:assert/strict");
     const S = require("./static/settings.js");
-    assert.equal(S.SECTIONS.length, 7);
+    assert.equal(S.SECTIONS.length, 8);
     assert.equal(S.STORAGE_SECTION, "splitdeck.settings.section");
     assert.equal(S.computePercentLeft({ windows: [{ status: "ok", percent_left: 51 }, { status: "ok", percent_left: 28 }] }), 28);
     assert.equal(S.computePercentLeft({ windows: [{ status: "not available", percent_left: null }] }), null);

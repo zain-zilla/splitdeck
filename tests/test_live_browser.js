@@ -261,6 +261,63 @@ async function closing() {
   return failures;
 }
 
+async function keysCheck() {
+  const failures = [];
+  const check = (ok, name) => { if (!ok) failures.push("keys: " + name); };
+  const wait = ms => new Promise(r => setTimeout(r, ms));
+  const press = (code, more = {}, target = document.body) => {
+    const e = new KeyboardEvent("keydown", { code, key: more.key || code, bubbles: true, cancelable: true, ...more });
+    target.dispatchEvent(e);
+    target.dispatchEvent(new KeyboardEvent("keyup", { code, key: code, bubbles: true, ...more }));
+    return e.defaultPrevented;
+  };
+  const choose = async (id, code, more) => {
+    SplitDeckSettings.init().open({ section: "keys" });
+    await wait(80);
+    document.querySelector('[data-key-for="' + id + '"]').click();
+    press(code, more);
+    return el("settingsKeysNote").textContent;
+  };
+  const leave = async () => { SplitDeckSettings.init().close(); await wait(150); document.activeElement.blur?.(); };
+
+  writeStorage("splitdeck.live.key", "F8");
+  await choose("claude", "KeyC");
+  await choose("gemini", "KeyG", { ctrlKey: true, altKey: true });
+  await choose("list", "KeyL");
+  await choose("comic", "KeyK");
+  check((await choose("gpt", "Enter")).includes("needed for other things") && !keyPad.keyFor("gpt"), "Enter is refused");
+  check((await choose("gpt", "KeyW", { ctrlKey: true })).includes("browser"), "browser keys are refused");
+  await choose("gpt", "Escape");
+  check(!keyPad.keyFor("gpt"), "Esc keeps it as it was");
+  await choose("gpt", "KeyC");
+  check(keyPad.keyFor("gpt") === "KeyC" && !keyPad.keyFor("claude"), "one key has one action");
+  await choose("claude", "KeyC"); await choose("gpt", "F9");
+  pickTarget("all");
+  press("F9");
+  check(currentChatTarget() === "all", "nothing happens while settings are open");
+  for (const b of document.querySelectorAll(".st-key button")) if (b.checkVisibility() && (b.offsetHeight < 44 || parseFloat(getComputedStyle(b).fontSize) < 16)) check(false, "size of " + b.textContent);
+  check(document.documentElement.scrollWidth <= innerWidth + 1, "fits");
+  await leave();
+
+  press("KeyC"); check(currentChatTarget() === "claude", "letter picks Claude");
+  press("KeyG", { ctrlKey: true, altKey: true }); check(currentChatTarget() === "gemini", "Ctrl Alt G picks Gemini");
+  el("chatInput").focus();
+  check(!press("KeyC", {}, el("chatInput")) && currentChatTarget() === "gemini", "a letter while typing stays a letter");
+  check(press("F9", {}, el("chatInput")) && currentChatTarget() === "gpt", "F key also works while typing");
+  el("chatInput").blur();
+  press("KeyL"); check(viewMode === "list", "list");
+  press("KeyK"); check(viewMode === "comic", "comic");
+  el("searchCheck").showModal();
+  press("KeyC"); check(currentChatTarget() === "gpt", "not while a question is open");
+  el("searchCheck").close();
+  press("F8"); check(liveMode.state().open && !liveMode.state().pressed, "talk key opens live mode");
+  press("KeyC"); check(currentChatTarget() === "claude" && document.querySelector('[data-live-seat=claude]').getAttribute("aria-pressed") === "true", "picks inside live mode");
+  liveMode.setOpen(false);
+  const labels = [...document.querySelectorAll("[data-key-for]")].map(b => b.dataset.keyFor);
+  check(!labels.some(l => /approve|search|run|delete|merge/.test(l)), "no key for risky buttons");
+  return failures;
+}
+
 async function main() {
   const { targetId } = await command("Target.createTarget", { url: "about:blank" });
   sessionId = (await command("Target.attachToTarget", { targetId, flatten: true })).sessionId;
@@ -277,6 +334,8 @@ async function main() {
     failures.push(...await evaluate(layoutCheck));
   }
   failures.push(...await evaluate(closing));
+  await size(829, 1036);
+  failures.push(...await evaluate(keysCheck));
   if (failures.length) throw Error(failures.join("\n"));
 }
 
