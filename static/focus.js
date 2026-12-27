@@ -41,7 +41,9 @@
         break;
       }
     }
-    return messages.slice(startIdx).filter((m) => m && m.sender !== "zilla" && m.sender !== "user");
+    const questionId = messages[startIdx - 1]?.id;
+    return messages.slice(startIdx).filter(m => m && m.sender !== "zilla" && m.sender !== "user"
+      && (!m.question_id || m.question_id === questionId));
   }
 
   function buildFocusItems(appState, liveOverlay) {

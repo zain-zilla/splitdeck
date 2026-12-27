@@ -96,3 +96,9 @@ The same seven tests failed as in the previous sandbox run.
 - Next. Independent send controls.
 - Open. Concurrency scenarios and browser verification in step 5.
 - Tests. 85 passed initially, then 30 passed including all three initial failures after updating the expected 409 wording and correcting the in-memory fixture harness. Fake workers only.
+
+## Batch 3B step 2 - Keep the composer available for each free AI
+- Done. Tracked local requests and server reservations, preserved per-project drafts and the selected recipient, added busy hints and scoped search cancellation. Comic and Focus use question IDs. Browser helpers now wait on local requests.
+- Next. Build List lanes and completion cues.
+- Open. Verify two windows, parallel replies and the new layout in step 5.
+- Tests. 8 browser rounds and UI tests passed. Node syntax passed for app, Comic and Focus.

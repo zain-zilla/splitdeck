@@ -1,7 +1,6 @@
 let currentProjectId = null;
 let currentState = null;
 let selection = 0;
-let busy = false;
 let activeRoundPollTimer = null;
 let stoppedAgentsNotice = [];
 let answeringAgents = new Set();
@@ -488,6 +487,7 @@ function syncOrbStates() {
   });
 
   syncHostLine();
+  syncSend();
   updateUsageHint();
   if (comicView) comicView.syncComposerTarget();
 }
@@ -498,16 +498,15 @@ async function pickTarget(target) {
   if (sel) sel.value = target;
   syncOrbStates();
 
-  if (!currentProjectId || !["gpt", "claude", "gemini", "all"].includes(target)) return;
+  if (!currentProjectId || !seats.includes(target)) return;
   const view = selection;
   try {
     const r = await api(`/api/projects/${currentProjectId}/settings`, {
       method: "PATCH",
       body: JSON.stringify({ last_chat_target: target }),
     });
-    if (view === selection && r.state) {
-      currentState = r.state;
-      if (target !== "all" && !currentState.active_round) {
+    if (view === selection && r.state && target === currentChatTarget()) {
+      if (!conflictFor(target)) {
         fetch(`/api/projects/${currentProjectId}/warm`, { method: "POST" }).catch(() => {});
       }
     }
@@ -516,92 +515,126 @@ async function pickTarget(target) {
   }
 }
 
-function setBusy(flag, label = "") {
-  if (label === "Loading...") el("webProgress").hidden = true;
-  busy = flag;
-  hostFace.busy(flag && label !== "Loading...");
-  el("btnPlan").disabled = flag || !currentProjectId;
-  el("btnFix").disabled = flag || !currentProjectId;
-  el("btnSummarise").disabled = flag || !currentProjectId;
-  el("btnSend").disabled = flag;
-  const stopBtn = el("btnStop");
-  if (stopBtn) {
-    stopBtn.style.display = flag && currentProjectId && label !== "Loading..." ? "inline-flex" : "none";
-    stopBtn.disabled = false;
-    stopBtn.textContent = "Stop";
-  }
-  el("activeWorkerText").textContent = flag ? label || "Working..." : "Idle";
-  if (!flag) {
-    answeringAgents.clear();
-    syncOrbStates();
-  }
-  if (comicView) comicView.syncMoreMenuState();
+const seats = ["claude", "gemini", "gpt"];
+const requests = new Set();
+const drafts = new Map();
+let foregroundTurn = null;
+let latestSnapshot = 0;
+const hasRequests = () => [...requests].some(r => r.view === selection);
+const agentsFor = target => target === "all" ? seats : target === "both" ? seats.slice(0, 2)
+  : seats.includes(target) ? [target] : [];
+const targetFor = (text, fallback) => text.trim().match(/^@(claude|gemini|gpt|all|both|note)\b/i)?.[1].toLowerCase() || fallback;
+
+function jobsNow() {
+  const saved = currentState?.jobs || [];
+  return [...saved, ...[...requests].filter(r => !saved.some(j =>
+    j.project_id === r.project_id && j.agents.some(a => r.agents.includes(a))))];
+}
+
+function conflictFor(target) {
+  return agentsFor(target).find(a => jobsNow().some(j => j.agents.includes(a)));
+}
+
+function waitMessage(agent) {
+  const other = seats.find(a => !conflictFor(a));
+  return AGENT_META[agent].name + " is still working. " +
+    (other ? "Wait, or ask " + AGENT_META[other].name + "?" : "Please wait.");
+}
+
+function syncSend() {
+  const target = targetFor(el("chatInput").value, currentChatTarget());
+  const blocked = conflictFor(target);
+  const button = el("btnSend");
+  button.disabled = !currentState || Boolean(blocked);
+  button.title = blocked ? waitMessage(blocked) : "Send";
+  const label = el("toAgent");
+  label.textContent = AGENT_META[target]?.name || "Both";
+  label.style.color = AGENT_META[target]?.color || "inherit";
+  const notice = el("roundNotice");
+  if (blocked && el("chatInput").value.trim()) showRoundNotice(button.title);
+  else if (notice.textContent.includes(" is still working. ")) showRoundNotice("");
+}
+
+function workflowAgents(path) {
+  const roles = currentState?.project.roles || {};
+  if (path === "summarise") return [currentState?.project.speaker || "claude"];
+  return [...new Set([path === "plan" ? roles.planner : roles.builder,
+    roles.checker_1, roles.checker_2].filter(a => seats.includes(a)))];
+}
+
+function syncJobs() {
+  const jobs = jobsNow();
+  const mine = jobs.filter(j => j.project_id === currentProjectId && j.agents.length);
+  const working = jobs.flatMap(j => j.waiting_on || j.agents);
+  answeringAgents = new Set(working.filter(a => seats.includes(a)));
+  hostFace.busy(answeringAgents.size > 0);
+  const locked = path => !currentState || workflowAgents(path).some(conflictFor);
+  el("btnPlan").disabled = locked("plan");
+  el("btnFix").disabled = locked("fix") || !["reviewed", "building", "fixing"].includes(currentState?.project.stage);
+  el("btnSummarise").disabled = locked("summarise");
+  const stop = el("btnStop");
+  stop.style.display = mine.some(j => !j.finishing) ? "inline-flex" : "none";
+  stop.disabled = false;
+  stop.textContent = mine.length > 1 || mine[0]?.agents.length > 1 ? "Stop all" : "Stop";
+  el("activeWorkerText").textContent = mine.map(j => j.title).join(" · ") || "Idle";
+  syncOrbStates();
+  comicView?.syncMoreMenuState();
+}
+
+function beginRequest(action, agents, title) {
+  const req = { action, agents, project_id: currentProjectId, view: selection,
+    title: title.split(/\s+/).slice(0, 6).join(" "), started_at: Date.now()/1000 };
+  requests.add(req);
+  latestSnapshot++;
+  syncJobs();
+  return req;
 }
 
 function stopActiveRoundPoll() {
-  if (activeRoundPollTimer) {
-    clearTimeout(activeRoundPollTimer);
-    activeRoundPollTimer = null;
-  }
+  clearTimeout(activeRoundPollTimer);
+  activeRoundPollTimer = null;
 }
 
 function syncActiveRoundBanner(activeRound) {
   stopActiveRoundPoll();
-  const stopBtn = el("btnStop");
-  if (!activeRound) {
-    if (!busy) {
-      showRoundNotice("");
-      if (stopBtn) stopBtn.style.display = "none";
-      answeringAgents.clear();
-      syncOrbStates();
-    }
-    return;
+  syncJobs();
+  if (activeRound?.stopping || activeRound?.finishing) {
+    showRoundNotice(activeRound.stopping ? "Waiting for shutdown confirmation." : "Finishing. This step cannot be stopped safely.");
+    if (jobsNow().length <= 1) el("btnStop").style.display = "none";
+  } else if (/^(Waiting for shutdown|Finishing\.)/.test(el("roundNotice").textContent)) {
+    showRoundNotice("");
   }
-  const who = (activeRound.waiting_on || []).join(", ") || activeRound.action || "AI";
-  const lockNotice = activeRound.stopping
-    ? "Waiting for shutdown confirmation. Project remains locked."
-    : activeRound.finishing ? "Finishing. This step cannot be stopped safely." : "";
-  showRoundNotice(lockNotice || `A ${activeRound.action} round is still running for this project (waiting on: ${who}). Answers will appear automatically when it finishes.`);
-  el("btnSend").disabled = true;
-  el("btnPlan").disabled = true;
-  el("btnFix").disabled = true;
-  el("btnSummarise").disabled = true;
-  if (stopBtn) {
-    stopBtn.style.display = lockNotice ? "none" : "inline-flex";
-    stopBtn.disabled = false;
-    stopBtn.textContent = "Stop";
-  }
-  answeringAgents.clear();
-  for (const w of activeRound.waiting_on || []) {
-    const low = String(w).toLowerCase();
-    if (low.includes("claude")) answeringAgents.add("claude");
-    if (low.includes("gemini")) answeringAgents.add("gemini");
-    if (low.includes("gpt")) answeringAgents.add("gpt");
-    if (low.includes("speaker")) answeringAgents.add("speaker");
-  }
-  syncOrbStates();
-
   const view = selection;
-  const id = currentProjectId;
   const poll = async () => {
-    if (view !== selection) return;
-    if (!busy) {
-      try {
-        const st = await api(`/api/projects/${id}`);
-        if (view !== selection || busy || timer !== activeRoundPollTimer) return;
-        currentState = st;
-        renderState();
-        if (!st.active_round) loadUsage();
-        return;
-      } catch {
-        // A temporary transport failure must not abandon a locked project.
+    const version = latestSnapshot;
+    try {
+      const state = await api(`/api/projects/${currentProjectId}`);
+      if (view !== selection || timer !== activeRoundPollTimer) return;
+      if (version === latestSnapshot && currentState) {
+        const changed = state.messages.length !== currentState.messages.length ||
+          state.messages.at(-1)?.id !== currentState.messages.at(-1)?.id ||
+          state.project.stage !== currentState.project.stage;
+        const wasActive = currentState.jobs?.length;
+        if (changed && !hasRequests()) {
+          currentState = state;
+          renderState();
+          if (wasActive && !state.jobs.length) loadUsage();
+          return;
+        }
+        if (JSON.stringify(state.jobs) !== JSON.stringify(currentState.jobs)) {
+          currentState.jobs = state.jobs;
+          currentState.active_round = state.active_round;
+          syncJobs();
+        }
       }
-    }
-    if (view === selection && timer === activeRoundPollTimer) {
-      activeRoundPollTimer = timer = setTimeout(poll, 1500);
-    }
+    } catch { /* Retry after transient failures, including a server restart. */ }
+    if (view === selection && timer === activeRoundPollTimer) schedule();
   };
-  let timer = activeRoundPollTimer = setTimeout(poll, 1500);
+  let timer;
+  function schedule() {
+    timer = activeRoundPollTimer = setTimeout(poll, jobsNow().length ? 900 : 1500);
+  }
+  schedule();
 }
 
 async function loadHealth() {
@@ -705,7 +738,7 @@ function updateUsageHint() {
   const line = el("usageHint");
   const input = el("chatInput");
   const now = Date.now();
-  const hint = currentProjectId && !busy && readStorage("splitdeck.usageHints", "on") !== "off" &&
+  const hint = currentProjectId && !conflictFor(currentChatTarget()) && readStorage("splitdeck.usageHints", "on") !== "off" &&
     usageHintFor(input.value, currentChatTarget(), lastUsageData?.providers, now);
   const key = hint && "splitdeck.hint." + hint.key;
   if (!hint || (line.dataset.key !== key && now - Number(readStorage(key, "0")) < 3600000)) {
@@ -1690,13 +1723,18 @@ async function selectProject(id) {
   stopSpeaking();
   const view = ++selection;
   stopActiveRoundPoll();
-  if (currentProjectId !== id) clearWebAnswer();
+  if (currentProjectId !== id) {
+    if (currentProjectId) drafts.set(currentProjectId, el("chatInput").value);
+    el("chatInput").value = drafts.get(id) || "";
+    clearWebAnswer();
+  }
   currentProjectId = id;
   currentState = null;
   syncModelTriggers();
   stoppedAgentsNotice = [];
   answeringAgents.clear();
-  setBusy(true, "Loading...");
+  el("webProgress").hidden = true;
+  syncJobs();
   showRoundNotice("");
   el("messagesList").replaceChildren();
   el("approvalList").replaceChildren();
@@ -1716,7 +1754,8 @@ async function selectProject(id) {
     if (view === selection) showRoundNotice(err.message);
     return;
   }
-  setBusy(false);
+  const saved = currentState.project.last_chat_target;
+  el("chatTarget").value = seats.includes(saved) ? saved : "gpt";
   renderState({ newest: true });
   if (view === selection && currentState && !currentState.active_round) {
     fetch(`/api/projects/${id}/warm`, { method: "POST" }).catch(() => {});
@@ -2344,19 +2383,7 @@ function renderState(opts = {}) {
   badge.textContent = project.stage;
   badge.className = "badge " + (project.stage === "awaiting_approval" ? "warn" : "live");
 
-  const locked = busy || Boolean(active_round);
-  el("btnPlan").disabled = locked;
-  el("btnFix").disabled = locked || !["reviewed", "building", "fixing"].includes(project.stage);
-  el("btnSummarise").disabled = locked;
-  el("btnSend").disabled = locked;
-
   syncActiveRoundBanner(active_round);
-
-  // Sync Quick-mode chat target + Auto-summary preference per project
-  const savedTarget = project.last_chat_target || "gpt";
-  if (["gpt", "claude", "gemini", "all", "note"].includes(savedTarget)) {
-    el("chatTarget").value = savedTarget;
-  }
   el("chkAutoSummary").checked = project.auto_summary !== 0 && project.auto_summary !== false;
   syncOrbStates();
   syncModelTriggers();
@@ -2400,6 +2427,10 @@ function renderState(opts = {}) {
       }
       for (const ag of stoppedAgentsNotice) {
         frag.appendChild(createStoppedElement(ag));
+      }
+      // Preserve streamed text from the other requests when one reply finishes.
+      for (const node of msgList.querySelectorAll('[id^="think-"]')) {
+        if (hasRequests()) frag.append(node);
       }
       msgList.replaceChildren(frag);
       if (activeVoiceMsgId && readAlongController && readAlongController.isActive()) {
@@ -2480,7 +2511,7 @@ function triggerSummarise() {
   return runRound("summarise", "Writing speaker summary...");
 }
 
-async function triggerStop() {
+async function triggerStop(agent, jobId) {
   stopSpeaking();
   const view = selection;
   if (!currentProjectId) return;
@@ -2490,20 +2521,22 @@ async function triggerStop() {
     stopBtn.textContent = "Stopping...";
   }
   try {
-    await api(`/api/projects/${currentProjectId}/stop`, { method: "POST" });
+    const query = agent ? "?agent=" + agent + (jobId ? "&job_id=" + jobId : "") : "";
+    await api(`/api/projects/${currentProjectId}/stop${query}`, { method: "POST" });
+    if (view === selection) syncJobs();
   } catch (e) {
     if (view === selection) showRoundNotice(e.message);
   }
 }
 
 async function runRound(path, label) {
-  if (!currentProjectId || busy) return;
+  if (!currentProjectId) return;
   const view = selection;
   const prevPendingIds = new Set(
     ((currentState && currentState.approvals) || []).filter((a) => a.status === "pending").map((a) => a.id)
   );
   stoppedAgentsNotice = [];
-  setBusy(true, label);
+  const request = beginRequest(path, workflowAgents(path), label);
   showRoundNotice("");
   try {
     const r = await api(`/api/projects/${currentProjectId}/${path}`, { method: "POST" });
@@ -2523,7 +2556,9 @@ async function runRound(path, label) {
       playCue("error");
     }
   } finally {
-    if (view === selection) setBusy(false);
+    requests.delete(request);
+    latestSnapshot++;
+    syncJobs();
   }
 }
 
@@ -2537,7 +2572,7 @@ function clearWebAnswer() {
 el("withAnswer").querySelector("button").onclick = clearWebAnswer;
 
 function sendRequestedFile(name, seat, id) {
-  if (busy || !currentState?.messages?.some(m => m.id === id && m.requested_file === name && m.sender === seat)) return;
+  if (!currentState?.messages?.some(m => m.id === id && m.requested_file === name && m.sender === seat)) return;
   comicView?.closeReader({ restoreFocus: false });
   clearWebAnswer();
   const text = 'Continue the previous answer using "' + name + '".';
@@ -2590,7 +2625,6 @@ function addStronger(parent, message) {
   button.textContent = "Stronger";
   button.onclick = event => {
     event.stopPropagation();
-    if (busy || currentState?.active_round) return;
     const pref = getAgentModelPref(message.sender);
     if (pref.model !== "auto" || pref.strength !== "auto") {
       showRoundNotice("Switch this AI to Auto to use Stronger.");
@@ -2604,6 +2638,14 @@ function addStronger(parent, message) {
 async function sendLiveChat(txt, target, draft = txt, useTools = false, web = webOn(), retry = null) {
   const view = selection;
   const id = currentProjectId;
+  target = targetFor(txt, target);
+  const blocked = conflictFor(target);
+  if (blocked) {
+    if (!el("chatInput").value) el("chatInput").value = draft;
+    return showRoundNotice(waitMessage(blocked));
+  }
+  const request = beginRequest("chat", agentsFor(target), txt);
+  foregroundTurn = request;
   let completed = false;
   let streaming = false;
   let notice = "";
@@ -2616,7 +2658,6 @@ async function sendLiveChat(txt, target, draft = txt, useTools = false, web = we
   const started = performance.now();
   progress.hidden = !web || target === "note";
   progress.textContent = useTools && web ? "Reading files... 1 of 3" : "Searching the web...";
-  setBusy(true, web ? progress.textContent : target === "all" ? "Asking Claude, Gemini & GPT..." : `${target} thinking...`);
   showRoundNotice("");
   if (comicView) comicView.startLiveTurn(target);
   if (focusController) focusController.startLiveTurn();
@@ -2629,14 +2670,15 @@ async function sendLiveChat(txt, target, draft = txt, useTools = false, web = we
     });
 
     if (res.status === 409) {
-      let detail = "A round is already running for this project. Wait for it to finish before sending again.";
+      let detail = "Please wait for this AI.";
       try {
         const errBody = await res.json();
         if (errBody && errBody.detail) detail = errBody.detail;
       } catch {
         // keep default message
       }
-      throw new Error(detail);
+      const owner = seats.find(a => detail.startsWith(AGENT_META[a].name + " is still working"));
+      throw new Error(owner ? waitMessage(owner) : detail);
     }
 
     if (!res.ok || !res.body) {
@@ -2658,8 +2700,8 @@ async function sendLiveChat(txt, target, draft = txt, useTools = false, web = we
       if (ev.type === "stage") {
         progress.textContent = ev.label;
         el("activeWorkerText").textContent = ev.label;
-        msgList.querySelectorAll(".msg.thinking .msg-body").forEach(body => body.textContent = ev.label);
-        if (comicView) comicView.onLiveEvent(ev);
+        for (const a of request.agents) { const body = el("think-" + a)?.querySelector(".msg-body"); if (body) body.textContent = ev.label; }
+        if (request === foregroundTurn) comicView?.onLiveEvent(ev);
         return;
       }
       if (ev.type === "confirm_search") {
@@ -2667,7 +2709,7 @@ async function sendLiveChat(txt, target, draft = txt, useTools = false, web = we
         input.value = ev.question;
         input.readOnly = true;
         el("rememberSearch").checked = false;
-        const stop = () => { dialog.close(); triggerStop(); };
+        const stop = () => { dialog.close(); triggerStop(request.agents[0]); };
         dialog.oncancel = stop;
         el("stopSearch").onclick = stop;
         el("editSearch").onclick = () => { input.readOnly = false; input.select(); };
@@ -2683,10 +2725,12 @@ async function sendLiveChat(txt, target, draft = txt, useTools = false, web = we
         };
         el("doSearch").onclick = () => decide(true);
         el("skipSearch").onclick = () => decide(false);
+        request.dialog = dialog;
         dialog.showModal();
         return;
       }
       if (ev.type === "user_message" && ev.message) {
+        request.question_id = ev.message.id;
         msgList.appendChild(createMessageElement(ev.message));
         playCue("sent");
         // Always scroll to the user's own message right after Send; after that follow only if near bottom!
@@ -2770,8 +2814,8 @@ async function sendLiveChat(txt, target, draft = txt, useTools = false, web = we
         if (voiceEnabled && target === "all" && ev.ok && ev.message && ev.message.content) {
           const inFocus = Boolean(focusController && focusController.isActive());
           const spoken = (!inFocus && viewMode === "comic") ? SplitDeckComic.hostPreview(ev.message.content).preview : ev.message.content;
-          if (comicView) comicView.onLiveEvent(ev);
-          if (focusController) focusController.onLiveEvent(ev);
+          if (request === foregroundTurn) comicView?.onLiveEvent(ev);
+          if (request === foregroundTurn) focusController?.onLiveEvent(ev);
           const targetEl = inFocus
             ? el("focusBody")
             : (viewMode === "comic"
@@ -2783,15 +2827,15 @@ async function sendLiveChat(txt, target, draft = txt, useTools = false, web = we
         }
       } else if (ev.type === "done" && ev.state) {
         completed = true;
-        currentState = ev.state;
+        if (ev.state.messages.length >= currentState.messages.length) currentState = ev.state;
         if (ev.ok && !ev.stopped && ev.target === "all") {
           playCue("all_done");
         }
         loadUsage();
       }
       if (forceScroll || follow) feed.scrollTop = feed.scrollHeight;
-      if (comicView) comicView.onLiveEvent(ev);
-      if (focusController) focusController.onLiveEvent(ev);
+      if (request === foregroundTurn) comicView?.onLiveEvent(ev);
+      if (request === foregroundTurn) focusController?.onLiveEvent(ev);
     };
 
     while (true) {
@@ -2821,7 +2865,7 @@ async function sendLiveChat(txt, target, draft = txt, useTools = false, web = we
   } catch (e) {
     notice = e.message || "Chat stream interrupted.";
   } finally {
-    el("searchCheck").close();
+    request.dialog?.close();
     if (streaming && !completed && view === selection) {
       try {
         const state = await api(`/api/projects/${id}`);
@@ -2830,13 +2874,20 @@ async function sendLiveChat(txt, target, draft = txt, useTools = false, web = we
         notice += " Could not reload the project.";
       }
     }
+    requests.delete(request);
+    latestSnapshot++;
+    if (view !== selection) {
+      if (notice && !drafts.get(id)) drafts.set(id, draft);
+      syncJobs();
+    }
     if (view === selection) {
-      setBusy(false);
-      if (!progress.hidden) {
+      if (foregroundTurn === request && !progress.hidden) {
         progress.textContent = "Web · " + ((performance.now() - started) / 1000).toFixed(1) + "s";
       }
-      if (comicView) comicView.finishLiveTurn();
-      if (focusController) focusController.finishLiveTurn();
+      if (foregroundTurn === request) {
+        comicView?.finishLiveTurn();
+        focusController?.finishLiveTurn();
+      }
       renderState();
       if (notice) {
         if (!el("chatInput").value) el("chatInput").value = draft;
@@ -2991,7 +3042,7 @@ el("btnHostStage").onclick = swapHost;
 el("btnPlan").onclick = triggerPlan;
 el("btnFix").onclick = triggerFix;
 el("btnSummarise").onclick = triggerSummarise;
-el("btnStop").onclick = triggerStop;
+el("btnStop").onclick = () => triggerStop();
 
 document.querySelectorAll("[data-orb-target]").forEach((btn) => {
   btn.onclick = () => pickTarget(btn.dataset.orbTarget);
@@ -3075,7 +3126,7 @@ function hasFileRefInText(message) {
   return false;
 }
 
-el("chatInput").addEventListener("input", updateUsageHint);
+el("chatInput").addEventListener("input", () => { syncSend(); updateUsageHint(); });
 el("chkUseTools").addEventListener("change", updateUsageHint);
 el("btnWeb").addEventListener("click", () => queueMicrotask(updateUsageHint));
 el("chatForm").onsubmit = async (ev) => {
@@ -3093,11 +3144,13 @@ el("chatForm").onsubmit = async (ev) => {
     return toggleMapPanel();
   }
   if (!currentProjectId) return showRoundNotice("Create or select a project first (/new).");
-  if (busy || (currentState && currentState.active_round)) {
-    return showRoundNotice("A round is already running for this project. Wait for it to finish before sending again.");
+  const target = targetFor(txt, currentChatTarget());
+  if (seats.includes(target) && currentChatTarget() !== target) {
+    el("chatTarget").value = target;
+    syncOrbStates();
   }
-
-  const target = el("chatTarget").value;
+  const blocked = conflictFor(target);
+  if (blocked) return showRoundNotice(waitMessage(blocked));
   const useTools = Boolean(el("chkUseTools") && el("chkUseTools").checked);
   if (useTools && selectedAnswerId != null && !webOn() && target !== "note" && !hasFileRefInText(txt)) {
     try {
@@ -3160,12 +3213,11 @@ if (window.SplitDeckComic && typeof window.SplitDeckComic.createComicController 
   comicView = window.SplitDeckComic.createComicController({
     getState: () => currentState,
     isComicMode: () => viewMode === "comic",
-    isBusy: () => busy || Boolean(currentState && currentState.active_round),
+    isBusy: () => el("btnSummarise").disabled,
     isCalm: () => calmPref,
     shouldUseStill: () => shouldUseStill(),
     isVoiceSpeaking: () => voiceSpeaking,
     searchAgain: (question, target) => {
-      if (busy || currentState?.active_round) return;
       setWeb(true);
       return sendLiveChat(question, target, question, false, true);
     },

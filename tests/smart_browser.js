@@ -127,11 +127,11 @@ module.exports = async function ({ evalFn, waitFor, setViewport, realClick }) {
     el("chatInput").value = "keep draft";
     document.querySelector("#messagesList article:last-child .stronger").click();
   });
-  await waitFor(() => !busy && currentState.messages.at(-1)?.auto_info?.level === "medium", "medium retry");
+  await waitFor(() => !hasRequests() && currentState.messages.at(-1)?.auto_info?.level === "medium", "medium retry");
   await evalFn(() => document.querySelector("#messagesList article:last-child .stronger").scrollIntoView({behavior:"instant",block:"center"}));
   await new Promise(resolve => setTimeout(resolve, 600));
   await realClick("#messagesList article:last-child .stronger", "high retry");
-  await waitFor(() => !busy && currentState.messages.at(-1)?.auto_info?.level === "high", "high retry");
+  await waitFor(() => !hasRequests() && currentState.messages.at(-1)?.auto_info?.level === "high", "high retry");
   assert.ok(await evalFn(() => !document.querySelector("#messagesList article:last-child .stronger") &&
     currentState.messages.at(-2).content === "Hello" && el("chatInput").value === "keep draft"));
   // Exercise the robot with synthetic audio samples and local speech boundaries.

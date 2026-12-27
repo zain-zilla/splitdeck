@@ -1050,6 +1050,8 @@
       flex: 1 1 auto;
       min-width: 0;
     }
+    #toAgent { font-size: 16px; font-weight: 700; white-space: nowrap; }
+    .view-comic #toAgent, .focus-mode #toAgent { display: none; }
     #chatInput {
       width: 100%;
       min-height: 46px;
@@ -2185,7 +2187,7 @@
               <option value="gpt">@gpt</option>
               <option value="claude">@claude</option>
               <option value="gemini">@gemini</option>
-              <option value="all">@all</option>
+              <option value="all">Same question</option>
               <option value="note">@note (0t)</option>
             </select>
           </label>
@@ -2251,7 +2253,7 @@
                 <option value="gpt" selected>@gpt</option>
                 <option value="claude">@claude</option>
                 <option value="gemini">@gemini</option>
-                <option value="all">@all</option>
+                <option value="all">Same question</option>
                 <option value="note">@note (0t)</option>
               </select>
               <button id="btnWhereWasI" type="button" class="d plate slim-btn">Where was I?</button>
@@ -2269,6 +2271,7 @@
               <img src="/static/look/orb_gpt_still.webp" alt="" />
               <span>GPT</span>
             </button>
+            <span id="toAgent" aria-live="polite">GPT</span>
             <span id="targetDot" class="sender-dot" aria-hidden="true" style="--dot-c:#86ebc7;"></span>
             <label class="composer-input-wrap">
               <input id="chatInput" type="text" placeholder="Message GPT" aria-label="Your message" autocomplete="off" />

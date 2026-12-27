@@ -411,8 +411,8 @@ async function runComicChecks() {
   el("btnViewList").click();
   check(document.body.classList.contains("view-list"), "Switched to List mid-stream");
   const liveDeadline = performance.now() + 3000;
-  while (busy && !el("feed").innerText.includes("Live") && performance.now() < liveDeadline) await wait(16);
-  check(busy && el("feed").innerText.includes("Live"), "List view shows live streaming text mid-stream");
+  while (hasRequests() && !el("feed").innerText.includes("Live") && performance.now() < liveDeadline) await wait(16);
+  check(hasRequests() && el("feed").innerText.includes("Live"), "List view shows live streaming text mid-stream");
   el("btnViewComic").click();
   check(document.body.classList.contains("view-comic"), "Switched back to Comic mid-stream");
   await switchPromise;
@@ -498,7 +498,7 @@ async function runComicChecks() {
   approveBtn.click();
   for (let i = 0; i < 60; i++) {
     await wait(80);
-    if (!busy && !el("comicNowBar").classList.contains("has-items")) break;
+    if (!hasRequests() && !el("comicNowBar").classList.contains("has-items")) break;
   }
   check(!el("comicNowBar").classList.contains("has-items"), "Approval completed from Do this now bar and bar hid cleanly");
 
@@ -978,14 +978,14 @@ async function main() {
       click(el("btnSend"));
       const until = performance.now() + 10000;
       const grid = el("comicGrid");
-      while (busy && !grid.innerText.includes("Apollo 11 landed") && performance.now() < until) await delay(30);
-      if (!busy || !grid.innerText.includes("Apollo 11 landed") ||
+      while (hasRequests() && !grid.innerText.includes("Apollo 11 landed") && performance.now() < until) await delay(30);
+      if (!hasRequests() || !grid.innerText.includes("Apollo 11 landed") ||
           !el("webProgress").innerText.includes("Searching the web...") || !el("btnStop").checkVisibility()) {
         issues.push("first answer, progress and Stop visible while Gemini still searching");
       }
-      while (busy && performance.now() < until) await delay(30);
+      while (hasRequests() && performance.now() < until) await delay(30);
       await delay(350);
-      if (busy || !webOn() || !/\d+\.\ds/.test(el("webProgress").innerText)) issues.push("elapsed time or Web state");
+      if (hasRequests() || !webOn() || !/\d+\.\ds/.test(el("webProgress").innerText)) issues.push("elapsed time or Web state");
       const panel = name => grid.querySelector('.comic-panel[data-seat="' + name + '"]');
       const links = [...grid.querySelectorAll(".web-sources a")];
       if (innerWidth <= 520 && links.some(a => a.getBoundingClientRect().height < 44)) issues.push("phone source targets under 44px");
@@ -1019,21 +1019,21 @@ async function main() {
       if (!el("roundNotice").innerText.includes("Which file?") ||
           !el("roundNotice").innerText.includes("readme.md") ||
           !el("roundNotice").querySelector(".file-pick-chip") ||
-          busy || !label.checkVisibility() ||
+          hasRequests() || !label.checkVisibility() ||
           (currentState?.messages || []).length !== beforePick) {
         issues.push("web answer without file name must show file list and not send");
       }
       el("chatInput").value = "Compare with readme.md";
       click(el("btnSend"));
       const attachedUntil = performance.now() + 10000;
-      while (busy && performance.now() < attachedUntil) await delay(30);
+      while (hasRequests() && performance.now() < attachedUntil) await delay(30);
       if (label.checkVisibility() || el("chkUseTools").checked) issues.push("one use only");
       const beforeNormal = (currentState?.messages || []).length;
       el("chkUseTools").checked = true;
       el("chatInput").value = "What does this project do?";
       click(el("btnSend"));
       const normalUntil = performance.now() + 10000;
-      while (busy && performance.now() < normalUntil) await delay(30);
+      while (hasRequests() && performance.now() < normalUntil) await delay(30);
       await delay(100);
       const afterNormal = currentState?.messages || [];
       if (el("roundNotice").innerText.includes("Which file?") ||

@@ -271,37 +271,40 @@
     const list = Array.isArray(messages) ? messages : [];
     const rounds = [];
     let current = null;
+    const byQuestion = new Map();
 
     for (const m of list) {
       if (!m || typeof m !== "object") continue;
       if (m.sender === "zilla") {
         current = makeBlankRound(rounds.length, m);
         rounds.push(current);
+        byQuestion.set(m.id, current);
         continue;
       }
       if (!current) {
         current = makeBlankRound(rounds.length, null);
         rounds.push(current);
       }
+      const round = byQuestion.get(m.question_id) || current;
       if (m.kind === "speaker_summary") {
-        current.speakerSummary = m;
+        round.speakerSummary = m;
       } else if (m.kind === "speaker_error") {
-        current.speakerError = m;
+        round.speakerError = m;
       } else if (m.kind === "gate_verdict") {
-        current.gateVerdict = m;
+        round.gateVerdict = m;
       } else if (m.kind === "error") {
         const failedAg = m.error_agent || (FIXED_AI_ORDER.includes(m.sender) ? m.sender : detectErrorAgent(m.content));
         if (failedAg && FIXED_AI_ORDER.includes(failedAg)) {
-          current.errors[failedAg] = m;
-          current.replies.push({ ...m, sender: failedAg });
+          round.errors[failedAg] = m;
+          round.replies.push({ ...m, sender: failedAg });
         } else {
-          current.notices.push(m);
+          round.notices.push(m);
         }
       } else if (m.kind === "notice") {
-        current.notices.push(m);
+        round.notices.push(m);
       } else if (FIXED_AI_ORDER.includes(m.sender)) {
-        current.agents[m.sender] = m;
-        current.replies.push(m);
+        round.agents[m.sender] = m;
+        round.replies.push(m);
       }
     }
 
@@ -309,7 +312,7 @@
     if (liveTurn && liveTurn.active) {
       let targetRound = null;
       if (liveTurn.userMessage) {
-        const last = rounds[rounds.length - 1];
+        const last = byQuestion.get(liveTurn.userMessage.id);
         if (last && last.userMessage && last.userMessage.id === liveTurn.userMessage.id) {
           targetRound = last;
         } else {
