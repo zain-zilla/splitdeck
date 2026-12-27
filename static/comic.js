@@ -348,7 +348,7 @@
             id: `think-${ag}`,
             sender: ag,
             kind: "thinking",
-            content: liveTurn.web ? "Searching the web..." : `${SEAT_NAMES[ag]} is thinking…`,
+            content: liveTurn.web ? liveTurn.stage : `${SEAT_NAMES[ag]} is thinking…`,
             model: "",
             strength: "",
             thinking: true,
@@ -1846,8 +1846,12 @@
         renderComicPage();
       } else if (ev.type === "thinking" && Array.isArray(ev.agents)) {
         lt.web = Boolean(ev.web);
+        lt.stage = ev.label || "Searching the web...";
         lt.agents = ev.agents.slice();
         for (const ag of ev.agents) lt.thinking.add(ag);
+        renderComicPage();
+      } else if (ev.type === "stage") {
+        lt.stage = ev.label;
         renderComicPage();
       } else if (ev.type === "agent_delta" && ev.agent && ev.delta) {
         const ag = ev.agent;

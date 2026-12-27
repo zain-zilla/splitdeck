@@ -2139,6 +2139,7 @@ def create_app(
                 raise ValueError("No matching files. Name a project file or use Web alone.")
             note, query = plan_search(clean_text, files, ask)
             if query and not body.trust_search:
+                stage("Waiting for your OK")
                 key = (project_id, secrets.token_urlsafe())
                 decisions = queue.Queue()
                 with round_lock:

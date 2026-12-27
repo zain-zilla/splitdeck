@@ -2477,8 +2477,8 @@ async function sendLiveChat(txt, target, draft = txt, useTools = false, web = we
   const progress = el("webProgress");
   const started = performance.now();
   progress.hidden = !web || target === "note";
-  progress.textContent = "Searching the web...";
-  setBusy(true, web ? "Searching the web..." : target === "all" ? "Asking Claude, Gemini & GPT..." : `${target} thinking...`);
+  progress.textContent = useTools && web ? "Reading files... 1 of 3" : "Searching the web...";
+  setBusy(true, web ? progress.textContent : target === "all" ? "Asking Claude, Gemini & GPT..." : `${target} thinking...`);
   showRoundNotice("");
   if (comicView) comicView.startLiveTurn(target);
   if (focusController) focusController.startLiveTurn();
@@ -2519,6 +2519,9 @@ async function sendLiveChat(txt, target, draft = txt, useTools = false, web = we
       let forceScroll = false;
       if (ev.type === "stage") {
         progress.textContent = ev.label;
+        el("activeWorkerText").textContent = ev.label;
+        msgList.querySelectorAll(".msg.thinking .msg-body").forEach(body => body.textContent = ev.label);
+        if (comicView) comicView.onLiveEvent(ev);
         return;
       }
       if (ev.type === "confirm_search") {
@@ -2551,10 +2554,11 @@ async function sendLiveChat(txt, target, draft = txt, useTools = false, web = we
         // Always scroll to the user's own message right after Send; after that follow only if near bottom!
         forceScroll = true;
       } else if (ev.type === "thinking" && Array.isArray(ev.agents)) {
+        if (web) ev.label = progress.textContent;
         for (const ag of ev.agents) {
           answeringAgents.add(ag);
           const pretty = ag === "gpt" ? "GPT" : ag.charAt(0).toUpperCase() + ag.slice(1);
-          msgList.appendChild(createThinkingElement(`think-${ag}`, ag, web ? "Searching the web..." : `${pretty} is thinking...`));
+          msgList.appendChild(createThinkingElement(`think-${ag}`, ag, web ? progress.textContent : `${pretty} is thinking...`));
         }
         syncOrbStates();
       } else if (ev.type === "agent_delta" && ev.agent && ev.delta) {
