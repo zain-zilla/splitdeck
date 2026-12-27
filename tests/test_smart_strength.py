@@ -33,7 +33,17 @@ def window(label="weekly", left=24):
     *[(job, "", "medium") for job in ("plan", "review_plan", "build", "fix")],
     ("review_build", "", "high"),
     *[("chat", word, "high") for word in
-      ("SAFETY", "security", "passwords", "money", "payment", "deleting", "delete", "hard bug")],
+      ("security", "passwords", "credentials", "payment details", "refunds", "moving money",
+       "Delete all files in this folder", "Is it safe to share my password?",
+       "Send 500 euro to this account", "This is a hard bug", "delete data", "delete a database",
+       "delete an account", "delete a branch", "delete a project", "Is it safe to proceed?")],
+    *[("chat", question, "low") for question in
+      ("How much does a Boss RC-5 cost?", "Pay attention to the kick drum",
+       "What is a good secret chord?", "How do I delete a loop on my RC-5?",
+       "money", "paid", "safe", "safely", "costs")],
+    *[(job, "delete files", "low") for job in
+      ("speaker_summary", "summary", "coach_explain", "coach_where", "web", "web_context")],
+    *[(job, "delete files", "high") for job in ("plan", "build", "fix")],
 ])
 def test_job_matrix(phase, text, level):
     index = LEVELS.index(level)

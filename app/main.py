@@ -508,7 +508,7 @@ def create_app(
             "",
             proj.get("model_prefs"),
             catalog_cache.get_catalog(),
-            is_persistent_chat=use_pool_coach, decision=decide(proj, agent, phase, proj.get("_coach_text", "")),
+            is_persistent_chat=use_pool_coach, decision=decide(proj, agent, phase, ""),
         )
 
         t0 = time.perf_counter()
@@ -1715,7 +1715,7 @@ def create_app(
             res = run_coach_call(
                 store=store,
                 execute_coach_turn=execute_coach_turn,
-                project={**proj, "_coach_text": msg["content"]},
+                project=proj,
                 phase="coach_explain",
                 prompt=prompt,
                 cancel_event=cancel_ev,

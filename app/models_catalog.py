@@ -333,9 +333,12 @@ def extract_strength_from_slug(slug: str) -> str:
 
 
 RISK = re.compile(
-    r"\b(?:safe(?:ty|ly)?|unsafe|secur(?:e|ity)|passwords?|passcodes?|credentials?|secrets?|"
-    r"money|costs?|payments?|pay(?:ing)?|paid|billing|refunds?|credit cards?|banking|"
-    r"delet(?:e[ds]?|ing|ions?)|eras(?:e|ing)|wipe|hard[-\s]+bugs?)\b", re.I)
+    r"\b(?:passwords?|credentials?|security|refunds?|hard[-\s]+bugs?|is it safe to|"
+    r"payment (?:details|information|info|methods?)|"
+    r"(?:send(?:ing)?|mov(?:e|ing)|transfer(?:ring)?)\s+(?:(?:my|the|some|all|our|your|me)\s+)*"
+    r"(?:money|funds|cash|[$€£]\s*\d+|[\d.,]+\s*(?:euros?|dollars?|pounds?|eur|usd|gbp))|"
+    r"delet(?:e|ing)\s+(?:(?:all|the|a|an|my|our|your|these|those|this|old|local|remote|of|\d+)\s+)*"
+    r"(?:files?|data|databases?|accounts?|branch(?:es)?|projects?))\b", re.I)
 LOW_JOBS = {"summary": "summary", "speaker_summary": "summary", "coach_explain": "coach",
             "coach_where": "where was I", "web": "web search", "web_context": "reading files",
             "quick": "short question", "check_small": "small check"}
@@ -345,7 +348,7 @@ def smart_strength(phase, text, mode="balanced", windows=(), stronger_from=None)
     """Return the requested Auto level and a short explanation, without I/O."""
     if phase == "review_build":
         return "high", "merge check"
-    if RISK.search(text or ""):
+    if phase in ("plan", "build", "fix", "chat") and RISK.search(text or ""):
         return "high", "sensitive task"
     if stronger_from in ("low", "medium", "high"):
         return ("medium" if stronger_from == "low" else "high"), "Stronger"
