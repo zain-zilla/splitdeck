@@ -419,6 +419,20 @@ def test_research_discovers_related_text_without_file_name(tmp_path):
     assert not research_files(tmp_path, "Compare missing.txt with loudness standards")
 
 
+def test_research_file_budget_and_fallback(tmp_path):
+    from app.chat_files import research_files
+    from app.web import plan_search
+    for i in range(8):
+        (tmp_path / f"mix{i}.md").write_text("mix")
+    assert len(research_files(tmp_path, "mix")) == 6
+    for path in tmp_path.glob("mix*.md"):
+        path.write_text("mix" * 20000)
+    assert len(research_files(tmp_path, "mix")) == 2
+    question = "How much does budget.md differ from the newest looper price?"
+    assert plan_search(question, {"budget.md": "42"}, lambda *_: "no query")[1] == "newest looper price"
+    assert plan_search(question, {}, None) == ("No file in this project fits", "newest looper price")
+
+
 def test_project_search_decision_edit_skip_and_stop(tmp_path):
     calls = []
 

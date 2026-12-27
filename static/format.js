@@ -233,7 +233,22 @@
     container.append(details);
   }
 
-  function appendSources(parent, sources, ms, id, seat, fileLabel) {
+  function appendSources(parent, sources, ms, id, seat, fileLabel, requestedFile) {
+    if (requestedFile) {
+      const request = document.createElement("div");
+      request.className = "file-request";
+      request.textContent = requestedFile + " ";
+      const button = document.createElement("button");
+      button.type = "button";
+      button.className = "d pearl";
+      button.textContent = "Send this file too";
+      button.onclick = event => {
+        event.stopPropagation();
+        sendRequestedFile(requestedFile, seat, id);
+      };
+      request.append(button);
+      parent.append(request);
+    }
     if (fileLabel) {
       const line = document.createElement("small");
       line.className = "file-label";

@@ -6,9 +6,10 @@
 3. Style the search confirmation and keep useful fallback keywords
 4. Show the current research stage in the agent boxes
 5. Separate project file labels from web answers and speech
+6. Expand safe file context and support requested files and web-only fallback
 
 ## Next
-Point 6
+Point 7
 
 ## Open problems
 None known. Verification pending.

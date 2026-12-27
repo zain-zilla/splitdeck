@@ -1757,7 +1757,7 @@ function createMessageElement(m) {
   body.className = "msg-body";
   renderSafeBody(body, shownText, false);
   SplitDeckFormat.appendDetails(body, m.details);
-  SplitDeckFormat.appendSources(body, m.sources, m.total_ms, m.id, m.sender, m.file_label);
+  SplitDeckFormat.appendSources(body, m.sources, m.total_ms, m.id, m.sender, m.file_label, m.requested_file);
 
   article.appendChild(head);
   article.appendChild(body);
@@ -2425,6 +2425,14 @@ function clearWebAnswer() {
   el("chkUseTools").checked = el("comicMoreUseTools").checked = false;
 }
 el("withAnswer").querySelector("button").onclick = clearWebAnswer;
+
+function sendRequestedFile(name, seat, id) {
+  if (busy || !currentState?.messages?.some(m => m.id === id && m.requested_file === name && m.sender === seat)) return;
+  comicView?.closeReader({ restoreFocus: false });
+  clearWebAnswer();
+  const text = 'Continue the previous answer using "' + name + '".';
+  return sendLiveChat(text, seat, text, true, false);
+}
 
 function selectWebAnswer(id, seat) {
   if (focusController?.isActive()) focusController.leave({ restoreFocus: false });

@@ -408,7 +408,7 @@
           messageId: typeof msg.id === "number" ? msg.id : null,
           title: phase ? SEAT_NAMES[seat] + " · " + phase : SEAT_NAMES[seat],
           kind,
-          sources: msg.sources, fileLabel: msg.file_label, details: msg.details,
+          sources: msg.sources, fileLabel: msg.file_label, requestedFile: msg.requested_file, details: msg.details,
           fullText: cleanChatText(kind, msg.content, Boolean(msg.streaming)),
           model: msg.model || "",
           strength: msg.strength || "",
@@ -951,9 +951,10 @@
           : panel.summary ? hostPreview(panel.summary, panel.verdict) : makeShortPreview(panel.fullText);
         if (panel.summary && stripCodeAndTables(panel.fullText).text !== preview.preview) preview.truncated = true;
         if (refs.preview?.preview !== preview.preview) setSayContent(say, preview);
+        refs.bubble.querySelector(".file-request")?.remove();
         refs.bubble.querySelector(".file-label")?.remove();
         refs.bubble.querySelector(".web-sources")?.remove();
-        SplitDeckFormat.appendSources(refs.bubble, panel.sources, panel.totalMs, panel.messageId, panel.seat, panel.fileLabel);
+        SplitDeckFormat.appendSources(refs.bubble, panel.sources, panel.totalMs, panel.messageId, panel.seat, panel.fileLabel, panel.requestedFile);
         if (panel.sources) refs.bubble.append(actions);
         refs.preview = preview;
       }
@@ -1512,7 +1513,7 @@
       const panel = {
         seat,
         messageId: msg.id,
-        sources: msg.sources, fileLabel: msg.file_label, totalMs: msg.total_ms,
+        sources: msg.sources, fileLabel: msg.file_label, requestedFile: msg.requested_file, totalMs: msg.total_ms,
         title: msg.kind === "speaker_summary" ? "Host summary" : (SEAT_NAMES[seat] || seat),
         kind: msg.kind || "chat",
         fullText: String(msg.content || ""),
@@ -1584,7 +1585,7 @@
           const top = same ? bodyEl.scrollTop : 0;
           ctx.renderSafeBody(bodyEl, panel.fullText, panel.streaming);
           SplitDeckFormat.appendDetails(bodyEl, panel.details);
-          SplitDeckFormat.appendSources(bodyEl, panel.sources, panel.totalMs, panel.messageId, panel.seat, panel.fileLabel);
+          SplitDeckFormat.appendSources(bodyEl, panel.sources, panel.totalMs, panel.messageId, panel.seat, panel.fileLabel, panel.requestedFile);
           bodyEl.scrollTop = top;
         }
       }
