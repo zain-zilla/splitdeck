@@ -1208,7 +1208,7 @@ function playbackNotice(anchor, reason, used, limit) {
     change.textContent = "Change limit";
     change.onclick = () => {
       notice.remove();
-      window.SplitDeckSettings.init().open({ section: "voice", triggerEl: anchor });
+      window.SplitDeckSettings.init().open({ section: "voice", direct: true, triggerEl: anchor });
     };
     notice.append(change);
   }

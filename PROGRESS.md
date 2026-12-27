@@ -72,3 +72,9 @@ The same seven tests failed as in the previous sandbox run.
 - Tests. Syntax passed. Browser rounds found the fixture already ran Plan. Updated both expectations to Medium, rerun in full suite.
 - Next. Point 4.
 - Open. Confirm browser rounds in point 6.
+
+## Batch 3A step small round 4 - Open phone Settings at the section list except for Change limit
+- Done. Added an explicit direct option for the Voice shortcut. Phone tests navigate the list.
+- Tests. Three Node syntax checks passed. Phone checks in full suite.
+- Next. Point 5.
+- Open. None.

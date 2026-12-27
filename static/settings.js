@@ -1701,7 +1701,7 @@
       );
     }
 
-    function open({ triggerEl = null, section = null } = {}) {
+    function open({ triggerEl = null, section = null, direct = false } = {}) {
       buildShell();
       if (triggerEl) {
         state.returnFocusEl = triggerEl;
@@ -1725,9 +1725,10 @@
         state.nodes.btnHeader.setAttribute("aria-expanded", "true");
       }
 
-      selectSection(state.section, { enterNarrow: Boolean(section), persist: false });
+      selectSection(state.section, { enterNarrow: direct, persist: false });
 
       const firstFocus =
+        (direct && window.innerWidth < 700 && state.nodes.main) ||
         (state.nodes.nav && state.nodes.nav.querySelector(`[data-settings-section="${state.section}"]`)) ||
         state.nodes.btnClose;
       if (firstFocus) {

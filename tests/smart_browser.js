@@ -34,6 +34,10 @@ module.exports = async function ({ evalFn, waitFor, setViewport, realClick }) {
         boxes.push(sizes("#playNotice button"));
         el("playNotice").remove();
         SplitDeckSettings.init().open({ section: "ais" });
+        if (innerWidth < 700) {
+          if (document.querySelector(".in-section")) throw Error("Settings skipped the list");
+          document.querySelector('[data-settings-section="ais"]').click();
+        }
         boxes.push(sizes("#strengthMode"));
         SplitDeckSettings.init().close();
         return boxes;
