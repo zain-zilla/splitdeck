@@ -48,3 +48,9 @@ The same seven tests failed as in the previous sandbox run.
 - Tests. Both JavaScript syntax checks and two Settings tests passed.
 - Next. Rule matrix and browser checks.
 - Open. Browser interactions pending.
+
+## Batch 3A step 4 - Test strength rules, hints and playback across both themes
+- Done. Added rule, catalog, API and Chrome tests. Fixed small Punk text, direct Voice settings navigation, local-month warning and sensitive coach explanations. Browser verified Play in List, Comic, Focus and coach, 90% warning, settings, hint cooldown and Stronger through High.
+- Tests. 77 passed, 6 deselected and 2 warnings across smart strength, model, web, coach, usage and Settings suites. Fake responses only. Chrome measured new controls at 390, 829 and 1366 px in Punk and Alien. No tests failed to start.
+- Next. Claude or Gemini review. Stop here before 3B.
+- Open. No live provider verification or full suite. Excluded fixture tests involving dotenv files (test_use_with_my_files_requires_file_name_and_lists_12_newest_safe_files, test_host_defaults_to_coach12_my_voice_uses_env_id_and_cache_distinguishes_all_choices, test_only_api_key_needed_for_host_and_coach_and_fallbacks_work, test_settings_sections_and_one_truth_browser, test_settings_without_open_project_and_missing_voice_key) and unrelated test_windows_codex_cmd_refresh_reaps_only_its_tree. Manual model and effort flags preserved. Claude gets the session-only default style option.

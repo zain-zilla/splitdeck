@@ -27,6 +27,7 @@ def test_web_permissions_are_for_this_run_only(tmp_path):
             assert Path(kwargs["cwd"]) != tmp_path and kwargs["timeout"] <= 90
             if agent == "claude":
                 assert cmd[cmd.index("--tools")+1] == cmd[cmd.index("--allowedTools")+1] == "WebSearch,WebFetch"
+                assert json.loads(cmd[cmd.index("--settings") + 1]) == {"outputStyle": "default"}
                 assert "--strict-mcp-config" in cmd and "--safe-mode" in cmd
             if agent == "gpt":
                 assert {"web_search=live", "read-only", "--ignore-user-config", "--ephemeral"} <= set(cmd)

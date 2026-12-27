@@ -480,7 +480,7 @@ def create_app(
         cancel_event: threading.Event,
     ) -> dict[str, Any]:
         """
-        Isolated read-only Coach call (lowest strength, no file edits, never writes to messages,
+        Isolated read-only Coach call (no file edits, never writes to messages,
         never advances agent cursors, never seen by Claude/Gemini/GPT).
         """
         pid = proj["id"]
@@ -508,7 +508,7 @@ def create_app(
             "",
             proj.get("model_prefs"),
             catalog_cache.get_catalog(),
-            is_persistent_chat=use_pool_coach, decision=decide(proj, agent, phase, ""),
+            is_persistent_chat=use_pool_coach, decision=decide(proj, agent, phase, proj.get("_coach_text", "")),
         )
 
         t0 = time.perf_counter()
@@ -1715,7 +1715,7 @@ def create_app(
             res = run_coach_call(
                 store=store,
                 execute_coach_turn=execute_coach_turn,
-                project=proj,
+                project={**proj, "_coach_text": msg["content"]},
                 phase="coach_explain",
                 prompt=prompt,
                 cancel_event=cancel_ev,

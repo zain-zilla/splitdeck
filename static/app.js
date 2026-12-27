@@ -1189,7 +1189,8 @@ async function streamNdjsonMp3(res, media, audio, signal, onAlignment) {
 
 function playbackNotice(anchor, reason, used, limit) {
   const monthly = /monthly .*limit/i.test(reason);
-  const key = "splitdeck.voice.warning." + new Date().toISOString().slice(0, 7);
+  const now = new Date();
+  const key = "splitdeck.voice.warning." + now.getFullYear() + "-" + now.getMonth();
   if (!reason && !(limit > 0 && used >= limit * .9 && !readStorage(key, ""))) return;
   if (!reason) writeStorage(key, "1");
   const notice = document.createElement("div");
@@ -1200,6 +1201,7 @@ function playbackNotice(anchor, reason, used, limit) {
     monthly ? "Free voice: monthly limit reached" :
     /no ElevenLabs/i.test(reason) ? "Free voice: paid voice not set up" :
     /credits|rate limit/i.test(reason) ? "Free voice: provider limit reached" :
+    /network|offline/i.test(reason) ? "Free voice: connection failed" :
     "Free voice: paid voice unavailable";
   if (monthly || !reason) {
     const change = document.createElement("button");
@@ -2933,11 +2935,11 @@ if (el("chkCoachAutoSpeak")) {
 }
 if (el("btnTestCoachBigBrother")) {
   el("btnTestCoachBigBrother").onclick = () =>
-    speakText(COACH_TEST_LINES.big_brother.text, { manual: true, speaker: "coach", style: "big_brother" });
+    speakText(COACH_TEST_LINES.big_brother.text, { manual: true, playButton: el("btnTestCoachBigBrother"), speaker: "coach", style: "big_brother" });
 }
 if (el("btnTestCoachDryCalm")) {
   el("btnTestCoachDryCalm").onclick = () =>
-    speakText(COACH_TEST_LINES.dry_calm.text, { manual: true, speaker: "coach", style: "dry_calm" });
+    speakText(COACH_TEST_LINES.dry_calm.text, { manual: true, playButton: el("btnTestCoachDryCalm"), speaker: "coach", style: "dry_calm" });
 }
 if (el("voiceVolume")) {
   el("voiceVolume").oninput = () => {

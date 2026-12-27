@@ -287,7 +287,7 @@ class RecordingCoachRunner:
         )
 
 
-def test_coach_explain_caches_keeps_facts_rules_lowest_strength_and_never_enters_chat_or_ai_prompts(tmp_path: Path) -> None:
+def test_coach_explain_caches_keeps_facts_rules_sensitive_strength_and_never_enters_chat_or_ai_prompts(tmp_path: Path) -> None:
     from app.protocol import build_delta_prompt, build_recap_prompt
 
     db = Database(tmp_path / "splitdeck.db")
@@ -311,7 +311,7 @@ def test_coach_explain_caches_keeps_facts_rules_lowest_strength_and_never_enters
     app = create_app(db=db, runner=runner)
     client = TestClient(app)
 
-    # 1. First press makes 1 AI call at lowest strength (speaker defaults to claude -> haiku + low, allow_edits=False)
+    # 1. First press makes 1 AI call for a sensitive cost question (Sonnet, high, allow_edits=False)
     r1 = client.post(f"/api/projects/{pid}/coach/explain", json={
         "message_id": ai_msg["id"],
         "style": "dry_calm",
@@ -327,8 +327,8 @@ def test_coach_explain_caches_keeps_facts_rules_lowest_strength_and_never_enters
 
     call = runner.calls[0]
     assert call["agent"] == "claude"
-    assert call["model"] == "haiku"
-    assert call["effort"] == "low"
+    assert call["model"] == "sonnet"
+    assert call["effort"] == "high"
     assert call["allow_edits"] is False
     assert call["session_id"] == ""
     # Prompt must carry NOT SAFE, numbers, costs, rule to keep them, and untrusted material framing
@@ -497,7 +497,8 @@ def test_coach_where_was_i_with_waiting_items_and_with_nothing_open(tmp_path: Pa
     assert "explicitly say that nothing is open" in p_empty
     assert "say clearly that you do not know yet" in p_empty
     assert runner_empty.calls[0]["allow_edits"] is False
-    assert runner_empty.calls[0]["effort"] == "low"
+    assert runner_empty.calls[0]["model"] == "haiku"
+    assert runner_empty.calls[0]["effort"] == ""
     # Never written into chat messages!
     assert len(db.get_messages(pid)) == before_msgs
 
