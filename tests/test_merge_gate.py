@@ -110,6 +110,7 @@ def test_tests_and_independent_check(repos, monkeypatch):
         assert c.run_tests(p,copy,s,choice,20)["passed"] == 1
         def answer(**kwargs):
             assert kwargs["allow_edits"] is False and s["head"] in kwargs["prompt"]
+            assert "def test_example()" in kwargs["prompt"].split("FILE AFTER THE MERGE: test_example.py")[1]
             return RunResult(True,"PASS "+s["head"],"stub")
         assert c.check(p,copy,s,choice,SimpleNamespace(run=answer))["ok"]
         assert not c.check(p,copy,s,choice,SimpleNamespace(run=lambda **kw: RunResult(True,"PASS old","stub")))["ok"]

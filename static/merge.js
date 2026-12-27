@@ -100,7 +100,12 @@
         for(const failed of s.tests.failed) line(failed);
         if (s.tests.detail) line(s.tests.detail);
       }
-      if(s.check) line(s.check.reviewer+" · "+s.check.detail);
+      if(s.check) {
+        const who={claude:"Claude",gemini:"Gemini",gpt:"Codex"}[s.check.reviewer];
+        line(who+(s.check.ok?" checked it: PASS":" did not give a PASS. Merge stays closed."));
+        if(s.check.hidden) line(s.check.hidden+" lines look like a key or a password. They were not sent. Please look at them yourself.");
+        line(s.check.detail);
+      }
       const files=document.createElement("details");
       files.append(Object.assign(document.createElement("summary"),{textContent:"Changed files"}),s.files.join("\n"));
       report.append(files);

@@ -163,3 +163,34 @@ def test_work_folder_of_another_user(repos):
         os.chown(path, 4711, 4711)
     with g.preview(p, choice) as (_, _, state):
         assert state["commits"] == 1
+
+
+def test_the_checker_gets_everything_in_the_message(repos, panel, monkeypatch):  # noqa: F811
+    """Found by Zilla on 27 Dec: the checker saw an empty folder and could never say PASS."""
+    from types import SimpleNamespace
+    from app.runners import RunResult
+    p, choice = repos
+    key = "sk_" + "a1b2c3d4" * 5
+    commit(Path(choice.work), f"KEY = '{key}'\nprint('hello')\n", "tool.py")
+    seen = {}
+
+    def answer(say):
+        def run(**kw):
+            seen.update(kw)
+            return RunResult(True, say(kw["prompt"].split("review the merge of commit ")[1][:40]), "claude-real")
+        return SimpleNamespace(run=run)
+    monkeypatch.undo()
+    monkeypatch.setattr(ok_window, "require_click", lambda *args: seen.update(card=args[2]))
+    for say, green in ((lambda h: f"All good.\n\n**PASS {h}**\n", True), (lambda h: f"PASS {h}\nBut a bug.\nNO PASS", False), (lambda h: "PASS", False)):
+        with g.preview(p, choice) as (_, copy, state):
+            g.prepare(copy, state)
+            state["tests"] = dict(passed=3, failures=0)
+            result = c.check(p, copy, state, choice, answer(say))
+        assert result["ok"] is green
+    assert "print('hello')" in seen["prompt"] and "3 passed, 0 failed" in seen["prompt"]
+    assert key not in seen["prompt"] and result["hidden"] == 2 and "not sent" in seen["card"]
+    monkeypatch.setattr(c, "LIMIT", 40)
+    with g.preview(p, choice) as (_, copy, state):
+        g.prepare(copy, state)
+        with pytest.raises(g.Stop, match="too big"):
+            c.check(p, copy, state, choice, None)

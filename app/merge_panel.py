@@ -141,6 +141,7 @@ class Panel:
                 if action in ("tests","check"):
                     lamps.pop(action, None)
                     prepare(copy, state)
+                    state.update(lamps)
                     if action == "tests":
                         answer = checks.run_tests(project, copy, state, choice)
                     else:
