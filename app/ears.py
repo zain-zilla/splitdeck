@@ -27,7 +27,8 @@ SPOKEN_NOTE = (
     "\n\nThe last question was spoken aloud and written down by a speech model, so a word or a number may be wrong. "
     "If it is unclear, ask one short question back. Repeat a number once when it matters. "
     "Your answer is read aloud: one to three short sentences in plain words. No lists, no headings, no code, no links. "
-    "If more is needed, say so in one sentence."
+    "If more is needed, say so in one sentence. "
+    "If Zilla wants you to make a page, a game, a drawing or code, say in one sentence that you can do it when he types it in the chat."
 )
 
 

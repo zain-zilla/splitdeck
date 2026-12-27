@@ -1,9 +1,8 @@
-// The pixels behind the host in live mode. They show who is talking:
+// The dots behind the host in live mode, like the dots of a printed comic. They show who is talking:
 // my voice flows in, thinking goes round, the answer goes out in the colour of the AI.
-// One canvas dot is one big square on the screen, so this costs almost nothing.
 const livePixels = (() => {
   "use strict";
-  const CELL = 13, FRAME = 45;
+  const CELL = 11, FRAME = 40, BANDS = 6;
   const canvas = document.createElement("canvas");
   canvas.id = "livePixels";
   canvas.setAttribute("aria-hidden", "true");
@@ -11,26 +10,30 @@ const livePixels = (() => {
   const on = () => readStorage("splitdeck.live.pixels", "on") !== "off";
   const quiet = () => calmPref || matchMedia("(prefers-reduced-motion: reduce)").matches;
   const rgb = hex => [1, 3, 5].map(i => parseInt(hex.slice(i, i + 2), 16));
-  let read = null, timer = 0, picture = null, cells = [], size = "", drawn = "";
+  const far = () => document.body.classList.contains("comic-theme-punk") ? [146, 62, 255] : [58, 110, 235];
+  let read = null, timer = 0, cells = [], middle = null, size = "", drawn = "";
   let color = [160, 160, 160], loud = 0, mix = { idle: 1, in: 0, round: 0, out: 0 }, clock = 0, last = 0;
 
-  // Where is every square, seen from the middle of the host?
+  // Where is every dot, seen from the middle of the host?
   function measure() {
     const all = canvas.parentElement.getBoundingClientRect(), host = document.getElementById("liveHost").getBoundingClientRect();
     const key = [all.width, all.height, host.top, host.height].map(Math.round).join();
     if (key === size || !all.width || !host.height) return;
     size = key;
-    canvas.width = Math.ceil(all.width / CELL);
-    canvas.height = Math.ceil(all.height / CELL);
-    picture = ctx.createImageData(canvas.width, canvas.height);
-    const mx = canvas.width / 2 - .5, my = (host.top - all.top + host.height * .56) / CELL - .5, reach = host.height / CELL;
+    const sharp = Math.min(2, devicePixelRatio || 1);
+    canvas.width = Math.round(all.width * sharp);
+    canvas.height = Math.round(all.height * sharp);
+    ctx.setTransform(sharp, 0, 0, sharp, 0, 0);
+    const mx = all.width / 2, my = host.top - all.top + host.height * .5, reach = host.height;
+    middle = { x: mx, y: my, reach, width: all.width, height: all.height };
     cells = [];
-    for (let y = 0; y < canvas.height; y++) for (let x = 0; x < canvas.width; x++) {
-      const dx = x - mx, dy = y - my, r = Math.hypot(dx, dy);
-      const fade = Math.max(0, 1 - Math.max(0, r - reach * .3) / (reach * (dy > 0 ? .62 : 1.05)));
-      if (fade <= 0) continue;
-      const dice = Math.abs(Math.sin(x * 127.1 + y * 311.7) * 43758.5453) % 1;
-      cells.push([(y * canvas.width + x) * 4, r, Math.atan2(dy, dx), fade * fade, dice]);
+    // Every second row is moved by half a step, as in print.
+    for (let row = 0, y = CELL / 2, end = host.bottom - all.top - 6; y < end; row++, y += CELL * .866) for (let x = row % 2 ? CELL : CELL / 2; x < all.width; x += CELL) {
+      const dx = x - mx, dy = y - my, r = Math.hypot(dx, dy) / reach;
+      const fade = Math.max(0, 1 - Math.max(0, r - .22) / (dy > 0 ? .5 : .78));
+      if (fade <= .02) continue;
+      const dice = Math.abs(Math.sin(x * 12.71 + y * 31.17) * 43758.5453) % 1;
+      cells.push([x, y, r, Math.atan2(dy, dx), fade, dice, Math.min(BANDS - 1, Math.floor(r / .95 * BANDS))]);
     }
   }
 
@@ -41,30 +44,41 @@ const livePixels = (() => {
     const want = { recording: "in", hearing: "round", asking: "round", speaking: "out" }[phase] || "idle";
     if (still && drawn === phase + ink + size) return;
     measure();
-    if (!picture) return;
+    if (!middle) return;
     drawn = phase + ink + size;
-    const soft = still ? 1 : 1 - Math.exp(-step * 7);
+    const soft = still ? 1 : 1 - Math.exp(-step * 6);
     for (const key in mix) mix[key] += ((key === want ? 1 : 0) - mix[key]) * soft;
     const target = rgb(ink);
     color = color.map((c, i) => c + (target[i] - c) * soft);
-    loud += (level - loud) * (still ? 1 : level > loud ? .65 : .18);
+    loud += (level - loud) * (still ? 1 : level > loud ? .55 : .14);
     clock += still ? 0 : step;
-    const power = still ? .5 : loud, t = still ? 1 : clock, data = picture.data;
-    data.fill(0);
-    for (const [at, r, angle, fade, dice] of cells) {
-      const twinkle = dice > .8 ? .5 + .5 * Math.sin(t * (.7 + dice) + dice * 99) : 0;
-      const wave = Math.max(0, Math.sin(r * .52 + (mix.in > mix.out ? 1 : -1) * t * 7.5 + dice * .9));
-      const talk = wave * wave * (.14 + power * 1.35) * (.35 + dice * .65);
-      const spin = Math.max(0, Math.sin(angle * 3 + r * .3 - t * 3.4)) ** 3 * (.3 + dice * .5);
-      const v = fade * (mix.idle * twinkle * .5 + (mix.in + mix.out) * talk + mix.round * spin * .8);
-      if (v < .03) continue;
-      const white = v > .62 ? (v - .62) * 1.3 : 0;
-      data[at] = color[0] + (255 - color[0]) * white;
-      data[at + 1] = color[1] + (255 - color[1]) * white;
-      data[at + 2] = color[2] + (255 - color[2]) * white;
-      data[at + 3] = Math.min(1, Math.round(v * 6) / 6 * .92) * 255;      // steps, so it looks like pixels and not like fog
+    const power = still ? .5 : loud, t = still ? 1 : clock, end = far();
+    ctx.clearRect(0, 0, middle.width, middle.height);
+
+    const { x: mx, y: my, reach } = middle, busy = mix.in + mix.out + mix.round * .6;
+    const glow = ctx.createRadialGradient(mx, my, reach * .08, mx, my, reach * (.62 + power * .14));
+    glow.addColorStop(0, "rgba(" + color.map(Math.round) + "," + (.16 + busy * (.1 + power * .3)).toFixed(3) + ")");
+    glow.addColorStop(.55, "rgba(" + color.map((c, i) => Math.round((c + end[i]) / 2)) + "," + (.05 + busy * (.04 + power * .12)).toFixed(3) + ")");
+    glow.addColorStop(1, "rgba(" + end + ",0)");
+    ctx.fillStyle = glow;
+    ctx.fillRect(0, 0, middle.width, middle.height);
+
+    const paths = Array.from({ length: BANDS }, () => new Path2D());
+    for (const [x, y, r, angle, fade, dice, band] of cells) {
+      const breath = (.5 + .5 * Math.sin(r * 9 - t * .9 + Math.sin(angle * 2 + t * .3) * 1.4)) ** 2 * .34;
+      const wave = (.5 + .5 * Math.sin(r * 25 + (mix.in > mix.out ? 1 : -1) * t * 6.5 + Math.sin(angle * 3) * .35)) ** 3;
+      const spin = (.5 + .5 * Math.sin(angle * 2 + r * 8 - t * 3)) ** 4 * .6;
+      const v = fade * (mix.idle * breath + (mix.in + mix.out) * wave * (.2 + power * 1.1) + mix.round * spin) * (.86 + dice * .14);
+      const radius = Math.min(CELL * .47, Math.sqrt(v) * CELL * .5);
+      if (radius < .7) continue;
+      paths[band].moveTo(x + radius, y);
+      paths[band].arc(x, y, radius, 0, 6.3);
     }
-    ctx.putImageData(picture, 0, 0);
+    paths.forEach((path, i) => {
+      const k = i / (BANDS - 1);
+      ctx.fillStyle = "rgba(" + color.map((c, n) => Math.round(c + (end[n] - c) * k ** .8)) + "," + (.82 - k * .3) + ")";
+      ctx.fill(path);
+    });
   }
 
   function start(parent, reader) {
@@ -82,5 +96,5 @@ const livePixels = (() => {
     clearInterval(timer);
     timer = 0;
   }
-  return { start, stop, on, running: () => Boolean(timer), mix: () => ({ ...mix }) };
+  return { start, stop, on, running: () => Boolean(timer), mix: () => ({ ...mix }), loud: () => loud };
 })();

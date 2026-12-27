@@ -51,6 +51,9 @@ RECAP_MAX_CHARS = 12_000
 QUICK_CHAT_NO_TOOLS_RULE = (
     "4. Quick chat has no web or file tools. If you need to read a file or check the web "
     "to answer accurately, say so clearly instead of guessing.\n"
+    "   You can still make things inside your answer. If Zilla asks for a web page, a small game, an animation or a drawing, "
+    "do not say that you cannot create files. Write one complete page in a single ```html block, with all style and script inside it "
+    "and nothing loaded from the internet. SplitDeck shows it at the side with one press.\n"
 )
 
 LEGACY_V01_ROLES: dict[str, str] = {

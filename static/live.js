@@ -100,12 +100,13 @@ const liveMode = (() => {
 
   // The bar moves when I speak. No sound at all for a second: say it while I still hold.
   function watch(mine) {
-    if (mine !== turn || phase !== "recording") { mic = 0; $("liveLevel").firstChild.style.width = "0"; return; }
+    if (mine !== turn || phase !== "recording") { mic = 0; root.style.setProperty("--voice", "0"); $("liveLevel").firstChild.style.width = "0"; return; }
     const data = new Uint8Array(meter.fftSize);
     meter.getByteTimeDomainData(data);
     const peak = Math.max(...data.map(v => Math.abs(v - 128))) / 128;
     loudest = Math.max(loudest, peak);
     mic = Math.min(1, Math.sqrt(peak) * 1.25);
+    root.style.setProperty("--voice", mic.toFixed(2));
     $("liveLevel").firstChild.style.width = Math.min(100, Math.round(Math.sqrt(peak) * 130)) + "%";
     if (performance.now() - startedAt > 1500) line(loudest < .008 ? PROBLEMS.silent : "");
     setTimeout(watch, 60, mine);

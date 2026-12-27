@@ -180,3 +180,12 @@ def test_ordinary_code_is_not_private(tmp_path):
     for name in ("keys.py", "keys.txt", "api_keys.json", "my-password.md", "env.js"):
         with pytest.raises(ValueError):
             read_project_file(tmp_path, name)
+
+
+def test_the_ais_know_that_they_can_make_a_page():
+    from app.chat_sessions import QUICK_CHAT_SYSTEM_PROMPT
+    from app.ears import SPOKEN_NOTE
+    from app.protocol import QUICK_CHAT_NO_TOOLS_RULE
+    for text in (QUICK_CHAT_SYSTEM_PROMPT, QUICK_CHAT_NO_TOOLS_RULE):
+        assert "```html" in text and "at the side" in text
+    assert "types it in the chat" in SPOKEN_NOTE
