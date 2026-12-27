@@ -622,6 +622,8 @@ function syncActiveRoundBanner(activeRound) {
         const changed = state.messages.some((m,i) => m.job_title !== currentState.messages[i]?.job_title) ||
           state.messages.length > currentState.messages.length ||
           state.project.stage !== currentState.project.stage;
+        currentState.job_cards = state.job_cards;
+        window.SplitDeckPass?.sync(state);
         const wasActive = currentState.jobs?.length;
         if (changed && !hasRequests()) {
           const last = currentState.messages.at(-1)?.id || 0;
@@ -724,6 +726,8 @@ function usageHintFor(text, target, providers, now) {
   const route = text.match(routePrefix);
   if (route) target = route[1].toLowerCase();
   const question = text.replace(routePrefix, "").trim();
+  const relay = window.SplitDeckRelay?.hint(target, providers, now);
+  if (relay) return relay;
   if (!question || !providers || target === "note") return null;
   const limits = {};
   for (const agent of ["gpt", "claude", "gemini"]) {
@@ -762,6 +766,7 @@ function updateUsageHint() {
   if (line.dataset.key !== key) writeStorage(key, String(now));
   line.dataset.key = key;
   line.textContent = hint.text;
+  if (hint.relay) window.SplitDeckRelay.button(line, hint.relay);
   if (hint.alternative) {
     const button = document.createElement("button");
     button.type = "button";
@@ -778,6 +783,7 @@ function updateUsageHint() {
 
 function renderUsagePanel(data) {
   lastUsageData = data;
+  window.SplitDeckRelay?.refresh();
   updateUsageHint();
   const panel = el("usagePanel");
   const vials = el("energyVials");
@@ -1927,6 +1933,7 @@ function createMessageElement(m) {
   if (m.files?.length) article.appendChild(shareFiles.shown(m));
   addStronger(article, m);
   window.SplitDeckSide?.attach(article, m);
+  window.SplitDeckPass?.attach(article, m);
 
   if (m.kind === "error") {
     const errMatch = String(m.content || "").match(/^(CLAUDE|GEMINI|GPT)\s+did not answer/i);
@@ -2357,6 +2364,7 @@ function renderInlineCards(missing_cards, approvals) {
     btnOk.type = "button";
     btnOk.className = "good";
     btnOk.textContent = "Approve";
+    btnOk.title = "Asks for your yes in the OK box";
     btnOk.onclick = () => decideApproval(a.id, "approved");
 
     const btnNo = document.createElement("button");
@@ -2393,6 +2401,8 @@ function renderState(opts = {}) {
   const follow = opts.newest || nearBottom(feed);
   const { project, messages, missing_cards, approvals, stats, active_round } = currentState;
   window.SplitDeckSide?.sync(currentState);
+  window.SplitDeckPass?.sync(currentState);
+  window.SplitDeckRelay?.refresh();
   hostFace.update(currentState);
 
   el("projTitle").textContent = project.name;
@@ -2492,7 +2502,7 @@ async function saveRoles() {
 
 function decideApproval(approvalId, decision) {
   return runRound(`approve/${approvalId}?decision=${decision}`,
-    decision === "approved" ? "Building → 2-of-2 checking..." : "Rejecting...");
+    decision === "approved" ? "Press yes in the OK box. Then the build starts." : "Rejecting...");
 }
 
 function triggerPlan() {

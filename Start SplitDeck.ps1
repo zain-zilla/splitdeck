@@ -216,6 +216,16 @@ if (-not (Test-Path $PythonExe)) {
     exit 1
 }
 
+if (-not (Test-PortOpen -TargetPort 8770)) {
+    # pythonw has no black window, and the OK box itself stays visible.
+    $BoxExe = Join-Path $RootDir ".venv\Scripts\pythonw.exe"
+    if (Test-Path $BoxExe) {
+        Start-Process -FilePath $BoxExe -ArgumentList @("-m", "okbox.ok_box") -WorkingDirectory $RootDir
+    } else {
+        Start-Process -FilePath $PythonExe -ArgumentList @("-m", "okbox.ok_box") -WorkingDirectory $RootDir -WindowStyle Minimized
+    }
+}
+
 $ExpectedCodeVersion = Get-ExpectedCodeVersion
 
 if (Test-PortOpen -TargetPort $Port) {

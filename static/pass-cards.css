@@ -1,0 +1,84 @@
+.pass-slot {
+  display:flex;
+  align-items:center;
+  flex-wrap:wrap;
+  gap:6px;
+  min-width:0;
+  max-width:100%;
+  margin-block:6px 0;
+  font: 16px/1.35 var(--font-body);
+  cursor:default;
+}
+#layout .pass-slot :is(input,textarea,select,button,span) {
+  font: 16px/1.3 var(--font-body) !important;
+  font-style:normal !important;
+  min-width:0;
+  max-width:100%;
+  overflow-wrap:anywhere;
+  white-space:normal;
+}
+#layout .pass-slot :is(button,select,input,textarea) {
+  min-height:44px;
+  border-radius:11px;
+  border:1px solid #66847e;
+  padding:6px 10px;
+  color:#f6f3eb;
+  background:#101b1d;
+}
+#layout .pass-slot button { cursor:pointer; font-weight:700 !important; }
+#layout .pass-slot button:hover { border-color:var(--comic-hot); }
+#layout .pass-slot button:disabled { opacity:.65; }
+#layout .pass-slot :is(button,textarea,input,select):focus-visible { outline:2px solid var(--comic-hot); }
+.pass-slot:has(.pass-card) { flex:1 0 100%; width:100%; }
+.pass-card {
+  display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); width:100%; min-width:0;
+  gap:7px; padding:10px; border-radius:16px;
+  background:#142426; color:#f6f3eb;
+  border:1px solid #52726f; border-left:5px solid var(--receiver);
+  container-type:inline-size;
+}
+#layout .pass-card :is(input,textarea) { width:100%; grid-column:1/-1; }
+#layout .pass-card button:nth-of-type(3) { grid-column:1/-1; }
+.pass-slot:has(.pass-card) { margin-top:12px; }
+#layout .pass-card textarea { resize:vertical; white-space:pre-wrap; min-height:82px; }
+#layout .pass-card select:first-child { color:var(--receiver); }
+#layout .pass-card button:first-of-type { background:var(--comic-hot); color:var(--comic-hot-ink); }
+#layout .pass-card :is(input,select,button) { padding-inline:6px; }
+#layout .pass-card [role=alert] { grid-column:1/-1; }
+#layout .pass-slot [role=alert] { color:#ffbd9f; background:#301c1c; padding:4px; }
+#layout .pass-card[data-unsaved]::after { content:"Check the draft before sending."; grid-column:1/-1; }
+body.comic-theme-punk #layout .pass-slot :is(button,input,textarea,select,.pass-card) {
+  border-radius:5px; background-color:#1c1329; border-color:#86639b;
+}
+body.comic-theme-punk #layout .pass-card { border-left-color:var(--receiver); }
+body.comic-theme-punk #layout .pass-card button:first-of-type { background:var(--comic-hot); }
+.comic-bubble-actions .pass-slot { margin-top:0; }
+#comicGrid:has(.pass-card) [data-seat="host"] { position:relative; min-height:210px; }
+#comicGrid:has(.pass-card) .comic-bubble { min-width:0; }
+#comicGrid .comic-bubble:has(.pass-card) { max-width:680px; }
+#comicGrid .comic-bubble:has(.pass-slot:not(:empty)) .comic-bubble-actions { flex-wrap:wrap; }
+#comicGrid .comic-bubble:has(.web-sources) .comic-bubble-actions:has(.pass-slot:not(:empty)) { grid-column:1/-1; }
+.pass-extra { max-height:36dvh; overflow:auto; width:min(100%,640px); margin-inline:auto; flex:none; }
+body:is(.live-mode,.code-room-mode) .pass-extra { display:none; }
+@container (max-width:225px) {
+  #layout .pass-card :is(select,button) { grid-column:1/-1; }
+}
+#layout .pass-card input { font-weight:700 !important; }
+#layout .pass-queue { padding:4px 8px; margin:0; background:#1c2827; color:#f6f3eb; }
+#layout .pass-queue span { flex:1; white-space:nowrap; text-overflow:ellipsis; overflow:hidden; }
+@media (max-width:520px) {
+  #comicGrid .comic-panel:has(.pass-card) .comic-panel-body { flex-wrap:wrap; gap:4px; align-content:flex-start; }
+  #comicGrid .comic-panel:has(.pass-card) .comic-bubble { flex-basis:100%; }
+  #comicGrid .comic-panel:has(.pass-card) .comic-avatar-wrap { position:absolute; z-index:3; top:12px; left:10px; pointer-events:none; }
+  #comicGrid .comic-panel:has(.pass-card) .comic-orb-img { width:76px; height:76px; }
+  #comicGrid .comic-panel:has(.pass-card) .comic-paper path:not(:nth-child(2)) { display:none; }
+  #comicGrid .comic-panel:has(.pass-card) .comic-say { margin-left:84px; min-height:78px; }
+}
+@media (max-width:520px) and (min-height:760px) {
+  body.view-list #layout:has(#messagesList .pass-card) .host-bar {
+    max-width:48%; gap:4px; bottom:20px;
+  }
+}
+body #layout .pass-slot button.pass-all { flex:1 0 100%; background:var(--comic-hot) !important; color:var(--comic-hot-ink); }
+.pass-slot:empty { display:none; }
+#layout .pass-arrow { order:5; min-width:44px; min-height:44px; padding:0; margin-left:4px; font:700 20px/1 var(--font-body) !important; }

@@ -1022,6 +1022,7 @@
       }
 
       if (ai && !panel.streaming) window.SplitDeckSide?.attach(actions, {id:panel.messageId, sender:panel.seat, content:panel.fullText});
+      if (ai && !panel.streaming) window.SplitDeckPass?.attach(actions, {id:panel.messageId, sender:panel.seat, kind:panel.kind}, head);
       if (ai && panel.autoInfo) ctx.addStronger?.(actions, { sender: panel.seat, auto_info: panel.autoInfo });
       if (panel.retryQuestion) {
         const retry = document.createElement("button");
@@ -2091,6 +2092,7 @@
       openCoachWhereWasI,
       closeReader,
       turnPage,
+      keepPage() { state.pinnedToLatest = false; },
       showTarget,
       showCover,
       setMoreOpen,

@@ -30,6 +30,9 @@ from app.jobs import Jobs, current_job, short_title, submit
 from app.coach import build_coach_explain_prompt, build_where_was_i_prompt, run_coach_call
 from app.code_room import inject_code_token_meta, register_code_room_routes
 from app.auto_web import AUTO_WEB_NOTE, NO_WEB_ANSWER, NO_WEB_NOTE, hold_back, search_first, search_question, wanted_search
+from app.handover import register_relay
+from app.pass_jobs import Dispatch
+from app.pass_cards import JobCards, NOTE as JOB_NOTE, visible_stream
 from app.side_view import SideView, snapshot
 from app.ears import SPOKEN_NOTE, Ears, register_live_routes
 from app.shared_files import MAX_FILES, SharedFiles, files_note, media, register_share_routes
@@ -364,7 +367,11 @@ def create_app(
             raise HTTPException(status_code=404, detail="Project not found")
         return proj
 
+    from app import merge_panel, ok_window
+    merge_panel.register(app, store, require_project, agent_runner)
+    ok_window.register(app)
     side = SideView(app, store, require_project)
+    cards = JobCards(store)
     PLACEHOLDER_MODELS = {"", "gemini-default", "gpt-default", "codex-default"}
 
     def _effective_model_and_strength(
@@ -700,7 +707,7 @@ def create_app(
             }
 
         formatted = f"{content_prefix}{_format_reply_text(res.text, is_fake)}"
-        formatted = preserve_warning(formatted, require_warning, warnings)
+        formatted = preserve_warning(formatted.partition("[[JOB]]")[0].rstrip(), require_warning, warnings)
         msg = store.add_message(
             pid,
             agent,
@@ -835,6 +842,7 @@ def create_app(
         if not web and not use_tools:
             on_delta = hold_back(on_delta)
         context = "" if files else research["prompt"] if research else excerpt if use_tools else follow_up(all_msgs, web)
+        plain_chat = not (web or use_tools or context or files or excerpt or research)
         can_use_pool = (
             not use_tools and not web and not context
             and persistent_pool is not None
@@ -894,6 +902,8 @@ def create_app(
                     )
                 char_box["delta"] = d_c
                 char_box["full"] = f_c
+                if plain_chat:
+                    p = JOB_NOTE + p
                 p += files_note(files)
                 if on_search:
                     p += AUTO_WEB_NOTE
@@ -937,7 +947,7 @@ def create_app(
                 work_dir=proj["folder"],
                 extra_dirs=proj["extra_folders"],
                 project_folder=proj["folder"],
-                on_delta=on_delta,
+                on_delta=visible_stream(on_delta),
                 cancel_event=cancel_event,
                 fallback_fn=None if media(files) else _fallback_one_shot,
                 **({"files": media(files)} if media(files) else {}),
@@ -1002,10 +1012,7 @@ def create_app(
             if on_search and (asked := wanted_search(cres.text)):
                 return search(search_question(asked, hint_text, all_msgs))
             formatted = NO_WEB_ANSWER if wanted_search(cres.text) else strip_missing_prefix(_format_reply_text(cres.text, cres.is_fake))
-            msg = store.add_message(
-                pid,
-                agent,
-                formatted,
+            msg = cards.answer(hint_text, plain_chat, pid, agent, formatted,
                 kind="chat",
                 auto_info=info,
                 used_auto=_used_auto(proj, agent, hint_text),
@@ -1103,6 +1110,8 @@ def create_app(
             delta_chars = len(prompt)
             full_chars = max(full_chars, delta_chars)
 
+        if plain_chat:
+            prompt = JOB_NOTE + prompt
         if on_search:
             prompt += AUTO_WEB_NOTE
         if proj.get("_spoken"):
@@ -1181,10 +1190,7 @@ def create_app(
         if research:
             from app.web import URL
             formatted = URL.sub("", formatted) + research["references"]
-        msg = store.add_message(
-            pid,
-            agent,
-            formatted,
+        msg = cards.answer(hint_text, plain_chat, pid, agent, formatted,
             kind="web" if web else "chat",
             auto_info=info,
             used_auto=_used_auto(proj, agent, hint_text),
@@ -1569,7 +1575,7 @@ def create_app(
         claude_limits = parse_claude_rate_limit_event(claude_saved)
         gemini_limits = quota_provider.get_gemini_limits()
         gpt_limits = quota_provider.get_gpt_limits()
-        usage_snapshot.update(gemini=gemini_limits, gpt=gpt_limits)
+        usage_snapshot.update(claude=claude_limits, gemini=gemini_limits, gpt=gpt_limits)
         blocked_until.update(gemini=exhausted_until(gemini_limits), gpt=exhausted_until(gpt_limits))
 
         return {
@@ -1690,7 +1696,8 @@ def create_app(
         require_project(project_id)
         if agent == "all":
             agent = None
-        stopped = jobs.stop(project_id, agent, job_id)
+        withdrawn = dispatch.stop_waiting(project_id, agent)
+        stopped = jobs.stop(project_id, agent, job_id) or withdrawn
         return {"ok": True, "stopped": stopped}
 
     @app.post("/api/projects/{project_id}/coach/stop")
@@ -1950,6 +1957,7 @@ def create_app(
         return {
             "project": public_project(proj),
             "side_changes": side.entries(project_id),
+            "job_cards": cards.list(project_id),
             "messages": list(public_history(project_id)),
             "missing_cards": store.list_missing_cards(project_id),
             "approvals": store.list_approvals(project_id),
@@ -2029,6 +2037,8 @@ def create_app(
             if ap["status"] != "pending":
                 return {"already_decided": True}
 
+            if decision == "approved":
+                ok_window.confirm_plan(proj, ap)
             store.decide_approval(approval_id, decision)
             if decision == "rejected":
                 store.add_message(project_id, "zilla", f"Rejected approval #{approval_id} ({ap['kind']}).", kind="decision")
@@ -2626,6 +2636,8 @@ def create_app(
         )
         return {"allowed": False, "blocked_secret": False, "approval": ap}
 
+    dispatch = Dispatch(app, cards, jobs, _invoke_runner, catalog_cache, persistent_pool)
+    register_relay(app, dispatch, side, usage_snapshot)
     register_live_routes(app, ears, code_room_token)
     register_share_routes(app, shared, require_project, code_room_token)
     register_code_room_routes(

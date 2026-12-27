@@ -1,0 +1,56 @@
+#okBadge, .yesButton, .yesPanel button, .yesPanel input, .yesPanel textarea, .yesPanel select {
+  min-height:44px; font:600 16px/1.25 var(--font-body); text-transform:none; letter-spacing:0;
+  padding:8px 12px; color:#f6f4ff; background:#2d2945; border:1px solid #897eac; border-radius:12px;
+}
+#okBadge { flex:none; max-width:105px; padding:3px 8px; line-height:1.1; white-space:normal; }
+#okBadge.waiting,.yesPanel button.primary {color:#18132e; background:#c3adff}
+.comic-theme-punk #okBadge.waiting,.comic-theme-punk .yesPanel button.primary {background:#ffabc9}
+.yesPanel { width:min(670px,94vw); max-height:88dvh; padding:clamp(16px,3vw,28px); box-sizing:border-box;
+  color:#f8f5ff; background:#1c192b; border:1px solid #9182b6; border-radius:21px;
+  font:400 17px/1.45 var(--font-body); overflow-wrap:anywhere; color-scheme:dark }
+.yesPanel::backdrop { background:#09071ab8 }
+.yesPanel h2 { font:700 24px/1.25 var(--font-body); margin:0 }
+.yesPanel h3 { font:700 20px/1.3 var(--font-body); margin:18px 0 5px }
+.yesRow {display:flex; align-items:center; flex-wrap:wrap; gap:8px}
+.yesPanel .yesRow:first-child {justify-content:space-between}
+.yesPanel p {margin:10px 0}
+.yesPanel :is(input,textarea,select) {width:100%;box-sizing:border-box; margin:4px 0 10px; background:#131020; font-weight:400}
+.yesPanel button:disabled {opacity:.62;cursor:default}
+.yesPanel button:enabled:hover,.yesButton:hover,#okBadge:hover {border-color:#f6f1e6}
+.yesPanel label {display:block; margin-top:6px}
+.yesPanel section {border-top:1px solid #584c70; margin-top:16px}
+
+#mergePanel .choices { display:grid; gap:10px; grid-template-columns:repeat(auto-fit,minmax(146px,1fr)) }
+#mergePanel summary {cursor:pointer; min-height:44px; display:list-item; padding-top:8px}
+#mergePanel #report {white-space:pre-wrap}
+#mergePanel #merged {margin:12px 0 18px}
+#mergePanel [hidden] {display:none}
+#lamps {margin:10px 0 18px; column-gap:18px}
+#lamps span::before {content:"○"; font-weight:700; margin-right:6px; color:#c1bcd0}
+#lamps span.green::before {content:"✓"; color:#67f8bd}
+#sideView header:has(#okBadge) {flex-wrap:wrap}
+#livePanel #okBadge {max-width:96px}
+
+body dialog.yesPanel :is(label,input,select,textarea,summary,p,span,button) {
+  font: 500 16px/1.35 var(--font-body); text-transform:none; letter-spacing:0;
+}
+body dialog.yesPanel label {color:#dcd4ee}
+body dialog.yesPanel button {font-weight:650}
+body.view-comic #okBadge, body.view-list #okBadge {font:650 16px/1.12 var(--font-body)}
+@media (max-width:640px) {
+  body.view-comic .deck-header:has(#okBadge.waiting) {flex-wrap:wrap; row-gap:3px}
+  body.view-comic .deck-header:has(#okBadge.waiting) .header-left {flex:1 0 100%}
+  body.view-comic .deck-header:has(#okBadge.waiting) .header-actions {margin-inline:auto}
+  body.view-comic .header-left #okBadge {margin-left:auto}
+}
+@media (max-width:520px) {
+  body.view-comic .header-left {gap:4px}
+  body.view-comic #gptModeBadge {white-space:normal;max-width:62px;text-align:center}
+  body.view-list #okBadge {padding:1px 3px; max-width:79px}
+}
+.yesProblem { color:#ffd0ad }
+.yesPanel section h3 + textarea { margin-top:8px }
+/* The mark shows up with the first question and leaves with the last one. */
+#okBadge:not(.waiting) {display:none}
+#projectList { margin-top:12px }
+@media (max-width:960px) { body #okBadge span {display:none} body #okBadge {white-space:nowrap} }

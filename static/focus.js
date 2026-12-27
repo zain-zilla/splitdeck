@@ -305,6 +305,7 @@
           }
           ctx.addStronger?.(bodyEl, cur.message);
           window.SplitDeckSide?.attach(bodyEl, cur.message);
+          window.SplitDeckPass?.attach(bodyEl, cur.message);
         }
       }
 

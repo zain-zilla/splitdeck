@@ -56,13 +56,15 @@ class Jobs:
         self.lock = Lock()
         self.active = {}
 
-    def acquire(self, project, action, agents, title="", cancel=None):
+    def acquire(self, project, action, agents, title="", cancel=None, handover_from=None):
         agents = list(dict.fromkeys(a for a in agents if a in VALID_AGENTS))
-        folder = Path(project["folder"]).resolve() if action in {"approve", "fix"} else None
+        folder = Path(project["folder"]).resolve() if handover_from or action in {"approve", "fix"} else None
         job = Job(project["id"], action, agents, short_title(title or project["brief"]) or action,
                   folder, cancel=cancel or Event())
         with self.lock:
             for other in self.active.values():
+                if handover_from in other.agents:
+                    self.conflict(handover_from, other)
                 for agent in agents:
                     if agent in other.agents:
                         self.conflict(agent, other)
