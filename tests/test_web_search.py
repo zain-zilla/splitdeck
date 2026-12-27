@@ -419,6 +419,28 @@ def test_research_discovers_related_text_without_file_name(tmp_path):
     assert not research_files(tmp_path, "Compare missing.txt with loudness standards")
 
 
+def test_file_request_is_separate_from_answers_and_recap(tmp_path):
+    from app.web import web_summary
+    (tmp_path / "mix.md").write_text("Harmless notes")
+    db = Database(tmp_path / "requests.db")
+    pid = db.create_project("Demo", str(tmp_path), [], "")["id"]
+    client = TestClient(create_app(db=db))
+    for kind in ("chat", "web"):
+        text = "The price is $20.\nNEED FILE: mix.md"
+        if kind == "web":
+            text += "\nFiles: budget.md\nhttps://example.org"
+        msg = db.add_message(pid, "claude", text, kind=kind)
+        assert "NEED FILE" not in msg["content"]
+        assert db.get_message_by_id(pid, msg["id"])["content"] == msg["content"]
+        if kind == "web":
+            assert "mix.md" not in web_summary([msg])
+        answer = client.get(f"/api/projects/{pid}").json()["messages"][-1]
+        assert answer["requested_file"] == "mix.md"
+        assert "mix.md" not in answer["content"] and "The price is $20." in answer["content"]
+        if kind == "web":
+            assert answer["file_label"] == "Files: budget.md"
+
+
 def test_readme_fallback_only_for_files_without_web(tmp_path):
     from app.chat_files import research_files
     (tmp_path / "README.md").write_text("Audio utility")

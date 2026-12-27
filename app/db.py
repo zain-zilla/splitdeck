@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import re
 import shutil
 import sqlite3
 from contextlib import contextmanager
@@ -24,6 +25,18 @@ DEFAULT_DB_PATH = Path(__file__).resolve().parent.parent / "splitdeck.db"
 
 def utc_now() -> str:
     return datetime.now(timezone.utc).isoformat(timespec="seconds")
+
+
+def _message(row):
+    """Separate the file request before display, summary, or speech, including saved turns."""
+    msg = dict(row)
+    if msg["kind"] in ("chat", "web") and msg["sender"] in VALID_AGENTS:
+        marker = re.compile(r"(?m)^[ \t]*NEED FILE:[ \t]*([^\r\n]+)(?:\r?\n|$)")
+        request = marker.search(msg["content"])
+        if request:
+            msg["_file_request"] = request[1].strip()
+            msg["content"] = marker.sub("", msg["content"]).strip()
+    return msg
 
 
 class Database:
@@ -458,7 +471,7 @@ class Database:
             )
             mid = int(cur.lastrowid)
             row = conn.execute("SELECT * FROM messages WHERE id = ?", (mid,)).fetchone()
-        return dict(row)
+        return _message(row)
 
     def update_web_recap(self, project_id: int, message_id: int, content: str) -> None:
         with self.connect() as conn:
@@ -473,7 +486,7 @@ class Database:
                 "SELECT * FROM messages WHERE project_id = ? AND id > ? ORDER BY id ASC",
                 (project_id, after_id),
             ).fetchall()
-        return [dict(r) for r in rows]
+        return [_message(r) for r in rows]
 
     def get_agent_state(self, project_id: int, agent: str) -> dict[str, Any]:
         with self.connect() as conn:
@@ -838,7 +851,7 @@ class Database:
                 "SELECT * FROM messages WHERE project_id = ? AND id = ?",
                 (project_id, message_id),
             ).fetchone()
-        return dict(row) if row else None
+        return _message(row) if row else None
 
     def get_coach_note(
         self,

@@ -14,3 +14,19 @@
 1. Hide the List header Settings button below 1000px
 2. Exercise Look and Reading through Settings and verify live switches
 3. Use a safe README fallback for Files without Web
+4. Separate file requests from answer text, summaries and speech
+
+## Tests
+Full pytest run completed in 154.95 seconds with 213 passed, 7 failed and 1 warning. Both new regression tests passed. Node syntax checks passed for all five edited browser scripts.
+
+## Next
+Claude to rerun the following tests outside this sandbox. Also verify the Reading and Read Along interactions in a real browser.
+
+## Open problems
+The same seven tests failed as in the previous sandbox run.
+
+- tests/test_browser_rounds.py::test_browser_rounds and tests/test_comic_view.py::test_comic_view_browser returned nonzero Node exits.
+- tests/test_settings_page.py::test_settings_sections_and_one_truth_browser and tests/test_settings_page.py::test_settings_without_open_project_and_missing_voice_key reported early Chrome exits (4294930433).
+- tests/test_c1.py::test_file_boundary_and_size hit Windows access denied.
+- tests/test_code_room.py::test_code_room_browser_laptop observed zero mock voice calls, expected one.
+- tests/test_usage_panel.py::test_windows_codex_cmd_refresh_reaps_only_its_tree reported six process IDs remaining.

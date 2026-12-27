@@ -215,9 +215,9 @@ def create_app(
         if msg and msg["kind"] in ("chat", "web") and msg["sender"] in VALID_AGENTS:
             if msg["kind"] == "web":
                 msg = present_web(msg, question)
-            request = re.search(r"(?m)^NEED FILE: ([^\r\n]+)$", msg["content"])
-            if request:
-                name = request[1].strip()
+            if "_file_request" in msg:
+                msg = msg.copy()
+                name = msg.pop("_file_request")
                 folder = Path(require_project(msg["project_id"])["folder"])
                 if name in list_recent_text_files(folder, limit=60):
                     msg = {**msg, "requested_file": name}
@@ -970,7 +970,7 @@ def create_app(
                 "stopped": False,
                 "agent": agent,
                 "message": msg,
-                "text": formatted,
+                "text": msg["content"],
                 "missing": [],
                 "is_fake": cres.is_fake,
                 "error": "",
@@ -1146,7 +1146,7 @@ def create_app(
             "stopped": False,
             "agent": agent,
             "message": msg,
-            "text": formatted,
+            "text": msg["content"],
             "missing": [],
             "is_fake": is_fake,
             "error": "",
