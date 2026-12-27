@@ -337,8 +337,9 @@ RISK = re.compile(
     r"payment (?:details|information|info|methods?)|"
     r"(?:send(?:ing)?|mov(?:e|ing)|transfer(?:ring)?)\s+(?:(?:my|the|some|all|our|your|me)\s+)*"
     r"(?:money|funds|cash|[$€£]\s*\d+|[\d.,]+\s*(?:euros?|dollars?|pounds?|eur|usd|gbp))|"
-    r"delet(?:e|ing)\s+(?:(?:all|the|a|an|my|our|your|these|those|this|old|local|remote|of|\d+)\s+)*"
-    r"(?:files?|data|databases?|accounts?|branch(?:es)?|projects?))\b", re.I)
+    r"force[-\s]+push(?:ing)?\s+(?:to\s+)?(?:origin[ /])?main|"
+    r"(?:delet(?:e|ing)|remov(?:e|ing)|wip(?:e|ing))\s+(?:(?:all|the|a|an|my|our|your|these|those|this|old|local|remote|of|\d+)\s+)*"
+    r"(?:files?|data|databases?|accounts?|branch(?:es)?|projects?|laptops?))\b", re.I)
 LOW_JOBS = {"summary": "summary", "speaker_summary": "summary", "coach_explain": "coach",
             "coach_where": "where was I", "web": "web search", "web_context": "reading files",
             "quick": "short question", "check_small": "small check"}

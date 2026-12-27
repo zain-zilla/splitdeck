@@ -108,3 +108,9 @@ The same seven tests failed as in the previous sandbox run.
 - Next. Code room timing test and Smart strength cases.
 - Open. Parallel browser interactions in step 5. Chat titles persist with their question. Workflow renames last for the active run.
 - Tests. Chrome verified lane count, readable controls and available reply space at 390, 829 and 1366 px in both looks. Smart browser, Comic and both browser rounds tests passed after layout and project-switch fixes.
+
+## Batch 3B step 4 - Measure typical Code room typing and flag destructive requests as High
+- Done. Separated the first edit from the median of 15 further edits. Added High for removing an old database, wiping a laptop and force pushing to main.
+- Next. Exercise parallel jobs and run all tests.
+- Open. No Code room application changes.
+- Tests. 51 passed, including the laptop browser test with 500 ms and 100 ms limits.

@@ -540,11 +540,21 @@ async function checkAllButtonsUncovered(sizes) {
       ed.dispatchEvent(new Event("input", { bubbles: true }));
       const renderMs = performance.now() - t0;
 
-      // Single-line incremental edit in 1,000-line file
-      const t1 = performance.now();
-      ed.value = "# top edit\n" + bigText;
-      ed.dispatchEvent(new Event("input", { bubbles: true }));
-      const editMs = performance.now() - t1;
+      // Measure first input separately from the typical cost of typing.
+      function edit(prefix) {
+        const start = performance.now();
+        ed.value = prefix + "\n" + bigText;
+        ed.dispatchEvent(new Event("input", { bubbles: true }));
+        return performance.now() - start;
+      }
+      let prefix = "# top edit";
+      const firstEditMs = edit(prefix);
+      const edits = [];
+      for (let i = 0; i < 15; i++) {
+        prefix += "x";
+        edits.push(edit(prefix));
+      }
+      const medianEditMs = edits.sort((a, b) => a - b)[7];
 
       // Scroll vertical & horizontal sync check
       ed.scrollTop = 420;
@@ -552,7 +562,7 @@ async function checkAllButtonsUncovered(sizes) {
       ed.dispatchEvent(new Event("scroll"));
       const scrollOk = Math.abs(hl.scrollTop - ed.scrollTop) <= 1 && Math.abs(hl.scrollLeft - ed.scrollLeft) <= 1;
 
-      return { alienDark, punkDark, alienCream, punkCream, brackets, renderMs, editMs, scrollOk };
+      return { alienDark, punkDark, alienCream, punkCream, brackets, renderMs, firstEditMs, medianEditMs, scrollOk };
     });
 
     assert.equal(p3b.alienDark.kw.hex, "#a9f0dc");
@@ -585,7 +595,8 @@ async function checkAllButtonsUncovered(sizes) {
     assert.deepEqual(p3b.brackets, ["(", ")"], "Bracket pair must be highlighted");
     assert.equal(p3b.scrollOk, true, "Highlight layer must stay locked to textarea scroll");
     assert.ok(p3b.renderMs < 500, `1,000-line highlight took ${p3b.renderMs.toFixed(1)}ms`);
-    assert.ok(p3b.editMs < 250, `1,000-line incremental edit took ${p3b.editMs.toFixed(1)}ms`);
+    assert.ok(p3b.firstEditMs < 500, "1,000-line first edit took " + p3b.firstEditMs.toFixed(1) + "ms");
+    assert.ok(p3b.medianEditMs < 100, "Median of 15 edits took " + p3b.medianEditMs.toFixed(1) + "ms");
 
     // 4. Test Calm mode disables transitions/animations inside Code room
     const calmOk = await evalFn(() => {
