@@ -1757,7 +1757,7 @@ function createMessageElement(m) {
   body.className = "msg-body";
   renderSafeBody(body, shownText, false);
   SplitDeckFormat.appendDetails(body, m.details);
-  SplitDeckFormat.appendSources(body, m.sources, m.total_ms, m.id, m.sender);
+  SplitDeckFormat.appendSources(body, m.sources, m.total_ms, m.id, m.sender, m.file_label);
 
   article.appendChild(head);
   article.appendChild(body);

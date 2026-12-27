@@ -504,7 +504,8 @@ def test_combined_isolation(tmp_path):
     assert "PrivateMarker" in calls[2]["prompt"] and "New feature" in calls[2]["prompt"]
     assert "Compute any requested difference" in calls[2]["prompt"]
     reply = next(e["message"] for e in events if e["type"] == "agent_reply")
-    assert "demo.txt" in reply["content"] and reply["sources"][0]["site"] == "example.org"
+    assert reply["file_label"] == "Files: demo.txt"
+    assert "demo.txt" not in reply["content"] and reply["sources"][0]["site"] == "example.org"
     assert not events[-1]["state"]["approvals"]
 
 

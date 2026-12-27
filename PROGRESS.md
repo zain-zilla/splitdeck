@@ -5,9 +5,10 @@
 2. Skip zero-size logos and recover after a failed frame
 3. Style the search confirmation and keep useful fallback keywords
 4. Show the current research stage in the agent boxes
+5. Separate project file labels from web answers and speech
 
 ## Next
-Point 5
+Point 6
 
 ## Open problems
 None known. Verification pending.

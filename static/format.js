@@ -233,7 +233,15 @@
     container.append(details);
   }
 
-  function appendSources(parent, sources, ms, id, seat) {
+  function appendSources(parent, sources, ms, id, seat, fileLabel) {
+    if (fileLabel) {
+      const line = document.createElement("small");
+      line.className = "file-label";
+      line.style.display = "block";
+      line.style.overflowWrap = "anywhere";
+      line.textContent = fileLabel;
+      parent.append(line);
+    }
     if (!sources) return;
     const row = document.createElement("div");
     row.className = "web-sources";

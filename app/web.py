@@ -64,6 +64,10 @@ def resolve_google_links(raw):
 
 def present_web(msg: dict, question: str = "") -> dict:
     raw = msg["content"]
+    label = re.search(r"\nFiles: [^\n]+(?=\n(?:https?://\S+\s*)*\Z|\Z)", raw)
+    if label:
+        msg = {**msg, "file_label": label[0].strip()}
+        raw = raw[:label.start()] + raw[label.end():]
     sources = []
     seen = set()
     for match in URL.finditer(raw):
