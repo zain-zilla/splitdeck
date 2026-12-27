@@ -1661,6 +1661,7 @@
   <link rel="stylesheet" href="/static/yes.css" />
   <link rel="stylesheet" href="/static/top-icons.css" />
   <link rel="stylesheet" href="/static/glass.css" />
+  <link rel="stylesheet" href="/static/sources.css" />
 </head>
 <body class="comic-theme-alien view-comic" data-paper="dark"><dialog id="searchCheck" class="grown">
     <p id="searchAsker"></p>
@@ -1794,20 +1795,21 @@
           </div>
           <div class="header-actions">
             <div class="view-switch" role="group" aria-label="View mode">
-              <button id="btnViewComic" type="button" class="view-switch-btn active" data-view-mode="comic" aria-pressed="true" aria-label="Comic"><svg class="top-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 4h18v16H3zM3 12.5h18M13.5 4l-3 8.5M9 12.5l3 7.5"/></svg><span class="top-name">Comic</span></button>
-              <button id="btnViewList" type="button" class="view-switch-btn" data-view-mode="list" aria-pressed="false" aria-label="List"><svg class="top-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6h12M9 12h12M9 18h12"/><path class="dot" d="M4 6h.01M4 12h.01M4 18h.01"/></svg><span class="top-name">List</span></button>
+              <button id="btnViewComic" type="button" class="view-switch-btn active" data-view-mode="comic" aria-pressed="true" aria-label="Comic"><svg class="top-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 4h18v16H3zM3 12.5h18"/><path class="m1" d="M13.5 4l-3 8.5"/><path class="m2" d="M9 12.5l3 7.5"/></svg><span class="top-name">Comic</span></button>
+              <button id="btnViewList" type="button" class="view-switch-btn" data-view-mode="list" aria-pressed="false" aria-label="List"><svg class="top-icon" viewBox="0 0 24 24" aria-hidden="true"><path class="m1" d="M9 6h12"/><path class="m2" d="M9 12h12"/><path class="m3" d="M9 18h12"/><path class="dot" d="M4 6h.01M4 12h.01M4 18h.01"/></svg><span class="top-name">List</span></button>
             </div>
-            <button id="btnFocus" class="d plate hdr-btn" type="button" aria-pressed="false" aria-label="Focus"><svg class="top-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 8V4h4M17 4h4v4M21 16v4h-4M7 20H3v-4"/><circle cx="12" cy="12" r="3.4"/></svg><span class="top-name">Focus</span></button>
-            <button id="btnCode" class="d plate hdr-btn" type="button" aria-pressed="false" aria-label="Code"><svg class="top-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 6.5L2.5 12 8 17.5M16 6.5l5.5 5.5-5.5 5.5M13.6 4.5l-3.2 15"/></svg><span class="top-name">Code</span></button>
+            <button id="btnFocus" class="d plate hdr-btn" type="button" aria-pressed="false" aria-label="Focus"><svg class="top-icon" viewBox="0 0 24 24" aria-hidden="true"><path class="m1" d="M3 8V4h4M17 4h4v4M21 16v4h-4M7 20H3v-4"/><circle class="m2" cx="12" cy="12" r="3.4"/></svg><span class="top-name">Focus</span></button>
+            <button id="btnCode" class="d plate hdr-btn" type="button" aria-pressed="false" aria-label="Code"><svg class="top-icon" viewBox="0 0 24 24" aria-hidden="true"><path class="m1" d="M8 6.5L2.5 12 8 17.5"/><path class="m2" d="M16 6.5l5.5 5.5-5.5 5.5"/><path class="m3" d="M13.6 4.5l-3.2 15"/></svg><span class="top-name">Code</span></button>
+            <button id="btnSources" class="d plate hdr-btn" type="button" aria-haspopup="dialog" aria-expanded="false" aria-label="Sources"><svg class="top-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M2.5 20.5h19M5 20.5v-15h4v15M9 20.5v-11h4v11"/><path class="m1" d="M15.2 20.5l-2-11.6 3.6-.6 2.2 12.2"/></svg><span class="top-name">Sources</span></button>
             <button id="btnCalm" class="d plate hdr-btn" type="button" aria-pressed="false">Calm mode</button>
             <button id="btnReading" class="d plate hdr-btn" type="button" aria-expanded="false">Reading</button>
             <button id="btnSound" class="d plate hdr-btn" type="button" aria-expanded="false">Sound</button>
             <button id="btnEnergy" class="d pearl hdr-btn" type="button" aria-expanded="false">Energy</button>
             <button id="btnMap" class="d plate hdr-btn" type="button" aria-expanded="false" aria-label="Control room">
-              <svg class="top-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 3v18M12 3v18M19 3v18"/><path class="cap" d="M2.5 15h5M9.5 8h5M16.5 12.5h5"/></svg><span class="top-name">Control room</span>
+              <svg class="top-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 3v18M12 3v18M19 3v18"/><path class="cap m1" d="M2.5 15h5"/><path class="cap m2" d="M9.5 8h5"/><path class="cap m3" d="M16.5 12.5h5"/></svg><span class="top-name">Control room</span>
               <span id="controlCount" class="count-pill" style="display:none;">0</span>
             </button>
-            <button id="btnComicMore" class="d plate hdr-btn" type="button" aria-expanded="false" aria-label="More"><svg class="top-icon" viewBox="0 0 24 24" aria-hidden="true"><path class="dot big" d="M4.5 12h.01M12 12h.01M19.5 12h.01"/></svg><span class="top-name">More</span></button>
+            <button id="btnComicMore" class="d plate hdr-btn" type="button" aria-expanded="false" aria-label="More"><svg class="top-icon" viewBox="0 0 24 24" aria-hidden="true"><path class="dot big m1" d="M4.5 12h.01"/><path class="dot big m2" d="M12 12h.01"/><path class="dot big m3" d="M19.5 12h.01"/></svg><span class="top-name">More</span></button>
           </div>
         </header>
 
@@ -2114,9 +2116,9 @@
               <span id="comicCaptionText" class="comic-caption-text">Ready</span>
             </button>
             <div class="comic-pager" role="navigation" aria-label="Round pages">
-              <button id="btnComicEarlier" type="button" class="comic-btn dark-pill" disabled aria-label="Earlier page"><svg class="top-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg><span class="top-name">Earlier</span></button>
+              <button id="btnComicEarlier" type="button" class="comic-btn dark-pill" disabled aria-label="Earlier page"><svg class="top-icon" viewBox="0 0 24 24" aria-hidden="true"><path class="m1" d="M15 5l-7 7 7 7"/></svg><span class="top-name">Earlier</span></button>
               <span id="comicPageCount" class="comic-page-count">Page 1 of 1</span>
-              <button id="btnComicLater" type="button" class="comic-btn dark-pill" disabled aria-label="Later page"><svg class="top-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 5l7 7-7 7"/></svg><span class="top-name">Later</span></button>
+              <button id="btnComicLater" type="button" class="comic-btn dark-pill" disabled aria-label="Later page"><svg class="top-icon" viewBox="0 0 24 24" aria-hidden="true"><path class="m1" d="M9 5l7 7-7 7"/></svg><span class="top-name">Later</span></button>
             </div>
           </div>
 
@@ -2159,6 +2161,7 @@
             <button id="comicMoreSound" type="button" class="d pearl">Sound</button>
             <button id="comicMoreFocus" type="button" class="d pearl">Focus</button>
             <button id="comicMoreCode" type="button" class="d pearl">Code</button>
+            <button id="comicMoreSources" type="button" class="d pearl">Sources</button>
             <button id="comicMoreReading" type="button" class="d pearl">Reading</button>
             <button id="comicMoreEnergy" type="button" class="d pearl">Energy</button>
             <button id="comicMoreControl" type="button" class="d plate">Control room</button>
@@ -2463,6 +2466,7 @@
   <script src="/static/pass-cards.js"></script>
   <script src="/static/app.js"></script>
   <script src="/static/share.js"></script>
+  <script src="/static/sources.js"></script>
   <script src="/static/live-pixels.js"></script>
   <script src="/static/keys.js"></script>
   <script src="/static/live.js"></script>

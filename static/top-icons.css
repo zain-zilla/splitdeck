@@ -40,3 +40,40 @@ body #layout :is(#btnSwapHost, .host-bar #btnReading) { display:none; }
 
 /* The name of the app, cut once through the middle */
 .wordmark { display:block; height:30px; width:auto; margin:2px 0 10px; }
+
+/* One small movement per symbol that says what it does. Never in Calm mode or with reduced motion. */
+@media (prefers-reduced-motion:no-preference) {
+  body:not(.calm) .top-icon :is(.m1,.m2,.m3) { transform-box:view-box; transform-origin:12px 12px; }
+  body:not(.calm) button:is(:hover,:focus-visible):not(:disabled) > .top-icon :is(.m1,.m2,.m3) { animation:.55s ease-in-out both; }
+  body:not(.calm) button:is(:hover,:focus-visible) > .top-icon .m2 { animation-delay:.07s !important; }
+  body:not(.calm) button:is(:hover,:focus-visible) > .top-icon .m3 { animation-delay:.14s !important; }
+  /* Comic: the panels get redrawn. List: the lines are written. */
+  body:not(.calm) #btnViewComic:is(:hover,:focus-visible) .m1 { animation-name:icon-tilt; }
+  body:not(.calm) #btnViewComic:is(:hover,:focus-visible) .m2 { animation-name:icon-tilt-back; }
+  body:not(.calm) #btnViewList .top-icon :is(.m1,.m2,.m3) { transform-origin:9px 12px; }
+  body:not(.calm) #btnViewList:is(:hover,:focus-visible) :is(.m1,.m2,.m3) { animation-name:icon-write; }
+  /* Focus: the frame closes in, the eye opens. Code: the brackets make room. */
+  body:not(.calm) #btnFocus:is(:hover,:focus-visible) .m1 { animation-name:icon-close-in; }
+  body:not(.calm) #btnFocus:is(:hover,:focus-visible) .m2 { animation-name:icon-open; }
+  body:not(.calm) :is(#btnCode:is(:hover,:focus-visible) .m1, #btnComicEarlier:is(:hover,:focus-visible) .m1) { animation-name:icon-left; }
+  body:not(.calm) :is(#btnCode:is(:hover,:focus-visible) .m2, #btnComicLater:is(:hover,:focus-visible) .m1) { animation-name:icon-right; }
+  body:not(.calm) #btnCode:is(:hover,:focus-visible) .m3 { animation-name:icon-lean; }
+  /* Sources: the leaning book falls to its neighbour. Control room: the sliders move. More: the dots hop. */
+  body:not(.calm) #btnSources .top-icon .m1 { transform-origin:15.2px 20.5px; }
+  body:not(.calm) #btnSources:is(:hover,:focus-visible) .m1 { animation-name:icon-book; animation-duration:.7s; }
+  body:not(.calm) #btnMap:is(:hover,:focus-visible) :is(.m1,.m3) { animation-name:icon-up; }
+  body:not(.calm) #btnMap:is(:hover,:focus-visible) .m2 { animation-name:icon-down; }
+  body:not(.calm) #btnComicMore:is(:hover,:focus-visible) :is(.m1,.m2,.m3) { animation-name:icon-hop; }
+}
+@keyframes icon-tilt { 50% { transform:translateX(3.5px); } }
+@keyframes icon-tilt-back { 50% { transform:translateX(-3px); } }
+@keyframes icon-write { from { transform:scaleX(.12); } to { transform:none; } }
+@keyframes icon-close-in { 50% { transform:scale(.8); } }
+@keyframes icon-open { 50% { transform:scale(1.28); } }
+@keyframes icon-left { 50% { transform:translateX(-2.4px); } }
+@keyframes icon-right { 50% { transform:translateX(2.4px); } }
+@keyframes icon-lean { 50% { transform:rotate(14deg); } }
+@keyframes icon-book { 45% { transform:rotate(16deg); } 75% { transform:rotate(-3deg); } }
+@keyframes icon-up { 50% { transform:translateY(-6px); } }
+@keyframes icon-down { 50% { transform:translateY(7px); } }
+@keyframes icon-hop { 45% { transform:translateY(-5px); } }

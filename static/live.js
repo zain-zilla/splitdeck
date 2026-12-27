@@ -2,7 +2,7 @@
 // Spoken words are only ever a chat message. Nothing in here can press Approve, Search, Run or Delete.
 const liveMode = (() => {
   "use strict";
-  const START_WORDS = ["SplitDeck", "Codex", "Gemini", "Claude", "Mara", "Nina", "Da Nang"];
+  const START_WORDS = ["SplitDeck", "Codex", "Gemini", "Claude", "Da Nang"];
   const SHORT_MS = 300, LONGEST_MS = 60000, MIC_IDLE_MS = 300000;
   const PROBLEMS = {
     nothing: "There was sound, but no words that I understood. Come closer and try again.",

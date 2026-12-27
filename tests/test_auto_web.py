@@ -110,8 +110,8 @@ def test_which_ones_are_clear(text, first):
 def test_what_the_ai_saw_in_my_files_never_goes_to_the_web(room):
     db, says, _, webs, ask, client = room
     key = client.get("/").text.split('splitdeck-code-token" content="')[1].split('"')[0]
-    f = client.post("/api/projects/1/shared", content=b"Nina owes 700", headers={"Origin": HOME, "X-SplitDeck-Code-Token": key, "X-File-Name": "a.txt"}).json()["id"]
-    says["claude"] = "NEED WEB: Nina owes 700"
+    f = client.post("/api/projects/1/shared", content=b"Mara owes 700", headers={"Origin": HOME, "X-SplitDeck-Code-Token": key, "X-File-Name": "a.txt"}).json()["id"]
+    says["claude"] = "NEED WEB: Mara owes 700"
     events = ask("Read this", files=[f])
     assert not webs and not any(e["type"] == "searching" for e in events)
     ask("Which bank is best?")

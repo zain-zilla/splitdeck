@@ -84,5 +84,5 @@
   }
   side.id = "openOkBox";
   actions.append(side, button("Connect the apps",connect));
-  window.SplitDeckYes = {actions,panel,button};
+  window.SplitDeckYes = {actions,panel,button,show};
 })();

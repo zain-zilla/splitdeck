@@ -1,5 +1,5 @@
 (() => {
-  const {actions, button, panel} = SplitDeckYes;
+  const {actions, button, panel, show:showBox} = SplitDeckYes;
   const launch = button("Ready to merge",open);
   launch.id = "openMerge";
   actions.prepend(launch);
@@ -92,7 +92,8 @@
       });
       const report = $("#report");
       const line = text=>report.append(Object.assign(document.createElement("p"),{textContent:text}));
-      line(s.commits+" commits · "+s.files.length+" files · Conflicts "+(s.conflict?"yes":"no")+" · "+s.head.slice(0,10));
+      const count=(n,word)=>n+" "+word+(n===1?"":"s");
+      line(count(s.commits,"commit")+" · "+count(s.files.length,"file")+" · Conflicts "+(s.conflict?"yes":"no")+" · "+s.head.slice(0,10));
       if(!s.clean) line(s.stuck || "The project folder is not clean. Switch to main and commit your open changes first.");
       if(s.blocked.length) line("Blocked files · "+s.blocked.join(", "));
       if(s.tests) {
@@ -104,7 +105,10 @@
         const who={claude:"Claude",gemini:"Gemini",gpt:"Codex"}[s.check.reviewer];
         line(who+(s.check.ok?" checked it: PASS":" did not give a PASS. Merge stays closed."));
         if(s.check.hidden) line(s.check.hidden+" lines look like a key or a password. They were not sent. Please look at them yourself.");
-        line(s.check.detail);
+        const said=document.createElement("div");
+        said.className="checkSaid";
+        SplitDeckFormat.renderFormattedText(said,s.check.detail);
+        report.append(said);
       }
       const files=document.createElement("details");
       files.append(Object.assign(document.createElement("summary"),{textContent:"Changed files"}),s.files.join("\n"));
@@ -126,7 +130,10 @@
       clearTimeout(timer);
       const controls=content.querySelectorAll("input,textarea,select,button");
       controls.forEach(e=>e.disabled=true);
-      if(!quiet) status.textContent=action==="preview"?"Inspecting branch…":"Look at the OK box and press there. Then I wait for the result…";
+      if(!quiet) status.textContent=action==="preview"?"Inspecting branch…":"Waiting for your press in the OK box, then for the result…";
+      // The mark on top is hidden behind this window, so the way to the box is right here.
+      const find=quiet || action==="preview" ? null : button("Show the OK box",showBox);
+      if(find) status.append(document.createElement("br"),find);
       try {
         const after=["push","undo","restart"].includes(action);
         const result=running ? await request(url+"/result") : await request(url+"/"+action,{method:"POST",headers:{"Content-Type":"application/json"},

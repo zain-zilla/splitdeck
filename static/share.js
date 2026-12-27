@@ -184,5 +184,5 @@ const shareFiles = (() => {
   });
 
   setInterval(paint, 400);                                                     // other project or AI: the cards follow
-  return { add, take, giveBack, problem, shown, list };
+  return { add, take, giveBack, problem, shown, list, smaller };
 })();

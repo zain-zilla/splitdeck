@@ -54,3 +54,5 @@ body.view-comic #okBadge, body.view-list #okBadge {font:650 16px/1.12 var(--font
 #okBadge:not(.waiting) {display:none}
 #projectList { margin-top:12px }
 @media (max-width:960px) { body #okBadge span {display:none} body #okBadge {white-space:nowrap} }
+.checkSaid { white-space:normal; margin:10px 0; padding:10px 14px; border-left:3px solid #897eac; background:#ffffff0a; border-radius:0 12px 12px 0 }
+#mergePanel [role="status"] .yesButton { margin-top:8px }

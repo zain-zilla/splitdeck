@@ -36,6 +36,7 @@ from app.pass_cards import JobCards, NOTE as JOB_NOTE, visible_stream
 from app.side_view import SideView, snapshot
 from app.ears import SPOKEN_NOTE, Ears, register_live_routes
 from app.shared_files import MAX_FILES, SharedFiles, files_note, media, register_share_routes
+from app.sources import Sources, register_source_routes
 from app.db import Database
 from app.models_catalog import (
     STRENGTH_ORDER,
@@ -2640,6 +2641,7 @@ def create_app(
     register_relay(app, dispatch, side, usage_snapshot)
     register_live_routes(app, ears, code_room_token)
     register_share_routes(app, shared, require_project, code_room_token)
+    register_source_routes(app, Sources((code_room_config or {}).get("vault_root")), shared, require_project, code_room_token)
     register_code_room_routes(
         app,
         token=code_room_token,
