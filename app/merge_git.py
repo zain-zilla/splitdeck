@@ -44,7 +44,7 @@ def environment():
     return env
 
 
-def run(path, args, timeout=25, extra=None):
+def run(path, args, timeout=25, extra=None, *, header=False):
     tree = TurnTree() if os.name == "nt" else None
     with tempfile.TemporaryFile() as output:
         proc = subprocess.Popen(args, cwd=path, shell=False, env={**environment(), **(extra or {})}, stdin=subprocess.DEVNULL,
@@ -66,6 +66,9 @@ def run(path, args, timeout=25, extra=None):
                 except ProcessLookupError:
                     pass
             proc.wait(timeout=3)
+        if header and code == 0:
+            output.seek(0)
+            return code, output.read(64)
         if output.tell() > 8_000_000:
             raise Stop("Too much output to check safely.")
         output.seek(0)
@@ -84,7 +87,7 @@ def line_endings(exe):
     return value if value in ("true", "input") else "false"
 
 
-def git(path, *args, accept=(0,), online=False):
+def git(path, *args, accept=(0,), online=False, header=False):
     exe = shutil.which("git")
     if not exe:
         raise Stop("Install Git before using this panel.")
@@ -103,7 +106,7 @@ def git(path, *args, accept=(0,), online=False):
         # Codex builds as another Windows user, so its clone has another owner. Both folders were chosen by Zilla.
         settings = Path(empty) / "settings"
         settings.write_text("[safe]\n\tdirectory = *\n", encoding="utf8")
-        code, text = run(path, argv, extra={"GIT_CONFIG_GLOBAL": str(settings)})
+        code, text = run(path, argv, extra={"GIT_CONFIG_GLOBAL": str(settings)}, header=header)
     if code not in accept:
         raise Stop(f"Git could not {args[0]} (exit {code}). Check the folder, branch and permissions.")
     return text
@@ -119,16 +122,47 @@ def validate_repo(root):
             raise Stop("This clone has custom Git settings. Use a plain clone for merging.")
 
 
+RECOVERY = ("Your files are still there. Close the other programs working in this folder. "
+            "Ask Claude to look at the folder before you continue.")
+
+
 def cut_off(root):
     """Plain words for a Git step that was stopped in the middle, for example by a power cut."""
     gitdir = root / ".git"
     for name, step in (("MERGE_HEAD", "merge"), ("REVERT_HEAD", "revert"), ("CHERRY_PICK_HEAD", "cherry-pick"),
                        ("rebase-merge", "rebase"), ("rebase-apply", "rebase")):
         if (gitdir / name).exists():
-            return f"A {step} stopped in the middle. In PowerShell, inside the project folder: git {step} --abort"
+            action = "Undo" if step == "revert" else step.capitalize()
+            return f"{action} was interrupted. {RECOVERY}"
     if (gitdir / "index.lock").exists():
-        return "Git is busy or was stopped in the middle. Close other Git programs. If it stays, delete .git/index.lock."
+        return f"Git is busy or was interrupted. {RECOVERY}"
     return ""
+
+
+def undo_paths(copy, base, change):
+    paths = git(copy, "diff", "--no-renames", "--name-only", "-z",
+                "--diff-filter=" + change, base, "HEAD", "--")
+    return [name for name in paths.split("\0") if name]
+
+
+def protect_local_files(root, restored):
+    # Status omits ignored files. Path comparison follows the platform's case rules.
+    tracked = {Path(name) for name in git(root, "ls-files", "-z").split("\0") if name}
+    collisions = set()
+    for name in restored:
+        relative = Path(name)
+        for part in [*reversed(relative.parents), relative]:
+            if part == Path("."):
+                continue
+            path = root / part
+            if path.is_symlink() or getattr(path, "is_junction", lambda: False)():
+                collisions.add(str(part))
+                break
+            if path.exists() and part not in tracked and (part == relative or not path.is_dir()):
+                collisions.add(str(part))
+                break
+    if collisions:
+        raise Stop("Undo could overwrite local work. Save these files first:\n" + "\n".join(sorted(collisions)))
 
 
 def clean_main(root):

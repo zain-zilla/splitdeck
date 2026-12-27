@@ -10,21 +10,77 @@ LOG_LOCK = threading.Lock()
 APPS = {"deck": ("SplitDeck", "#755096"), "claude": ("Claude", "#a34f1c"), "codex": ("Codex", "#2f6b45"), "agy": ("Antigravity", "#2f5f8a")}
 TOO_LONG = 20_000
 
+# A command may contain an unquoted password almost anywhere. Source code needs
+# narrower rules so names, annotations, comparisons and expressions stay visible.
+QUOTED = r"""(?:"(?:\\.|[^"\\\r\n])*"|'(?:\\.|[^'\\\r\n])*')"""
+VALUE = rf"""({QUOTED}|[^\s,;]+)"""
+FIELD = r"""(?i:\b[\w-]*(?:key|api[_-]?key[_-]?id|password|passphrase|[_-]pass|token|secret|pwd|passwd|authorization)["']?)"""
+ASSIGN = rf"""{FIELD}(?:\s*:\s*[\w.]+)?[ \t]*(?:=(?!=)|:)[ \t]*"""
+COMPARE = r"""(?i:\b[\w-]*(?:password|passwd|pwd|passphrase|secret|token|api_key))\s*[!=]==?\s*"""
+DEFAULT = rf"""(?:os\.)?getenv\(\s*["']{FIELD}\s*,\s*"""
+PREFIX = rf"(?:{ASSIGN}|{COMPARE}|{DEFAULT})"
+LITERAL = re.compile(rf"""({PREFIX})([rbufRBUF]*)({QUOTED}|["'])""")
+COMMAND = re.compile(rf"({PREFIX}(?:(?i:basic|bearer)[ \t]+)?)" + VALUE)
+ENV_VALUE = re.compile(
+    rf"^([+ -]?\s*(?:export\s+)?(?:(?=[A-Z_][A-Z_0-9]*=){FIELD}=|(?i:api[_-]?key[_-]?id):\s*))"
+    r"(?!(?:None|True|False|null|lambda)\b)([\w@!%-]+)(?=\s*(?:#.*)?$)")
+# mysql -p<value> cannot reliably be distinguished from unrelated -p options.
+USER = r"""(?<!\w)(?:-u(?:[ \t]+|=)?|--user(?:[ \t]+|=))"""
 SECRETS = [
-    re.compile(r"(?i)(://[^/ :]+:)([^@\s]+)(?=@)"),
-    re.compile(r"(?i)(\b[\w-]*(?:key|password|token|secret|pwd|passwd|authorization)[\"\x27]?\s*[:= ]\s*(?:(?:basic|bearer)\s+)?)(\"[^\"]*\"|\x27[^\x27]*\x27|[^\s,;]+)"),
     re.compile(r"(?s)()(-----BEGIN [^-]*PRIVATE KEY-----.*?(?:-----END [^-]*PRIVATE KEY-----|$))"),
-    re.compile(r"(?i)\b([\w-]*(?:api[_-]?key|token|secret|passw(?:or)?d|pwd|authorization)[\w-]*\s*[=:]\s*(?:bearer\s+)?)(\"[^\"]*\"|'[^']*'|\S+)"),
-    re.compile(r"(?i)(--?(?:api-?key|token|secret|password|pwd)\s+)(\"[^\"]*\"|'[^']*'|\S+)"),
-    re.compile(r"(?i)(\bbearer\s+)(\S+)"),
-    re.compile(r"()\b((?:sk|xi|gh[pousr]|github_pat|glpat|AKIA|AIza)[-_]?[A-Za-z0-9_-]{16,})"),
+    re.compile(r"(?i)(://(?:[^/ :@\s]+:)?)([^/@\s]+)(?=@)"),
+    re.compile(rf'({USER}"[^":\r\n]*:)((?:\\.|[^"\\\r\n])*)'),
+    re.compile(rf"({USER}'[^':\r\n]*:)([^'\r\n]*)"),
+    re.compile(rf"""({USER}[^'":\s]*:)""" + VALUE),
+    re.compile(r"(?i)(--?(?:api-?key|key|token|secret|password|pwd)[ \t]+)" + VALUE),
+    re.compile(r"(?i)(\bAuthorization:\s*(?:basic|bearer)\s+)" + VALUE),
+    re.compile(r"()\b((?:sk|xi|gh[pousr]|github_pat|glpat|AKIA|AIza|xox[baprs])[-_]?[A-Za-z0-9_-]{16,})"),
 ]
+PROSE = re.compile(r"(?i)(\b(?:bearer|password|passwd|pwd)[ \t]+)(?![ \t:=])" + VALUE)
 
 
-def hide_secrets(text):
+def hide_common(text):
     for rule in SECRETS:
         text = rule.sub(r"\1[hidden]", text)
     return text
+
+
+def hide_code_values(text):
+    """Mask literal credentials without concealing executable expressions."""
+    problem = "Cannot separate a secret from code. Move the value out of the source before review."
+
+    def literal(match):
+        prefix, modifier, value = match.groups()
+        quote = value[0]
+        if len(value) == 1 and text.count(quote, 0, match.start(3)) % 2:
+            return match.group()                # it closes a text such as "secret:", so there is no value here
+        if len(value) == 1 or text.startswith(quote, match.end()):
+            raise ValueError(problem)
+        if "f" not in modifier.lower():
+            return prefix + modifier + "[hidden]"
+        # An f-string is mostly code: hide the fixed words, show what is computed.
+        parts = re.split(r"(\{[^{}]*\})", value[1:-1])
+        if any("{" in p or "}" in p for p in parts[::2]) or any("'" in p or '"' in p for p in parts[1::2]):
+            raise ValueError(problem)
+        parts[::2] = ["[hidden]" if p else "" for p in parts[::2]]
+        return prefix + modifier + quote + "".join(parts) + quote
+
+    text = LITERAL.sub(literal, text)
+    # An unfinished call could instead be a bare password containing '('.
+    if re.search(ASSIGN + r"[\w.]+\([^)\s]+$", text):
+        raise ValueError(problem)
+    text = ENV_VALUE.sub(r"\1[hidden]", text)
+    return hide_common(text)
+
+
+def hide_secrets(text):
+    def assignment(match):
+        prefix, value = match.groups()
+        if re.fullmatch(r"[\w.]+\(\)", value):
+            return match.group()
+        return prefix + "[hidden]"
+
+    return COMMAND.sub(assignment, PROSE.sub(r"\1[hidden]", hide_common(text)))
 
 
 def show_tricks(text):
@@ -35,7 +91,7 @@ def show_tricks(text):
 
 class Card:
     def __init__(self, app, folder, tool, command):
-        self.app, self.folder, self.tool = app, show_tricks(folder)[:500], show_tricks(tool)[:80]
+        self.app, self.folder, self.tool = app, show_tricks(hide_secrets(folder))[:500], show_tricks(hide_secrets(tool))[:80]
         self.command = show_tricks(hide_secrets(command))
         self.red, self.sentence = OWN.get(tool) or describe(command, folder) if app == "deck" else describe(command, folder)
         self.length = len(command)
@@ -72,7 +128,7 @@ class Desk:
                 return False                       # the first answer counts, a late click does nothing
             if answer == "allow" and (not card.readable or time.monotonic() >= card.until):
                 answer = "none"
-            card.answer, card.reason = answer, " ".join(reason.split())[:500]
+            card.answer, card.reason = answer, show_tricks(hide_secrets(" ".join(reason.split())))[:500]
             self.pending.discard(card)
             card.done.set()
             return True
@@ -88,13 +144,18 @@ class Desk:
 
 def history():
     try:
-        return json.loads(LOG.read_text(encoding="utf8"))[-50:]
+        items = json.loads(LOG.read_text(encoding="utf8"))[-50:]
+        for item in items:
+            for field in ("folder", "command", "tool", "reason"):
+                if field in item:
+                    item[field] = hide_secrets(item[field])
+        return items
     except (ValueError, OSError):
         return []
 
 
 def log(card):
-    item = dict(time=datetime.now().isoformat(timespec="seconds"), app=card.app, folder=card.folder,
+    item = dict(time=datetime.now().isoformat(timespec="seconds"), app=card.app, folder=card.folder, tool=card.tool,
                 command=card.command[:4000], answer=card.answer, reason=hide_secrets(card.reason))
     with LOG_LOCK:
         try:

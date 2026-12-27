@@ -12,8 +12,8 @@ from fastapi import HTTPException
 
 from app import merge_checks as checks, ok_window
 from app.merge_git import (
-    Stop, branch_ref, clean_main, cut_off, fetch, git, local_folder, prepare,
-    preview, unchanged, validate_repo,
+    RECOVERY, Stop, branch_ref, clean_main, cut_off, fetch, git, local_folder, prepare,
+    preview, unchanged, validate_repo, protect_local_files, undo_paths,
 )
 
 INSTALL = Path(__file__).resolve().parents[1]
@@ -39,7 +39,6 @@ def github(root):
 
 def undo(project, root, receipt):
     base = git(root, "rev-parse", "refs/heads/main")
-    require_main(root, base)
     commit = receipt["commit"]
     if commit not in git(root, "rev-list", "--first-parent", "main").splitlines():
         raise Stop("The recorded merge is no longer on main.")
@@ -53,15 +52,41 @@ def undo(project, root, receipt):
             git(copy, "revert", "-m", "1", "--no-edit", commit)
         except Stop:
             raise Stop("Newer work conflicts with this undo. Your folder is unchanged.") from None
+        tree = git(copy, "rev-parse", "HEAD^{tree}")
+        restored = undo_paths(copy, base, "AMT")
+        removed = undo_paths(copy, base, "D")
+    protect_local_files(root, restored)
+    require_main(root, base)
+    removals = "\n".join(removed) or "None"
     ok_window.require_click(project, ok_window.UNDO,
-                            f"{receipt['branch']} into main at {base}\ngit revert -m 1 --no-edit {commit}")
+                            f"{receipt['branch']} into main at {base}\nFiles removed from this folder:\n{removals}\n"
+                            f"git revert -m 1 --no-commit {commit}")
+    protect_local_files(root, restored)
     require_main(root, base)
     try:
-        git(root, "revert", "-m", "1", "--no-edit", commit)
-    except Stop:
-        if (root / ".git/REVERT_HEAD").exists() and git(root, "rev-parse", "REVERT_HEAD") == commit:
-            git(root, "revert", "--abort")
-        raise Stop("Could not undo this merge. Check the folder before trying again.") from None
+        git(root, "revert", "-m", "1", "--no-commit", commit)
+        if git(root, "write-tree") != tree:
+            raise Stop("The undo files changed.")
+        new = git(root, "commit-tree", tree, "-p", base, "-m", "Undo merge " + commit)
+        publish(root, new, base)
+    except Stop as exc:
+        raise Stop(f"Undo stopped. Nothing was undone on main. {RECOVERY} {exc}") from exc
+    finish(root, "revert")
+    return new
+
+
+def finish(root, operation):
+    # Main already moved. Don't tell the user to repeat a completed operation.
+    try:
+        git(root, operation, "--quit")
+    except Stop as exc:
+        raise Stop(f"Git saved the change on main but could not finish cleanup. {RECOVERY}") from exc
+
+
+def publish(root, new, base):
+    if git(root, "symbolic-ref", "HEAD") != "refs/heads/main":
+        raise Stop("The current branch changed. Start again.")
+    git(root, "update-ref", "refs/heads/main", new, base)
 
 
 class Panel:
@@ -102,14 +127,14 @@ class Panel:
         if action == "undo":
             if receipt.get("undone"):
                 raise Stop("This merge is already undone.")
-            undo(project, root, receipt)
+            new = undo(project, root, receipt)
             if receipt["pushed"]:
                 # GitHub still has the merge, so the undo can go online too.
-                receipt.update(commit=git(root, "rev-parse", "HEAD"), pushed=False, undone=True)
+                receipt.update(commit=new, pushed=False, undone=True)
             else:
                 del data["receipt"]
             self.save(project["id"], data)
-            return "Undone with a new commit. Nothing was deleted and nothing was pushed."
+            return "Undone with a new commit. History stays. Files added by the merge leave the folder. Nothing was pushed."
         require_main(root, commit)
         url = github(root)
         ok_window.require_click(project, ok_window.PUSH, f"git push {url} {commit}:refs/heads/main")
@@ -172,6 +197,7 @@ class Panel:
         ok_window.require_click(project, ok_window.MERGE,
             f"{choice.branch} from {choice.work}\n{len(state['files'])} files · main {base}\n"
             f"Built by {choice.builder} · checked by {choice.reviewer} · {choice.suite}\n"
+            f"{checks.asset_notice(checks.assets(state))}"
             f"Known failures\n{known or 'None'}\ngit merge --no-ff --no-commit --no-overwrite-ignore {head}")
         unchanged(root, copy, choice, state)
         require_main(root, base)
@@ -182,13 +208,15 @@ class Panel:
             git(root, "merge", "--no-ff", "--no-commit", "--no-overwrite-ignore", head)
             if (git(root, "rev-parse", "HEAD") != base or git(root, "symbolic-ref", "HEAD") != "refs/heads/main"
                     or git(root, "rev-parse", "MERGE_HEAD") != head or git(root, "write-tree") != tree):
-                raise Stop("Main or the merged files changed. Start again.")
-            git(root, "commit", "-m", "Merge " + choice.branch + " into main via SplitDeck")
-        except Stop:
-            if (root / ".git/MERGE_HEAD").exists() and git(root, "rev-parse", "MERGE_HEAD") == head:
-                git(root, "merge", "--abort")
-            raise
-        data["receipt"] = dict(commit=git(root, "rev-parse", "HEAD"), branch=choice.branch,
+                raise Stop("Main or the merged files changed.")
+            new = git(root, "commit-tree", tree, "-p", base, "-p", head,
+                      "-m", "Merge " + choice.branch + " into main via SplitDeck")
+            unchanged(root, copy, choice, state)
+            publish(root, new, base)
+        except Stop as exc:
+            raise Stop(f"Merge stopped. Nothing was merged into main. {RECOVERY} {exc}") from exc
+        finish(root, "merge")
+        data["receipt"] = dict(commit=new, branch=choice.branch,
                                folder=str(root), pushed=False)
         self.save(project["id"], data)
 

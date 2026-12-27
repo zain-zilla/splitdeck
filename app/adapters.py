@@ -126,6 +126,7 @@ class AdapterResult:
     error: str = ""
     is_fake: bool = False
     rate_limit_info: dict[str, Any] | None = None
+    complete: bool = False
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -138,6 +139,7 @@ class AdapterResult:
             "duration_ms": self.duration_ms,
             "error": self.error,
             "is_fake": self.is_fake,
+            "complete": self.complete,
             "rate_limit_info": self.rate_limit_info,
         }
 
@@ -405,9 +407,14 @@ class ClaudeAdapter:
                 return AdapterResult(ok=False, text="", model=effective_model, duration_ms=duration_ms,
                                      error=cli_failure(raw, ""), rate_limit_info=rate_limit_event)
             usage = result_event.get("usage") or {}
-            text = str(result_event.get("result") or "").strip() or "\n".join(assistant_texts).strip()
+            final = result_event.get("result")
+            text = str(final or "").strip() or "\n".join(assistant_texts).strip()
+            # Chat may use the fallback. A review needs the final event's own text.
+            complete = (result_event.get("type") == "result" and isinstance(final, str)
+                        and bool(final.strip()) and not result_event.get("error")
+                        and result_event.get("subtype", "success") == "success")
             return AdapterResult(
-                ok=True,
+                ok=True, complete=complete,
                 text=text,
                 usage={
                     "input_tokens": int(usage.get("input_tokens") or 0) + int(usage.get("cache_creation_input_tokens") or 0),
@@ -547,19 +554,25 @@ class GeminiAdapter:
         if proc.returncode != 0 or not out:
             err = cli_failure(out, proc.stderr)
             return AdapterResult(ok=False, text=out, model=reported_model, strength=reported_strength, duration_ms=ms, error=f"agy exit {proc.returncode}: {err}")
-        return AdapterResult(ok=True, text=out, model=reported_model, strength=reported_strength, session_id=session_id, duration_ms=ms)
+        # Gemini has no end event. Exit 0 and nonempty stdout are all we get.
+        # The merge gate additionally requires the exact verdict line.
+        return AdapterResult(ok=True, complete=True, text=out, model=reported_model, strength=reported_strength, session_id=session_id, duration_ms=ms)
 
 
-def parse_codex_jsonl(raw_stdout: str, fallback_session_id: str = "") -> tuple[str, str, dict[str, int]]:
-    """Parses `codex exec --json` JSONL events into (text, thread_id, usage)."""
+def parse_codex_jsonl(raw_stdout: str, fallback_session_id: str = "") -> tuple[str, str, dict[str, int], bool]:
+    """Return chat text, thread ID, usage and whether the turn finished."""
     thread_id = fallback_session_id
     messages: list[str] = []
     usage = empty_usage()
+    complete = False
+    failed = False
+    turn_start = 0
 
     for line in (raw_stdout or "").splitlines():
         line = line.strip()
         if not line:
             continue
+        complete = False
         try:
             ev = json.loads(line)
         except json.JSONDecodeError:
@@ -567,6 +580,10 @@ def parse_codex_jsonl(raw_stdout: str, fallback_session_id: str = "") -> tuple[s
         if not isinstance(ev, dict):
             continue
         ev_type = ev.get("type")
+        if ev_type in ("turn.started", "thread.started"):
+            turn_start = len(messages)
+        if ev_type in ("turn.failed", "response.failed", "error") or ev.get("error"):
+            failed = True
         if ev_type == "thread.started" and ev.get("thread_id"):
             thread_id = str(ev["thread_id"])
         elif ev_type == "item.completed":
@@ -580,6 +597,8 @@ def parse_codex_jsonl(raw_stdout: str, fallback_session_id: str = "") -> tuple[s
                     if parts:
                         messages.append("\n".join(parts).strip())
         elif ev_type == "turn.completed":
+            complete = not failed and len(messages) > turn_start
+            turn_start = len(messages)
             u = ev.get("usage") or {}
             usage = {
                 "input_tokens": int(u.get("input_tokens") or 0),
@@ -588,7 +607,7 @@ def parse_codex_jsonl(raw_stdout: str, fallback_session_id: str = "") -> tuple[s
             }
 
     text = "\n\n".join(messages).strip()
-    return text, thread_id, usage
+    return text, thread_id, usage, complete
 
 
 def cli_failure(stdout: str, stderr: str) -> str:
@@ -780,7 +799,7 @@ class CodexAdapter:
                 error=f"codex exit {proc.returncode}: {combined_err}",
             )
 
-        text, new_thread_id, usage = parse_codex_jsonl(proc.stdout, fallback_session_id=session_id)
+        text, new_thread_id, usage, complete = parse_codex_jsonl(proc.stdout, fallback_session_id=session_id)
         if project_tools:
             # The CLI can exit successfully even when Windows never launched the command.
             for line in proc.stdout.splitlines():
@@ -809,7 +828,7 @@ class CodexAdapter:
                 error="codex returned an empty response",
             )
         return AdapterResult(
-            ok=True,
+            ok=True, complete=complete,
             text=text,
             usage=usage,
             model=model or "gpt-default",

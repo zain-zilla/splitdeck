@@ -33,6 +33,7 @@ class RunResult:
     error: str = ""
     is_fake: bool = False
     rate_limit_info: dict | None = None
+    complete: bool = False
 
     @classmethod
     def from_adapter_result(cls, res: AdapterResult) -> "RunResult":
@@ -49,6 +50,7 @@ class RunResult:
             duration_ms=res.duration_ms,
             error=res.error,
             is_fake=res.is_fake,
+            complete=res.complete,
             rate_limit_info=getattr(res, "rate_limit_info", None),
         )
 

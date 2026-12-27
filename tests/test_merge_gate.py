@@ -111,9 +111,9 @@ def test_tests_and_independent_check(repos, monkeypatch):
         def answer(**kwargs):
             assert kwargs["allow_edits"] is False and s["head"] in kwargs["prompt"]
             assert "def test_example()" in kwargs["prompt"].split("FILE AFTER THE MERGE: test_example.py")[1]
-            return RunResult(True,"PASS "+s["head"],"stub")
+            return RunResult(True,"PASS "+s["head"],"stub",complete=True)
         assert c.check(p,copy,s,choice,SimpleNamespace(run=answer))["ok"]
-        assert not c.check(p,copy,s,choice,SimpleNamespace(run=lambda **kw: RunResult(True,"PASS old","stub")))["ok"]
+        assert not c.check(p,copy,s,choice,SimpleNamespace(run=lambda **kw: RunResult(True,"PASS old","stub",complete=True)))["ok"]
         choice.reviewer = choice.builder
         with pytest.raises(g.Stop,match="checker"):
             c.check(p,copy,s,choice,None)

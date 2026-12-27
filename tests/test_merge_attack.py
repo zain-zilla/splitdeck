@@ -138,7 +138,7 @@ def test_power_cut_is_explained(repos, panel):  # noqa: F811
     p, choice = repos
     (Path(p["folder"]) / ".git/MERGE_HEAD").write_text("0" * 40)
     state = panel.perform(p, "preview", choice)["state"]
-    assert "git merge --abort" in state["stuck"] and not state["ready"]
+    assert "Ask Claude" in state["stuck"] and not state["ready"]
 
 
 def test_windows_line_endings_are_not_a_change(repos, monkeypatch):
@@ -177,7 +177,7 @@ def test_the_checker_gets_everything_in_the_message(repos, panel, monkeypatch): 
     def answer(say):
         def run(**kw):
             seen.update(kw)
-            return RunResult(True, say(kw["prompt"].split("review the merge of commit ")[1][:40]), "claude-real")
+            return RunResult(True, say(kw["prompt"].split("review the merge of commit ")[1][:40]), "claude-real", complete=True)
         return SimpleNamespace(run=run)
     monkeypatch.undo()
     monkeypatch.setattr(ok_window, "require_click", lambda *args: seen.update(card=args[2]))

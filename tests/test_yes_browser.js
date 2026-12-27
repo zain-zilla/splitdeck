@@ -86,12 +86,14 @@ async function main() {
       await wait("document.querySelector('#lamps')");
       await shot(look+w+"-merge");
       if(!await run("el('mergePanel').scrollWidth<=el('mergePanel').clientWidth+1 && [...el('mergePanel').querySelectorAll('button')].filter(b=>b.offsetWidth).every(b=>b.offsetHeight>=44 && parseFloat(getComputedStyle(b).fontSize)>=16)")) errors.push([look,w,"panel"]);
-      await run("el('mergePanel').close(); el('btnCloseProjects').click()");
+      await run("el('mergePanel').close()");
+      await wait("!el('mergePanel')");
+      await run("el('btnCloseProjects').click()");
       await sleep(200);
     }
   }
   await run("[...document.querySelectorAll('.yesButton')].find(b=>b.innerText==='Connect the apps' || b.textContent==='Connect the apps').click()");
-  await wait("document.querySelectorAll('.yesPanel textarea').length===3");
+  await wait("[...document.querySelectorAll('dialog.yesPanel[open]')].some(d => d.querySelector('h2')?.textContent === 'Connect the apps' && d.querySelectorAll('textarea').length === 3)");
   assert.deepEqual(errors,[]);
 }
 const limit = setTimeout(() => { chrome.kill(); process.exit(1); }, 98000);

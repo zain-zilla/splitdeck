@@ -22,3 +22,9 @@
 - Done · Panel, undo, push, long steps that survive a closed page, OK box starts by itself with the launcher or from the project list, Windows line endings and clones of another user, plain words after a power cut, readable fonts.
 - Tests · tests/test_merge_attack.py tries every address without a press. Nothing merges, pushes, undoes or builds.
 - Open · Real press on Windows, push with the Windows sign-in.
+
+## Safety fixes (28 Dec)
+- Done. A second AI attacked the merge code and found five holes. Claude repeated them, found more, and Codex fixed them in two rounds. Claude attacked the result again.
+- Fixed. Undo never overwrites local files. Only the checked files can land. A stopped merge keeps new work. Half answers and any NO PASS never open the merge. Values are hidden, code stays visible to the checker. Pictures are named, not blocked.
+- Fixed by Claude in the last round: f-strings and closing quotes no longer stop the check. A second AI has not looked at this part yet.
+- Open. A secret in a JavaScript backtick text is only found when it looks like a known key.

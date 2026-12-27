@@ -10,7 +10,7 @@ OWN = dict(zip(DECK, (
     (False, "This sends the changed files to another AI, only to read and check them."),
     (True, "This puts the new work into your real project."),
     (True, "This puts your project online on GitHub."),
-    (True, "This takes the last merge back with a new commit. Nothing is deleted."),
+    (True, "Undo keeps the history. Files added by the merge leave this folder."),
     (False, "This closes SplitDeck and opens it again."),
     (False, "The AI may now change files in this project folder."),
     (True, "This gives the AIs one more folder outside the project."))))
