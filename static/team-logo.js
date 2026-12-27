@@ -1,16 +1,15 @@
 const teamBadge = (() => {
 "use strict";
 /* ---- teamLogo: copy this part ---- */
-/* Points are in the pixels of the full logo (662 x 858). Eyes: 0 Gemini (top, blue), 1 Claude (left, orange), 2 GPT (right, green). */
-const COL=["#86b0ff","#ff9a4a","#5fe0a6"];
-const EYES=[
- {t:[[256,412],[285,389],[310,377],[335,372],[360,378],[380,391],[398,411]],b:[[256,412],[270,424],[288,438],[310,451],[332,458],[352,451],[370,440],[385,427],[398,411]],c:[328,416],r:[13,34],m:[34,7]},
- {t:[[128,592],[150,571],[185,550],[230,534],[270,524],[318,520]],b:[[128,592],[150,597],[180,599],[210,604],[235,603],[252,594],[272,582],[292,562],[307,542],[318,520]],c:[232,565],r:[14,33],m:[34,8]},
- {t:[[349,513],[372,510],[405,505],[440,504],[470,515],[492,538],[506,565],[533,598]],b:[[349,513],[365,539],[380,562],[397,586],[420,601],[447,606],[480,602],[500,597],[533,598]],c:[434,556],r:[15,40],m:[36,8]}];
-function at(p,x){if(x<=p[0][0])return p[0][1];for(let i=1;i<p.length;i++)if(x<=p[i][0]){const a=p[i-1],b=p[i],f=(x-a[0])/(b[0]-a[0]);return a[1]+(b[1]-a[1])*f}return p[p.length-1][1]}
+/* Places are in the pixels of the full logo (662 x 858). Eyes: 0 Gemini (top, blue), 1 Claude (left, orange), 2 GPT (right, green).
+   x, y, half width, height, upper lid, turn: the same numbers as in the 3D drawing. */
+const COL=["#6f9cff","#ff8a35","#35d98f"];
+const EYES=[[324.4,496.4,66.2,42.2,1,0],[239.9,619,69,53.5,.4,20],[408.9,619,69,53.5,.4,-20]];
+const IRIS=["gemini","claude","gpt"].map(name=>{const i=new Image();i.src="/static/look/iris_"+name+".webp";return i});
+const lidLine=(X,w,f,start)=>{for(let j=0;j<=28;j++){const u=j/14-1;j||!start?X.lineTo(u*w,f(u)):X.moveTo(u*w,f(u))}};
 function teamLogo(cv,imgs){
  const X=cv.getContext("2d"),A=document.createElement("canvas"),Q=A.getContext("2d");let sil=null,silOf=null;
- const e=[0,1,2].map(()=>({x:0,y:0,rot:0,w:1,lid:0,low:0,g:.4})),s={glow:.35,sp:.25,ang:0};
+ const e=[0,1,2].map(()=>({x:0,y:0,rot:0,w:1,lid:0,g:.3})),s={glow:.35,sp:.25,ang:0};
  let nextBlink=1.5,blinkAt=-9,last=0;
  return function draw(now,o){ /* o: look, mode, style, calm, busy[3], since */
   if (!cv.clientWidth || !cv.clientHeight) return;
@@ -29,28 +28,30 @@ function teamLogo(cv,imgs){
    X.globalAlpha=Math.min(1,s.glow*(i?.75:1));X.drawImage(A,0,hov,W,H)});X.globalAlpha=1;
   /* 2. the logo without pupils */
   X.translate(W/2,H/2+hov);X.scale(sc*k,sc*k);X.translate(-331,-429);X.drawImage(im,0,0,662,858);
-  /* 3. eyes */
+  /* 3. eyes: a painted iris, a pointed pupil, the shadow of the lid, a wet highlight and a metal lid */
   if(now>nextBlink){blinkAt=now;nextBlink=now+2.6+Math.random()*3}
   const bl=o.calm?0:Math.max(0,1-Math.abs(now-blinkAt-.11)/.11);
-  EYES.forEach((E,i)=>{const p=e[i],busy=work&&o.busy[i];let tx=0,ty=0,tr=0,tw=1,lid=.04,low=0,gl=.25,f=7;
-   if(o.calm){gl=busy?.6:.35}
+  EYES.forEach(([ex,ey,w,h,up,turn],i)=>{const p=e[i],busy=work&&o.busy[i];let tx=0,ty=0,tr=0,tw=1,lid=0,gl=.3,f=7;
+   if(o.calm)gl=busy?.6:.3;
    else if(busy){gl=.95;
-    if(o.style==="load"){tr=null;tw=1.05;lid=0;gl=.6+.4*Math.sin(now*4-i*2.1)}
-    else{const n=now*1.9+i*.9,st=Math.floor(n),L=[[-1,.2],[-.35,.1],[.3,0],[1,-.1],[.1,.9],[-.7,-.7]][(st*(i+1)+i*2)%6];tx=L[0];ty=L[1];f=16;lid=.1;tw=.9}}
-   else {gl=.35;lid=.04}
-   const z=o.calm||!busy?1:1-Math.exp(-dt*f);p.x+=(tx-p.x)*z;p.y+=(ty-p.y)*z;p.w+=(tw-p.w)*z;p.lid+=(lid-p.lid)*z;p.low+=(low-p.low)*z;p.g+=(gl-p.g)*z;
+    if(o.style==="load"){tr=null;tw=1.1;gl=.6+.4*Math.sin(now*4-i*2.1)}
+    else{const n=now*1.9+i*.9,st=Math.floor(n),L=[[-1,.2],[-.35,.1],[.3,0],[1,-.1],[.1,.9],[-.7,-.7]][(st*(i+1)+i*2)%6];tx=L[0];ty=L[1];f=16;tw=1.15}}
+   const z=o.calm||!busy?1:1-Math.exp(-dt*f);p.x+=(tx-p.x)*z;p.y+=(ty-p.y)*z;p.w+=(tw-p.w)*z;p.lid+=(lid-p.lid)*z;p.g+=(gl-p.g)*z;
    if(tr===null)p.rot=(p.rot+dt*4.2)%Math.PI;else p.rot+=((p.rot>Math.PI/2?Math.PI:0)-p.rot)*z;
-   X.save();X.beginPath();E.t.forEach((v,j)=>j?X.lineTo(v[0],v[1]):X.moveTo(v[0],v[1]));[...E.b].reverse().forEach(v=>X.lineTo(v[0],v[1]));X.closePath();X.clip();
-   const cx=E.c[0]+p.x*E.m[0],cy=E.c[1]+p.y*E.m[1];
-   X.globalCompositeOperation="screen";let g=X.createRadialGradient(cx,cy,4,cx,cy,95);g.addColorStop(0,COL[i]);g.addColorStop(1,"transparent");X.globalAlpha=p.g*.45;X.fillStyle=g;X.fillRect(cx-100,cy-100,200,200);X.globalCompositeOperation="source-over";X.globalAlpha=1;
-   X.save();X.translate(cx,cy);X.rotate(p.rot);X.shadowColor="#000a";X.shadowBlur=5;X.fillStyle="#050308";X.beginPath();X.ellipse(0,0,E.r[0]*p.w*small,E.r[1]*(small>1?1.05:1),0,0,7);X.fill();X.restore();
-   X.fillStyle="#fffc";X.beginPath();X.ellipse(cx-E.r[0]*.9-5,cy-15,4.5*small,6*small,.4,0,7);X.fill();
-   /* lid */
-   const L=Math.max(p.lid,busy?bl:0);if(L>.01){const x0=E.t[0][0]-2,x1=E.t[E.t.length-1][0]+2,Y=x=>{const a=at(E.t,x),b=at(E.b,x);return a-3+(b-a+5)*L};X.beginPath();X.moveTo(x0,300);for(let x=x0;x<=x1;x+=4)X.lineTo(x,Y(x));X.lineTo(x1,300);X.closePath();const y0=Math.min(...E.t.map(v=>v[1])),h=X.createLinearGradient(0,y0,0,y0+95);h.addColorStop(0,"#241826");h.addColorStop(.55,"#493448");h.addColorStop(1,"#2d1f30");X.fillStyle=h;X.fill();X.beginPath();for(let x=x0;x<=x1;x+=4)X.lineTo(x,Y(x));X.lineWidth=6;X.strokeStyle="#0b0610";X.stroke();X.lineWidth=2;X.strokeStyle="#c9a9b8aa";X.translate(0,-4);X.stroke();X.translate(0,4)}
-   if(p.low>.01){const x0=E.t[0][0]-2,x1=E.t[E.t.length-1][0]+2,Y=x=>{const a=at(E.t,x),b=at(E.b,x),u=(x-x0)/(x1-x0);return b+3-(b-a)*p.low*(.55+.75*Math.sin(u*Math.PI))};X.beginPath();X.moveTo(x0,640);for(let x=x0;x<=x1;x+=4)X.lineTo(x,Y(x));X.lineTo(x1,640);X.closePath();const y1=Math.max(...E.b.map(v=>v[1])),h=X.createLinearGradient(0,y1-60,0,y1);h.addColorStop(0,"#523a4e");h.addColorStop(1,"#241826");X.fillStyle=h;X.fill();X.beginPath();for(let x=x0;x<=x1;x+=4)X.lineTo(x,Y(x));X.lineWidth=5;X.strokeStyle="#0b0610";X.stroke()}
-   X.restore();
-   /* eye light on the face, only around the eye */
-   X.globalCompositeOperation="screen";g=X.createRadialGradient(E.c[0],E.c[1],20,E.c[0],E.c[1],130);g.addColorStop(0,COL[i]);g.addColorStop(1,"transparent");X.globalAlpha=p.g*.34*(1-L*.6);X.fillStyle=g;X.fillRect(E.c[0]-130,E.c[1]-130,260,260);X.globalCompositeOperation="source-over";X.globalAlpha=1});
+   const top=u=>-h*up*(1-Math.abs(u)**1.7),low=u=>h*(1-Math.abs(u)**2.1),shut=Math.max(p.lid,busy?bl:0),line=u=>top(u)+(low(u)-top(u))*shut;
+   X.save();X.translate(ex,ey);X.rotate(turn*Math.PI/180);
+   /* light of the eye on the dark around it */
+   X.globalCompositeOperation="screen";let g=X.createRadialGradient(0,0,w*.4,0,0,w*1.9);g.addColorStop(0,COL[i]);g.addColorStop(1,"transparent");X.globalAlpha=p.g*.30*(1-shut*.6);X.fillStyle=g;X.fillRect(-w*2,-w*2,w*4,w*4);X.globalCompositeOperation="source-over";X.globalAlpha=1;
+   X.save();X.beginPath();lidLine(X,w,line,true);for(let j=28;j>=0;j--){const u=j/14-1;X.lineTo(u*w,low(u))}X.closePath();X.clip();
+   const gx=p.x*w*.34,gy=p.y*h*.26,R=w*1.18;X.fillStyle=COL[i];X.fillRect(-w,-h*1.2,w*2,h*2.4);
+   if(IRIS[i].naturalWidth)X.drawImage(IRIS[i],gx-R,gy-R,R*2,R*2);
+   if(p.g>.35){X.globalCompositeOperation="screen";X.globalAlpha=(p.g-.35)*.5;g=X.createRadialGradient(gx,gy,2,gx,gy,w*.7);g.addColorStop(0,"#fff");g.addColorStop(.3,COL[i]);g.addColorStop(1,"transparent");X.fillStyle=g;X.fillRect(-w,-h*1.2,w*2,h*2.4);X.globalCompositeOperation="source-over";X.globalAlpha=1}
+   const sh=X.createLinearGradient(0,-h*up,0,h);sh.addColorStop(0,"#040108b8");sh.addColorStop(.35,"#0401081a");sh.addColorStop(1,"#04010833");X.fillStyle=sh;X.fillRect(-w,-h*1.2,w*2,h*2.4);
+   X.save();X.translate(gx,gy);X.rotate(p.rot);const s1=w*.115*p.w*small,s2=h*.80;X.beginPath();X.moveTo(0,-s2);X.quadraticCurveTo(s1*2,0,0,s2);X.quadraticCurveTo(-s1*2,0,0,-s2);X.closePath();X.lineWidth=5;X.strokeStyle="#fff3cf88";X.stroke();X.fillStyle="#040107";X.fill();X.restore();
+   X.fillStyle="#ffffffee";X.beginPath();X.ellipse(-w*.27+gx*.3,-h*(up>.8?.36:.08),w*.075*small,w*.10*small,-.4,0,7);X.fill();X.restore();
+   X.lineJoin="round";X.lineCap="round";X.beginPath();lidLine(X,w,low,true);X.lineWidth=3.2;X.strokeStyle="#8f88a0";X.stroke();
+   X.beginPath();lidLine(X,w*1.02,line,true);X.lineWidth=8;X.strokeStyle="#0a0610";X.stroke();X.lineWidth=5;X.strokeStyle="#c9c3d6";X.stroke();
+   X.restore()});
  }}
 
   const images = {alien:new Image(), punk:new Image()};

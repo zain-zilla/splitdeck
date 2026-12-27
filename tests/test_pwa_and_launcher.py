@@ -36,9 +36,9 @@ def test_health_and_pwa_assets(tmp_path: Path):
     assert len(manifest["icons"]) == 3
     assert {icon["src"]: (icon["sizes"], icon["type"], icon.get("purpose", "any"))
             for icon in manifest["icons"]} == {
-        "/static/icon-192.png?v=2": ("192x192", "image/png", "any"),
-        "/static/icon-512.png?v=2": ("512x512", "image/png", "any"),
-        "/static/icon-maskable-512.png?v=2": ("512x512", "image/png", "maskable"),
+        "/static/icon-192.png?v=3": ("192x192", "image/png", "any"),
+        "/static/icon-512.png?v=3": ("512x512", "image/png", "any"),
+        "/static/icon-maskable-512.png?v=3": ("512x512", "image/png", "maskable"),
     }
 
     r_sw = client.get("/sw.js")
@@ -51,7 +51,7 @@ def test_health_and_pwa_assets(tmp_path: Path):
     icons = {icon["src"]: int(icon["sizes"].split("x")[0]) for icon in manifest["icons"]}
     assert r_index.text.count('rel="icon"') == 3
     for size in (16, 32, 48):
-        url = f"/static/favicon-{size}.png?v=2"
+        url = f"/static/favicon-{size}.png?v=3"
         assert f'rel="icon" type="image/png" sizes="{size}x{size}" href="{url}"' in r_index.text
         icons[url] = size
     for url, size in icons.items():

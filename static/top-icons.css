@@ -37,3 +37,6 @@ body #hostSwap {
 #hostSwap:hover, #hostSwap:focus-visible { background:#120a1cd9; border-color:#f7f1e8; }
 body #hostSwap.beside { position:static; flex:none; }
 body #layout :is(#btnSwapHost, .host-bar #btnReading) { display:none; }
+
+/* The name of the app, cut once through the middle */
+.wordmark { display:block; height:30px; width:auto; margin:2px 0 10px; }

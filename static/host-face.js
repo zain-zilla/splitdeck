@@ -26,6 +26,39 @@ const F={
   canvas.className = "living-face";
   const ctx = canvas.getContext("2d");
   const eyes = [[420,631,1,"claude"], [523,631,-1,"gpt"], [471.6,566,0,"gemini"]];
+  // Painted irises, the same ones as in the logo. Until they are loaded the eye is one flat colour.
+  const iris = {};
+  for (const name of ["claude","gemini","gpt"]) {
+    iris[name] = new Image();
+    iris[name].onload = () => { last = 0; if (visible) frame(); };
+    iris[name].src = "/static/look/iris_"+name+".webp";
+  }
+  function paintEye(name,w,u,l,p,px,py) {
+    const top = -u, low = l;
+    ctx.shadowBlur = 0;
+    // The iris is a little bigger than the eye and moves with the look.
+    const r = w*1.12;
+    ctx.drawImage(iris[name],px*.55-r,py*.7+(low+top)*.12-r,r*2,r*2);
+    // The lid throws a shadow on the glass.
+    const shade = ctx.createLinearGradient(0,top,0,low);
+    shade.addColorStop(0,"rgba(4,1,8,.72)");
+    shade.addColorStop(.38,"rgba(4,1,8,.10)");
+    shade.addColorStop(1,"rgba(4,1,8,.18)");
+    ctx.fillStyle = shade;
+    ctx.fillRect(-w,top-4,w*2,low-top+8);
+    if (p) {
+      const h = Math.max(14,(low-top)*.62), slit = new Path2D(`M${px} ${py-h}Q${px+p*2} ${py} ${px} ${py+h}Q${px-p*2} ${py} ${px} ${py-h}Z`);
+      ctx.strokeStyle = "rgba(255,246,214,.55)";
+      ctx.lineWidth = 2;
+      ctx.stroke(slit);
+      ctx.fillStyle = "#040107";
+      ctx.fill(slit);
+    }
+    ctx.fillStyle = "rgba(255,255,255,.92)";
+    ctx.beginPath();
+    ctx.ellipse(px*.3-w*.27,top*.35+low*.02,w*.075,w*.10,-.5,0,7);
+    ctx.fill();
+  }
   const heart = new Path2D("M0 25C-13 13 -31 3 -30 -10C-29 -25 -8 -27 0 -11C8 -27 29 -25 30 -10C31 3 13 13 0 25Z");
   const jokes = ["laugh","wink","love","sad","music"];
   const health = /\b(health|medical|medicine|doctor|symptoms?|diagnosis|pain|hospital|illness|injury|medications?|pills?|dose|dosage|suicid\w*|emergency|blood|cancer|diabetes|pregnan\w*|therapy|mental|depression|anxiety|sick|heart attack)\b/i;
@@ -173,19 +206,34 @@ const F={
       ctx.save();
       ctx.translate(x+gx*.45,y+gy*.45);
       ctx.rotate((shut?-2:eye.r)*side*Math.PI/180);
-      const scale = f.heart && side && !still ? 1+.07*sin(t*4) : speaking===name ? 1.12+L*.06 : 1;
+      // Bigger than before, so one can see the iris.
+      const scale = 1.2*(f.heart && side && !still ? 1+.07*sin(t*4) : speaking===name ? 1.08+L*.05 : 1);
       ctx.scale(scale,scale);
       const path = f.heart && side ? heart : new Path2D('M'+(-w)+' 0Q0 '+(-2*u)+' '+w+' 0Q0 '+(2*l)+' '+(-w)+' 0Z');
       ctx.fillStyle = ctx.shadowColor = colors[name];
-      ctx.shadowBlur = 3;
+      ctx.shadowBlur = 5;
       ctx.fill(path);
       if (!shut && eye.p) {
+        const px = gx*(!side && f.look?-.8:.85), py = gy*.5+(l-u)*.3;
+        ctx.save();
         ctx.clip(path);
+        if (iris[name].naturalWidth) paintEye(name,w,u,l,eye.p,px,py);
+        else {
+          ctx.shadowBlur = 0;
+          ctx.fillStyle = "#050208";
+          ctx.beginPath();
+          ctx.ellipse(px,py,eye.p,30,0,0,7);
+          ctx.fill();
+        }
+        ctx.restore();
+        // A fine metal lid, heavier on top.
         ctx.shadowBlur = 0;
-        ctx.fillStyle = "#050208";
-        ctx.beginPath();
-        ctx.ellipse(gx*(!side && f.look?-.8:.85),gy*.5+(l-u)*.3,eye.p,30,0,0,7);
-        ctx.fill();
+        ctx.strokeStyle = "rgba(206,198,220,.55)";
+        ctx.lineWidth = 1.1;
+        ctx.stroke(path);
+        ctx.strokeStyle = "rgba(214,206,228,.9)";
+        ctx.lineWidth = 2;
+        ctx.stroke(new Path2D('M'+(-w)+' 0Q0 '+(-2*u)+' '+w+' 0'));
       }
       ctx.restore();
     }
@@ -383,7 +431,7 @@ const F={
   function resize() {
     if (!portrait || !portrait.offsetWidth) return;
     const w = portrait.offsetWidth, h = portrait.offsetHeight;
-    const width = Math.min(420,Math.round(w*1.5)), height = Math.round(width*h/w);
+    const width = Math.min(w > 300 ? 780 : 420,Math.round(w*Math.max(1.5,Math.min(2,window.devicePixelRatio || 1)))), height = Math.round(width*h/w);
     if (canvas.width !== width || canvas.height !== height) {
       canvas.width = width;
       canvas.height = height;
