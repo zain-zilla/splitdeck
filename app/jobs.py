@@ -66,7 +66,7 @@ class Jobs:
                 for agent in agents:
                     if agent in other.agents:
                         self.conflict(agent, other)
-                if folder and folder == other.folder:
+                if folder and other.folder and (folder.is_relative_to(other.folder) or other.folder.is_relative_to(folder)):
                     raise HTTPException(409, "Another build is still running in this folder.")
             self.active[job.id] = job
         current_job.set(job)

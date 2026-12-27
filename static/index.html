@@ -1370,7 +1370,8 @@
     }
     #playNotice button { font-size:16px; min-height:44px; margin-left:8px; }
     #searchCheck { padding: 16px; }
-    #searchCheck label, #searchCheck input, #searchCheck button { font-size: 16px; }
+    #searchCheck label, #searchCheck input, #searchCheck button, #searchAsker { font-size: 16px; }
+    #searchAsker { margin:0 0 12px; font-weight:700; }
     #searchCheck label:has(#rememberSearch) { display:flex; align-items:center; gap:8px; margin:16px 0; }
     #rememberSearch { flex:none; width:18px; height:18px; margin:0; }
     #searchCheck .search-actions { display:grid; grid-template-columns:repeat(4,1fr); gap:8px; }
@@ -1653,6 +1654,7 @@
   <link rel="stylesheet" href="/static/settings.css" />
 </head>
 <body class="comic-theme-alien view-comic" data-paper="dark"><dialog id="searchCheck" class="grown">
+    <p id="searchAsker"></p>
     <label>Search the web for <input id="searchQuery" readonly maxlength="300"></label>
     <label><input type="checkbox" id="rememberSearch"> Do not ask again for this project</label>
     <div class="search-actions">

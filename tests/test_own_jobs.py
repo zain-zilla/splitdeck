@@ -4,10 +4,12 @@ import threading
 from concurrent.futures import ThreadPoolExecutor
 
 import pytest
+from fastapi import HTTPException
 from fastapi.testclient import TestClient
 
 from app.adapters import work_cancel
 from app.db import Database
+from app.jobs import Jobs
 from app.main import create_app
 from app.protocol import VALID_AGENTS
 from app.runners import RunResult
@@ -165,3 +167,16 @@ def test_note_saved_during_turn_is_not_skipped_by_chat_cursor(room):
     second.post(base + "/chat", json={"text": "@claude next"}).raise_for_status()
     assert "blue lamp" not in workers.prompts["claude"][0]
     assert "blue lamp" in workers.prompts["claude"][1]
+
+
+@pytest.mark.parametrize("first,second", [("", "site"), ("site", ""), ("", "")])
+def test_builds_never_share_a_folder_or_a_folder_inside_it(tmp_path, first, second):
+    (tmp_path / "site").mkdir()
+    (tmp_path / "site-two").mkdir()
+    jobs = Jobs()
+    project = lambda i, name: {"id": i, "folder": str(tmp_path / name), "brief": "test"}
+    jobs.acquire(project(1, first), "fix", ["gpt"])
+    with pytest.raises(HTTPException, match="409"):
+        jobs.acquire(project(2, second), "fix", ["claude"])
+    if first:
+        jobs.acquire(project(3, "site-two"), "fix", ["claude"])

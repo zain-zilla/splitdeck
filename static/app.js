@@ -2622,6 +2622,23 @@ function addStronger(parent, message) {
   (parent.querySelector(".web-sources") || parent).append(button);
 }
 
+// Two jobs can ask at once. Show one question at a time, never swap it while it is open.
+const searchWaiting = [];
+let searchOwner = null;
+function nextSearch() {
+  if (searchOwner || !searchWaiting.length) return;
+  searchOwner = searchWaiting.shift();
+  searchOwner.openSearch();
+}
+function endSearch(request) {
+  const i = searchWaiting.indexOf(request);
+  if (i >= 0) searchWaiting.splice(i, 1);
+  if (searchOwner !== request) return;
+  searchOwner = null;
+  el("searchCheck").close();
+  nextSearch();
+}
+
 async function sendLiveChat(txt, target, draft = txt, useTools = false, web = webOn(), retry = null) {
   const view = selection;
   const id = currentProjectId;
@@ -2700,13 +2717,7 @@ async function sendLiveChat(txt, target, draft = txt, useTools = false, web = we
       }
       if (ev.type === "confirm_search") {
         const dialog = el("searchCheck"), input = el("searchQuery");
-        input.value = ev.question;
-        input.readOnly = true;
-        el("rememberSearch").checked = false;
-        const stop = () => { dialog.close(); triggerStop(request.agents[0]); };
-        dialog.oncancel = stop;
-        el("stopSearch").onclick = stop;
-        el("editSearch").onclick = () => { input.readOnly = false; input.select(); };
+        const stop = () => { endSearch(request); triggerStop(request.agents[0]); };
         const decide = async search => {
           if (search && !input.value.trim()) return;
           try {
@@ -2714,13 +2725,23 @@ async function sendLiveChat(txt, target, draft = txt, useTools = false, web = we
               method: "POST", body: JSON.stringify({token: ev.token, question: search ? input.value : ""})
             });
             if (search && el("rememberSearch").checked) localStorage.setItem(trustKey(id), "true");
-            dialog.close();
+            endSearch(request);
           } catch (err) { stop(); showRoundNotice(err.message); }
         };
-        el("doSearch").onclick = () => decide(true);
-        el("skipSearch").onclick = () => decide(false);
-        request.dialog = dialog;
-        dialog.showModal();
+        request.openSearch = () => {
+          el("searchAsker").textContent = AGENT_META[request.agents[0]].name + " wants to search the web";
+          input.value = ev.question;
+          input.readOnly = true;
+          el("rememberSearch").checked = false;
+          dialog.oncancel = event => { event.preventDefault(); stop(); };
+          el("stopSearch").onclick = stop;
+          el("editSearch").onclick = () => { input.readOnly = false; input.select(); };
+          el("doSearch").onclick = () => decide(true);
+          el("skipSearch").onclick = () => decide(false);
+          dialog.showModal();
+        };
+        searchWaiting.push(request);
+        nextSearch();
         return;
       }
       if (ev.type === "user_message" && ev.message) {
@@ -2868,7 +2889,7 @@ async function sendLiveChat(txt, target, draft = txt, useTools = false, web = we
   } catch (e) {
     notice = e.message || "Chat stream interrupted.";
   } finally {
-    request.dialog?.close();
+    endSearch(request);
     if (streaming && !completed && view === selection) {
       try {
         const state = await api(`/api/projects/${id}`);
