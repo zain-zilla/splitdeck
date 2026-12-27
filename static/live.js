@@ -45,7 +45,7 @@ const liveMode = (() => {
   let phase = "idle";        // idle, recording, hearing, asking, speaking
   let pressed = false, turn = 0, job = null, waiting = "", cutOff = "";
   let stream = null, recorder = null, chunks = [], startedAt = 0;
-  let sound = null, meter = null, loudest = 0;
+  let sound = null, meter = null, loudest = 0, mic = 0;
   let stopTimer, micTimer, times = null, letters = 0;
 
   // Any key, also F13 to F24 from a key pad like the Ulanzi. Such a pad only taps, so there is a tap mode as well.
@@ -100,11 +100,12 @@ const liveMode = (() => {
 
   // The bar moves when I speak. No sound at all for a second: say it while I still hold.
   function watch(mine) {
-    if (mine !== turn || phase !== "recording") { $("liveLevel").firstChild.style.width = "0"; return; }
+    if (mine !== turn || phase !== "recording") { mic = 0; $("liveLevel").firstChild.style.width = "0"; return; }
     const data = new Uint8Array(meter.fftSize);
     meter.getByteTimeDomainData(data);
     const peak = Math.max(...data.map(v => Math.abs(v - 128))) / 128;
     loudest = Math.max(loudest, peak);
+    mic = Math.min(1, Math.sqrt(peak) * 1.25);
     $("liveLevel").firstChild.style.width = Math.min(100, Math.round(Math.sqrt(peak) * 130)) + "%";
     if (performance.now() - startedAt > 1500) line(loudest < .008 ? PROBLEMS.silent : "");
     setTimeout(watch, 60, mine);
@@ -319,11 +320,14 @@ const liveMode = (() => {
       $("liveYou").hidden = true;
       line(testing ? "Test: nothing goes to an AI. " + hint() : hint());
       go("idle");
+      livePixels.start(root, () => ({ phase, level: phase === "recording" ? mic : phase === "speaking" && voiceSpeaking ? hostFace.loudness() : 0,
+        ink: phase === "recording" ? getComputedStyle(root).getPropertyValue("--hot").trim() : AGENT_META[seat()].color }));
       $("liveHold").focus({ preventScroll: true });
       // Start the AI now, so it is awake when I have finished my first question. This sends nothing.
       if (!testing) fetch("/api/projects/" + currentProjectId + "/warm", { method: "POST" }).catch(() => {});
       post("open").then(r => r.json()).then(r => { if (open && PROBLEMS[r.status]) line(PROBLEMS[r.status]); }).catch(() => {});
     } else {
+      livePixels.stop();
       micOff();
       hush();
       phase = "idle";
@@ -435,12 +439,17 @@ const liveMode = (() => {
     tap.append(makeNode("option", { value: "off" }, "Hold while I speak"), makeNode("option", { value: "on" }, "Tap to start, tap to send"));
     tap.value = tapMode() ? "on" : "off";
     tap.addEventListener("change", () => writeStorage("splitdeck.live.tap", tap.value));
+    const pixels = makeNode("select", { id: "settingsLivePixels", "aria-label": "Moving pixels" });
+    pixels.append(makeNode("option", { value: "on" }, "On"), makeNode("option", { value: "off" }, "Off"));
+    pixels.value = livePixels.on() ? "on" : "off";
+    pixels.addEventListener("change", () => writeStorage("splitdeck.live.pixels", pixels.value));
     const test = makeNode("button", { id: "settingsLiveTest", type: "button" }, "Test");
     test.addEventListener("click", () => setOpen(true, { test: true }));
     main.append(
       makeRow("Test my microphone", "Shows what live mode hears. No AI is asked", test),
       makeRow("Talk key", "Any key, also one from a key pad like the Ulanzi", key),
       makeRow("Hold or tap", "Key pads need tap", tap),
+      makeRow("Moving pixels", "Behind the host in live mode. They show who is talking", pixels),
       makeRow("My words", "Names live mode should know, one per line, up to 50", box));
   }
 

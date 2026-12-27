@@ -318,6 +318,39 @@ async function keysCheck() {
   return failures;
 }
 
+async function pixelCheck() {
+  const failures = [];
+  const check = (ok, name) => { if (!ok) failures.push("pixels: " + name); };
+  const wait = ms => new Promise(r => setTimeout(r, ms));
+  const lit = () => { const c = document.getElementById("livePixels"); const d = c.getContext("2d").getImageData(0, 0, c.width, c.height).data; let n = 0; for (let i = 3; i < d.length; i += 4) n += d[i] > 0; return n; };
+  const shot = () => document.getElementById("livePixels").toDataURL();
+  const calm = calmPref;
+  calmPref = false;
+  pickTarget("claude"); liveMode.setOpen(true); await wait(600);
+  check(livePixels.running() && lit() > 20, "rest: " + lit());
+  const a = shot(); await wait(400); check(a !== shot(), "moves");
+  const middle = document.elementFromPoint(innerWidth / 2, innerHeight / 2);
+  check(middle?.id !== "livePixels" && getComputedStyle(document.getElementById("livePixels")).pointerEvents === "none", "never in the way");
+  check(document.getElementById("livePanel").scrollHeight <= innerHeight + 1, "fits");
+  await liveMode.press(); await wait(900);
+  check(livePixels.mix().in > .9, "my voice flows in");
+  await liveMode.release(); 
+  let out = false;
+  for (let i = 0; i < 100 && !out; i++) { await wait(60); out = livePixels.mix().out > .5; }
+  check(out, "the answer goes out");
+  liveMode.setOpen(false);
+  check(!livePixels.running(), "stops when closed");
+  calmPref = true;
+  liveMode.setOpen(true); await wait(300);
+  const b = shot(); await wait(400); check(b === shot() && lit() > 20, "calm mode stands still");
+  liveMode.setOpen(false); calmPref = false;
+  writeStorage("splitdeck.live.pixels", "off");
+  liveMode.setOpen(true); await wait(200);
+  check(!livePixels.running(), "can be turned off");
+  liveMode.setOpen(false); writeStorage("splitdeck.live.pixels", "on"); calmPref = calm;
+  return failures;
+}
+
 async function shareCheck() {
   const failures = [];
   const check = (ok, name) => { if (!ok) failures.push("share: " + name); };
@@ -431,6 +464,7 @@ async function main() {
   await size(829, 1036);
   failures.push(...await evaluate(keysCheck));
   await size(390, 844);
+  failures.push(...await evaluate(pixelCheck));
   failures.push(...await evaluate(shareCheck));
   if (failures.length) throw Error(failures.join("\n"));
 }

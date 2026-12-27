@@ -29,7 +29,7 @@ from app.chat_sessions import ChatSessionPool
 from app.jobs import Jobs, current_job, short_title, submit
 from app.coach import build_coach_explain_prompt, build_where_was_i_prompt, run_coach_call
 from app.code_room import inject_code_token_meta, register_code_room_routes
-from app.auto_web import AUTO_WEB_NOTE, hold_back, search_first, search_question, wanted_search
+from app.auto_web import AUTO_WEB_NOTE, NO_WEB_ANSWER, NO_WEB_NOTE, hold_back, search_first, search_question, wanted_search
 from app.ears import SPOKEN_NOTE, Ears, register_live_routes
 from app.shared_files import MAX_FILES, SharedFiles, files_note, media, register_share_routes
 from app.db import Database
@@ -828,7 +828,7 @@ def create_app(
 
         if on_search and search_first(hint_text):
             return search(hint_text)
-        if on_search:
+        if not web and not use_tools:
             on_delta = hold_back(on_delta)
         context = "" if files else research["prompt"] if research else excerpt if use_tools else follow_up(all_msgs, web)
         can_use_pool = (
@@ -893,6 +893,8 @@ def create_app(
                 p += files_note(files)
                 if on_search:
                     p += AUTO_WEB_NOTE
+                elif files or proj.get("_spoken"):
+                    p += NO_WEB_NOTE
                 return p + SPOKEN_NOTE if proj.get("_spoken") else p
 
             def _fallback_one_shot(recap_prompt: str) -> AdapterResult:
@@ -995,7 +997,7 @@ def create_app(
 
             if on_search and (asked := wanted_search(cres.text)):
                 return search(search_question(asked, hint_text, all_msgs))
-            formatted = strip_missing_prefix(_format_reply_text(cres.text, cres.is_fake))
+            formatted = NO_WEB_ANSWER if wanted_search(cres.text) else strip_missing_prefix(_format_reply_text(cres.text, cres.is_fake))
             msg = store.add_message(
                 pid,
                 agent,

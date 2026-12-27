@@ -1,0 +1,31 @@
+/* Comfort: loaded last. Nothing on the main pages is smaller than 15 px, labels use Atkinson instead of the
+   computer font, and light text is warm instead of pure white. Titles keep the font of their look. */
+#layout :is(.hdr-btn, .hdr-btn span, .view-switch-btn, .slim-btn, .tools-label, .target-select, #btnSwapHost, #btnReading, #btnSound,
+  #btnComicEarlier, #btnComicLater, .comic-btn, .msg-play-btn, .orb-model-trigger, .orb-model-trigger small, .orb-pct, .orb-name, #hostLine,
+  .badge, .msg-time, .comic-caption-label, .comic-caption-text, .comic-page-count, #comicPageCount, .comic-tag-usage) {
+  font-family: var(--font-body) !important;
+  font-size: 15px !important;
+  letter-spacing: .01em;
+  font-variant-numeric: normal;
+}
+#layout :is(.hdr-btn, .hdr-btn span, .view-switch-btn, .slim-btn, #btnSwapHost, #btnReading, #btnSound, #btnComicEarlier, #btnComicLater, .comic-btn,
+  .msg-play-btn, .orb-name) { font-weight: 700; }
+/* Side panels, cards and small windows */
+body :is(button.d, .drawer-close, .hint, .card-title, .card-body, .card-body div, .proj-meta, .stat-row, .stat-row span, .usage-note, .usage-name span,
+  .what-read-box, #approvalList button, #missingList button, .read-label, .read-opt-btn, .sound-row, .sound-row label, .sound-row span, #faceButtons button, #modelPickerPanel label,
+  #newForm label, #rolesBar label, .vial-pct, .comic-more-row > span, .questions-line-text, #deltaChars, #fullChars, #activeWorkerText, .comic-name-tag):not(#projTitle):not(.orb-name) {
+  font-family: var(--font-body) !important;
+  font-size: 15px !important;
+}
+body.comic-theme-punk .comic-name-tag { font-family: "Permanent Marker", var(--font-body) !important; }
+#comicSeats .comic-seat, #comicSeats .comic-seat span { color: #f7f1e8; }
+#chatForm .action-strip, #chatForm .action-group { gap: 6px; }
+#chatForm .slim-btn { padding-left: 9px; padding-right: 9px; }
+#chatForm .target-select { width: 104px; }
+#layout .comic-tag-picker > span:not([class]) { font-size: 15px; }
+@media (max-width: 520px) {
+  #chatForm .target-select { width: 101px; }
+  #chatForm .tools-label { padding-left: 6px; padding-right: 6px; }
+  #layout :is(.hdr-btn, .view-switch-btn) { padding-left: 9px; padding-right: 9px; }
+}
+body :is(select, input[type="number"]), body textarea:not(#codeRoomView textarea) { font-family: var(--font-body); }

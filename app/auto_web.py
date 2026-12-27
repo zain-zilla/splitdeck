@@ -12,6 +12,9 @@ AUTO_WEB_NOTE = (
     f"{SIGN} <one search question in plain words that is clear without this chat, no private details>\n"
     "For everything else (ideas, writing, code, talk, things you know well) just answer and do not mention this."
 )
+# The same AI may know the sign from an earlier question. Here it must not use it.
+NO_WEB_NOTE = f"\n\nNo web search is possible for this question. Do not answer with {SIGN} If you would need the web, say so in one sentence."
+NO_WEB_ANSWER = "I would have to search the web for that. Please ask me again in the normal chat, without a file."
 ASKED = re.compile(rf"(?m)^[ \t>*_`#-]*{SIGN}[ \t*_`]*(\S.*)$", re.I)
 # Plain cases go straight to the search. That saves the first round.
 DIRECT = re.compile(r"\b(?:search|look\s*(?:it\s*)?up|google|check)\b.{0,60}\b(?:web|internet|online)\b|\b(?:latest|today'?s|current)\b.{0,30}\b(?:news|weather|price|version|exchange rate)\b", re.I | re.S)

@@ -404,7 +404,7 @@ const F={
     const box = canvas.getBoundingClientRect();
     pointer = [Math.max(-1,Math.min(1,(e.clientX-box.x)/box.width*2-1)),Math.max(-1,Math.min(1,(e.clientY-box.y)/box.height*2-1.1))];
   });
-  return {update,refresh,meter,pulse,
+  return {update,refresh,meter,loudness,pulse,
     listen(value) { if (listening !== value) { listening = value; refresh(); } },
     busy(value) { working = value; if (working) reaction = ""; refresh(); },
     speak(seat) {

@@ -32,6 +32,11 @@ module.exports = async function ({ evalFn, waitFor, setViewport, realClick }) {
           }
         }
         if (document.documentElement.scrollWidth > innerWidth + 1) throw Error("Overflow " + innerWidth);
+        for (const e of document.querySelectorAll("#layout :is(button, select, label, small, span, p, b, a)")) {
+          const own = [...e.childNodes].some(n => n.nodeType === 3 && n.textContent.trim().length > 1), s = getComputedStyle(e);
+          if (own && e.checkVisibility() && (parseFloat(s.fontSize) < 14 || /mono/.test(s.fontFamily.split(",")[0]) && !e.closest("pre,code") || s.fontStyle === "italic"))
+            throw Error("Hard to read " + innerWidth + " " + s.fontSize + " " + s.fontFamily.split(",")[0] + " " + e.outerHTML.slice(0, 120));
+        }
         if (small) { // the host and the avatars must stay visible, nothing on top of them
           const stage = document.querySelector(".stage").clientHeight;
           if (stage < 190) throw Error("Host is a thin strip " + innerWidth + " " + stage);

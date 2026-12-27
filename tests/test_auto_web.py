@@ -131,7 +131,20 @@ def test_off_in_live_mode_with_files_and_without_the_switch(room):
     says["claude"] = "Fine."
     ask("Latest news about looping", spoken=True)
     ask("Latest news about looping", auto_web=False)
-    assert not webs and all(SIGN not in p for _, p in chats)
+    assert not webs and not any("SplitDeck can search" in p for _, p in chats)
+
+
+@pytest.mark.parametrize("how", ["spoken", "file"])
+def test_the_sign_is_never_shown_or_spoken_where_no_search_is_possible(room, how):
+    db, says, chats, webs, ask, client = room
+    says["claude"] = "NEED WEB: secret words"
+    more = {"spoken": True}
+    if how == "file":
+        key = client.get("/").text.split('splitdeck-code-token" content="')[1].split('"')[0]
+        more = {"files": [client.post("/api/projects/1/shared", content=b"x", headers={"Origin": HOME, "X-SplitDeck-Code-Token": key, "X-File-Name": "a.txt"}).json()["id"]]}
+    events = ask("What is new?", **more)
+    assert not webs and "No web search is possible" in chats[0][1] and not any(e["type"] == "agent_delta" for e in events)
+    assert db.get_messages(1)[-1]["content"].startswith("I would have to search the web")
 
 
 def test_after_a_web_answer_the_next_question_can_search_again(room):
