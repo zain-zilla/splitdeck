@@ -426,7 +426,7 @@ def test_research_file_budget_and_fallback(tmp_path):
         (tmp_path / f"mix{i}.md").write_text("mix")
     assert len(research_files(tmp_path, "mix")) == 6
     for path in tmp_path.glob("mix*.md"):
-        path.write_text("mix" * 20000)
+        path.write_text("mix " * 15000)
     assert len(research_files(tmp_path, "mix")) == 2
     question = "How much does budget.md differ from the newest looper price?"
     assert plan_search(question, {"budget.md": "42"}, lambda *_: "no query")[1] == "newest looper price"

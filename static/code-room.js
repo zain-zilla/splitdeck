@@ -1717,8 +1717,49 @@
       }
     }
 
+    function hasUnsavedCode() {
+      return Boolean(state.openFile && (state.dirty || state.conflictPending));
+    }
+
+    function discardUnsavedCode() {
+      if (state.saveTimer) {
+        clearTimeout(state.saveTimer);
+        state.saveTimer = null;
+      }
+      state.dirty = false;
+      clearConflict();
+      state.openFile = "";
+      state.openSha = null;
+    }
+
+    function applyExternalFolder(nextFolder) {
+      const clean = String(nextFolder || "").trim();
+      state.folderPath = clean;
+      writeStore(STORAGE_FOLDER, clean);
+      if (!hasUnsavedCode()) {
+        state.openFile = "";
+        state.openSha = null;
+      }
+      if (state.nodes.folderInput) state.nodes.folderInput.value = clean;
+    }
+
+    function syncExternalSettings() {
+      const storedFont = parseInt(readStore(STORAGE_FONT_SIZE, String(state.codeFontSize)), 10);
+      if (Number.isFinite(storedFont) && storedFont !== state.codeFontSize) {
+        applyCodeFontSize(storedFont, { persist: false });
+      }
+      const storedFolder = readStore(STORAGE_FOLDER, "");
+      if (storedFolder && storedFolder !== state.folderPath && !hasUnsavedCode()) {
+        state.folderPath = storedFolder;
+        state.openFile = "";
+        state.openSha = null;
+        if (state.nodes.folderInput) state.nodes.folderInput.value = storedFolder;
+      }
+    }
+
     async function enter() {
       buildShell();
+      syncExternalSettings();
       if (ctx && typeof ctx.closeOverlays === "function") {
         ctx.closeOverlays();
       }
@@ -1777,17 +1818,30 @@
       });
     }
 
-    return {
+    const controllerApi = {
       enter,
       leave,
       isActive: () => state.active,
       bindControls,
       readCodeToken,
+      hasUnsavedCode,
+      getOpenFile: () => state.openFile || "",
+      getFolderPath: () => state.folderPath || "",
+      saveUnsavedCode: () => saveCurrentFile({ force: false, auto: false }),
+      discardUnsavedCode,
+      applyExternalFolder,
+      applyExternalFontSize: (px) => applyCodeFontSize(px, { persist: true }),
+      syncExternalSettings,
     };
+    activeController = controllerApi;
+    return controllerApi;
   }
+
+  let activeController = null;
 
   return {
     createCodeRoomController,
+    getActiveController: () => activeController,
     readCodeToken,
     tokenizePythonLines,
     findMatchingBracket,

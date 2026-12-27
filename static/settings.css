@@ -1,0 +1,741 @@
+/* ============================================================================
+   SplitDeck Settings Page
+   Matches Settings_page.png and settings_example.html in both Alien & Punk.
+   ============================================================================ */
+
+/* Header & More trigger buttons */
+#btnSettings {
+  display: none;
+}
+body.view-list #btnSettings {
+  display: inline-flex;
+}
+body.view-comic #btnSettings {
+  display: none !important;
+}
+
+/* Hide Sound and Reading in List header so the header stays on one line.
+   Their panels and IDs remain in the page; on phone List, #btnSound sits in .host-bar. */
+body.view-list .deck-header #btnSound,
+body.view-list .deck-header #btnReading {
+  display: none !important;
+}
+
+@media (min-width: 681px) and (max-width: 960px) {
+  body.view-list .deck-header {
+    gap: 4px;
+    padding: 1px 8px;
+  }
+  body.view-list .deck-header .header-actions {
+    gap: 4px;
+  }
+  body.view-list .deck-header .hdr-btn,
+  body.view-list .deck-header .view-switch-btn {
+    padding: 0 7px;
+  }
+}
+
+@media (max-width: 520px) {
+  body.view-list .deck-header {
+    gap: 3px;
+    padding: 6px 6px;
+  }
+  body.view-list .deck-header .header-actions {
+    gap: 3px;
+  }
+  body.view-list .deck-header .hdr-btn {
+    padding: 0 5px;
+    font-size: 12px;
+  }
+  body.view-list .deck-header .view-switch-btn {
+    padding: 0 5px;
+    font-size: 12px;
+  }
+}
+
+/* Full-page overlay over SplitDeck */
+.settings-view {
+  --st-veil: #050b0ab0;
+  --st-ink: #eef3f1;
+  --st-soft: #c9d7d2;
+  --st-card: #141c1af2;
+  --st-line: #5b7a71;
+  --st-hot: #a9f0dc;
+  --st-hotink: #08211b;
+  --st-bgi: url("/static/look/shell.webp");
+  --st-head: "Unbounded", "Atkinson Hyperlegible Next", system-ui, sans-serif;
+  --st-body: "Atkinson Hyperlegible Next", system-ui, -apple-system, "Segoe UI", sans-serif;
+  --st-rad: 14px;
+
+  display: none;
+  position: fixed;
+  inset: 0;
+  z-index: 45;
+  width: 100vw;
+  height: 100dvh;
+  overflow: hidden;
+  font-family: var(--st-body);
+  font-size: 17px;
+  line-height: 1.5;
+  letter-spacing: 0.01em;
+  font-style: normal;
+  text-align: left;
+  color: var(--st-ink);
+  background: linear-gradient(var(--st-veil), var(--st-veil)), var(--st-bgi) center / cover no-repeat;
+}
+
+body.comic-theme-punk .settings-view {
+  --st-veil: #0d0418b8;
+  --st-ink: #fff1e2;
+  --st-soft: #e2d0ee;
+  --st-card: #1b0b2bf2;
+  --st-line: #8b5fb5;
+  --st-hot: #ff4fa0;
+  --st-hotink: #16020a;
+  --st-bgi: url("/static/look/shell_punk2.webp");
+  --st-head: "Rubik Dirt", "Atkinson Hyperlegible Next", system-ui, sans-serif;
+  --st-rad: 5px 9px 4px 10px;
+}
+
+body.settings-open .settings-view {
+  display: block;
+}
+
+.settings-view *,
+.settings-view *::before,
+.settings-view *::after {
+  box-sizing: border-box;
+  font-style: normal !important;
+}
+
+.settings-view [hidden] {
+  display: none !important;
+}
+
+/* Keep existing Model Picker visible on top of Settings when opened from The three AIs */
+body.settings-open .panel-wrap {
+  z-index: auto !important;
+  overflow: visible !important;
+}
+
+body.settings-open main {
+  overflow: visible !important;
+}
+
+body.settings-open #modelPickerPanel.open {
+  position: fixed !important;
+  top: 50% !important;
+  left: 50% !important;
+  right: auto !important;
+  transform: translate(-50%, -50%) !important;
+  width: min(380px, calc(100vw - 28px)) !important;
+  max-height: calc(100dvh - 28px) !important;
+  overflow-y: auto !important;
+  z-index: 60 !important;
+  box-shadow: 0 20px 60px rgba(0, 0, 0, 0.88) !important;
+}
+
+.settings-picker-scrim {
+  position: fixed;
+  inset: 0;
+  z-index: 55;
+  background: rgba(0, 0, 0, 0.58);
+}
+
+/* Inner layout matching settings_example.html */
+.st-set {
+  height: 100dvh;
+  max-height: 100dvh;
+  display: grid;
+  grid-template-rows: auto 1fr;
+  gap: 12px;
+  padding: 14px;
+  max-width: 1180px;
+  margin: 0 auto;
+  overflow: hidden;
+}
+
+.st-top {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+}
+
+.st-title {
+  font-family: var(--st-head);
+  font-size: 26px;
+  font-weight: 600;
+  line-height: 1.1;
+  margin: 0;
+  flex: 1 1 auto;
+  min-width: 0;
+  color: var(--st-ink);
+  text-align: left;
+}
+
+.st-h2 {
+  font-family: var(--st-head);
+  font-size: 22px;
+  font-weight: 600;
+  line-height: 1.2;
+  margin: 0;
+  color: var(--st-ink);
+  text-align: left;
+}
+
+body.comic-theme-punk .st-title {
+  font-size: 32px;
+  font-weight: 400;
+}
+
+body.comic-theme-punk .st-h2 {
+  font-size: 27px;
+  font-weight: 400;
+}
+
+.st-mid {
+  display: grid;
+  grid-template-columns: 212px 1fr;
+  gap: 12px;
+  min-height: 0;
+  min-width: 0;
+  overflow: hidden;
+}
+
+.st-nav {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-height: 0;
+  min-width: 0;
+  overflow: hidden;
+}
+
+.st-view-btn,
+.settings-view button,
+.settings-view select,
+.settings-view input[type="text"],
+.settings-view input[type="number"] {
+  font-family: var(--st-body);
+  font-weight: 600;
+  font-size: 17px;
+  line-height: 1.25;
+  min-height: 48px;
+  padding: 0 14px;
+  border-radius: var(--st-rad);
+  border: 1.5px solid var(--st-line);
+  background: var(--st-card);
+  color: var(--st-ink);
+  box-shadow: none;
+  text-align: left;
+}
+
+.settings-view button {
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 44px;
+}
+
+.settings-view select {
+  cursor: pointer;
+  max-width: 100%;
+}
+
+.settings-view input[type="text"],
+.settings-view input[type="number"] {
+  max-width: 100%;
+  min-width: 0;
+}
+
+.settings-view :focus-visible {
+  outline: 3px solid var(--st-ink) !important;
+  outline-offset: 2px !important;
+}
+
+.st-nav button {
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 11px;
+  text-align: left;
+  border-left: 7px solid var(--c);
+  width: 100%;
+  min-height: 48px;
+  padding: 6px 12px;
+}
+
+.st-nav svg {
+  width: 23px;
+  height: 23px;
+  flex: none;
+  stroke: var(--c);
+  fill: none;
+  stroke-width: 2.1;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.st-nav button[aria-current="page"] {
+  background: var(--c);
+  color: #120a16;
+  border-color: var(--c);
+}
+
+.st-nav button[aria-current="page"] svg {
+  stroke: #120a16;
+}
+
+.settings-view button.on {
+  background: var(--st-hot);
+  color: var(--st-hotink);
+  border-color: var(--st-hot);
+}
+
+.settings-view button:disabled,
+.settings-view select:disabled,
+.settings-view input:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.st-main {
+  background: var(--st-card);
+  border: 1.5px solid var(--st-line);
+  border-top: 7px solid var(--c, var(--st-hot));
+  border-radius: var(--st-rad);
+  padding: 16px;
+  overflow-y: auto;
+  overflow-x: hidden;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+/* Rows & controls */
+.st-row {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding-top: 14px;
+  border-top: 1.5px solid color-mix(in srgb, var(--st-line) 45%, transparent);
+  flex-wrap: wrap;
+  min-width: 0;
+}
+
+.st-row:first-of-type {
+  border-top: 0;
+  padding-top: 0;
+}
+
+.st-row-text {
+  flex: 1 1 220px;
+  min-width: 0;
+  text-align: left;
+}
+
+.st-row-text b {
+  display: block;
+  font-size: 17px;
+  font-weight: 700;
+  color: var(--st-ink);
+}
+
+.st-row-text span {
+  display: block;
+  font-size: 16px;
+  color: var(--st-soft);
+}
+
+.st-inline-code {
+  display: inline !important;
+  font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+  font-weight: 700;
+  color: var(--st-ink) !important;
+}
+
+.st-group {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+  align-items: center;
+}
+
+.st-row.is-locked {
+  opacity: 0.72;
+}
+
+.st-lock-note {
+  font-size: 16px;
+  font-weight: 600;
+  color: var(--st-soft);
+}
+
+/* Look picture cards */
+.st-pics {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 12px;
+  min-width: 0;
+}
+
+.st-pics button {
+  padding: 0;
+  overflow: hidden;
+  display: grid;
+  grid-template-columns: 1fr;
+  grid-template-rows: 1fr 46px;
+  justify-content: stretch;
+  align-items: stretch;
+  justify-items: stretch;
+  height: 190px;
+  border-width: 3px;
+  min-width: 0;
+}
+
+.st-pics button > .st-pic-img {
+  background: var(--p) center / contain no-repeat #0b0610;
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+.st-pics button > span {
+  display: grid;
+  place-items: center;
+  width: 100%;
+  height: 100%;
+  font-size: 17px;
+  font-weight: 700;
+}
+
+.st-pics button.on {
+  box-shadow: 0 0 0 3px var(--st-hot);
+}
+
+/* Switches (role="switch") */
+.settings-view button.st-sw {
+  width: 64px;
+  min-width: 64px;
+  min-height: 44px;
+  height: 44px;
+  border: 0;
+  background: none;
+  padding: 5px 0;
+  position: relative;
+  flex: none;
+  display: block;
+}
+
+.settings-view button.st-sw::before {
+  content: "";
+  display: block;
+  height: 34px;
+  border-radius: 20px;
+  background: rgba(0, 0, 0, 0.45);
+  border: 2px solid var(--st-line);
+}
+
+.settings-view button.st-sw::after {
+  content: "";
+  position: absolute;
+  left: 5px;
+  top: 10px;
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  background: var(--st-soft);
+  transition: left 0.15s ease, background-color 0.15s ease;
+}
+
+.settings-view button.st-sw[aria-checked="true"]::before {
+  background: var(--st-hot);
+  border-color: var(--st-hot);
+}
+
+.settings-view button.st-sw[aria-checked="true"]::after {
+  left: 35px;
+  background: var(--st-hotink);
+}
+
+/* Range sliders */
+.st-range-wrap {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.settings-view input[type="range"] {
+  font-family: var(--st-body);
+  font-size: 16px;
+  width: 200px;
+  max-width: 100%;
+  height: 44px;
+  min-height: 44px;
+  accent-color: var(--st-hot);
+  background: transparent;
+  border: 0;
+  padding: 0;
+}
+
+.st-range-val {
+  min-width: 52px;
+  font-size: 16px;
+  font-weight: 700;
+  color: var(--st-ink);
+  text-align: left;
+}
+
+/* AI cards */
+.st-ai {
+  display: grid;
+  grid-template-columns: 62px minmax(0, 1fr) auto;
+  gap: 6px 14px;
+  align-items: center;
+  padding: 12px;
+  border: 1.5px solid var(--st-line);
+  border-left: 7px solid var(--a);
+  border-radius: var(--st-rad);
+  background: rgba(0, 0, 0, 0.28);
+  min-width: 0;
+}
+
+.st-ai img {
+  width: 62px;
+  height: 62px;
+  object-fit: contain;
+  display: block;
+}
+
+.st-ai-info {
+  min-width: 0;
+}
+
+.st-ai-head {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.st-ai-head b {
+  font-size: 17px;
+  color: var(--st-ink);
+}
+
+.st-bar {
+  height: 10px;
+  border-radius: 6px;
+  background: rgba(0, 0, 0, 0.52);
+  overflow: hidden;
+  margin-top: 6px;
+}
+
+.st-bar > i {
+  display: block;
+  height: 100%;
+  background: var(--a);
+}
+
+.st-say {
+  display: block;
+  margin-top: 4px;
+  font-size: 16px;
+  color: var(--st-soft);
+}
+
+.st-ai-btn-col {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 4px;
+}
+
+.st-ok {
+  color: #8ff0bd;
+  font-weight: 700;
+  font-size: 16px;
+}
+
+.st-no {
+  color: #ffcf7a;
+  font-weight: 700;
+  font-size: 16px;
+}
+
+/* Reading preview box (uses live CSS reading vars!) */
+.st-paper {
+  border-radius: var(--st-rad);
+  padding: 14px 16px;
+  background: var(--comic-paper, #f6f1e4);
+  color: var(--comic-paper-ink, #1b1714);
+  border: 1.5px solid var(--st-line);
+  font-family: var(--read-font, var(--st-body));
+  font-size: calc(17px * var(--read-scale, 1));
+  line-height: var(--read-leading, 1.45);
+  letter-spacing: var(--read-tracking, 0.01em);
+  max-width: 100%;
+  overflow-wrap: anywhere;
+  text-align: left;
+}
+
+.st-paper-inner {
+  max-width: var(--read-measure, 60ch);
+}
+
+/* Folder & limit rows */
+.st-inline-form {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  flex: 1 1 280px;
+  min-width: 0;
+}
+
+.st-inline-form.st-folder-form {
+  flex: 1 1 100%;
+  flex-wrap: nowrap;
+}
+
+.st-inline-form input[type="text"] {
+  flex: 1 1 180px;
+  width: 100%;
+  min-width: 0;
+}
+
+.st-inline-form input[type="number"] {
+  width: 136px;
+}
+
+.st-status {
+  width: 100%;
+  font-size: 16px;
+  color: var(--st-soft);
+  margin-top: 4px;
+}
+
+.st-status.is-error {
+  color: #ffcf7a;
+  font-weight: 600;
+}
+
+.st-status.is-ok {
+  color: #8ff0bd;
+  font-weight: 600;
+}
+
+.st-confirm-box {
+  width: 100%;
+  margin-top: 8px;
+  padding: 12px;
+  border-radius: var(--st-rad);
+  border: 1.5px solid #ffcf7a;
+  background: rgba(0, 0, 0, 0.42);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.st-confirm-box p {
+  margin: 0;
+  font-size: 16px;
+  color: var(--st-ink);
+}
+
+/* Responsive breakpoint at 700px */
+@media (min-width: 700px) {
+  #settingsBack {
+    display: none !important;
+  }
+}
+
+@media (max-width: 699px) {
+  .st-set {
+    padding: 10px;
+    gap: 10px;
+  }
+
+  .st-mid {
+    grid-template-columns: 1fr;
+    grid-template-rows: 1fr;
+  }
+
+  .st-nav {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    align-content: start;
+    gap: 8px;
+    overflow-y: auto;
+  }
+
+  .st-nav button {
+    padding: 6px 9px;
+    font-size: 16px;
+    gap: 8px;
+    min-height: 48px;
+  }
+
+  .st-pics button {
+    height: 150px;
+  }
+
+  /* List view on narrow screens: Back is hidden, main section is hidden */
+  .settings-view:not(.in-section) #settingsBack {
+    display: none !important;
+  }
+
+  .settings-view:not(.in-section) .st-main {
+    display: none !important;
+  }
+
+  /* Section view on narrow screens: nav is hidden, Back & main are shown */
+  .settings-view.in-section .st-nav {
+    display: none !important;
+  }
+
+  .settings-view .st-ai {
+    grid-template-columns: 52px minmax(0, 1fr);
+  }
+
+  .settings-view .st-ai img {
+    width: 52px;
+    height: 52px;
+  }
+
+  .settings-view .st-ai-btn-col {
+    grid-column: 1 / -1;
+    align-items: flex-start;
+  }
+
+  .settings-view input[type="range"] {
+    width: 100%;
+    flex: 1 1 160px;
+  }
+
+  .st-range-wrap {
+    width: 100%;
+  }
+}
+
+/* Respect Calm mode and reduced motion */
+body.calm .settings-view *,
+body.calm .settings-view *::before,
+body.calm .settings-view *::after {
+  animation: none !important;
+  transition: none !important;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .settings-view *,
+  .settings-view *::before,
+  .settings-view *::after {
+    animation: none !important;
+    transition: none !important;
+  }
+}
