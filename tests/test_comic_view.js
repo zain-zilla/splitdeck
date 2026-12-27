@@ -261,6 +261,11 @@ async function checkMoreMenu() {
   if (!panel.getClientRects().length) issues.push("More invisible at " + innerWidth);
   for (const b of panel.querySelectorAll("button")) {
     if (b.id === "btnCloseComicMore") continue;
+    // These three live in Settings now. Their buttons must stay hidden here.
+    if (["comicMoreReading", "comicMoreSound", "comicMoreSwapHost"].includes(b.id)) {
+      if (b.checkVisibility()) issues.push("Still in More " + b.id);
+      continue;
+    }
     let received = false;
     const probe = e => { received = true; e.stopImmediatePropagation(); };
     b.addEventListener("click", probe, true);
