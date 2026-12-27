@@ -410,6 +410,7 @@
           kind,
           sources: msg.sources, fileLabel: msg.file_label, requestedFile: msg.requested_file, details: msg.details,
           fullText: cleanChatText(kind, msg.content, Boolean(msg.streaming)),
+          autoInfo: msg.auto_info,
           model: msg.model || "",
           strength: msg.strength || "",
           firstWordMs: msg.first_word_ms,
@@ -963,7 +964,7 @@
       const ai = panel.seat !== "host";
       const showWhereWasI = !ai && isLastMessageOlderThan3Hours(ctx.getState()?.messages);
       const controls = JSON.stringify([
-        panel.retryQuestion, Boolean(refs.preview.hidden), Boolean(panel.details), panel.title, panel.kind, panel.streaming, panel.thinking, panel.isFake,
+        panel.messageId, panel.retryQuestion, Boolean(refs.preview.hidden), Boolean(panel.details), panel.title, panel.kind, panel.streaming, panel.thinking, panel.isFake,
         panel.entries?.length, Boolean(panel.fullText), panel.needsSummariseButton,
         panel.needsSummariseButton && ctx.isBusy(), showWhereWasI,
         ai && ctx.getSeatTagMeta(panel.seat, panel), ai && ctx.getUsagePercent(panel.seat),
@@ -996,6 +997,7 @@
         actions.appendChild(btnAll);
       }
 
+      if (ai && panel.autoInfo) ctx.addStronger?.(actions, { sender: panel.seat, auto_info: panel.autoInfo });
       if (panel.retryQuestion) {
         const retry = document.createElement("button");
         retry.type = "button";

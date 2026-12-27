@@ -187,12 +187,12 @@ def test_resolve_model_and_effort_auto_vs_overrides_and_speaker() -> None:
         "gpt": parse_codex_model_list(SAMPLE_CODEX_LIST),
     }
 
-    # Auto keeps today's exact behavior
-    assert resolve_model_and_effort("claude", "chat", "hi", None, catalog, is_persistent_chat=True) == ("haiku", "")
+    # Auto uses only catalog entries. This fixture has no Haiku.
+    assert resolve_model_and_effort("claude", "chat", "hi", None, catalog, is_persistent_chat=True) == ("", "")
     assert resolve_model_and_effort("claude", "chat", "please @opus help", None, catalog, is_persistent_chat=True) == ("opus", "")
     assert resolve_model_and_effort("gpt", "chat", "hi", None, catalog, is_persistent_chat=True) == ("gpt-default", "low")
-    assert resolve_model_and_effort("gpt", "plan", "hi", None, catalog, is_persistent_chat=False) == ("gpt-default", "")
-    assert resolve_model_and_effort("gemini", "chat", "hi", None, catalog, is_persistent_chat=True) == ("gemini-default", "")
+    assert resolve_model_and_effort("gpt", "plan", "hi", None, catalog, is_persistent_chat=False) == ("gpt-default", "medium")
+    assert resolve_model_and_effort("gemini", "chat", "hi", None, catalog, is_persistent_chat=True) == ("gemini-4-neon-low", "")
 
     # Overrides
     prefs = {

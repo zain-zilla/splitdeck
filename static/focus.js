@@ -248,7 +248,7 @@
       }
 
       const spk = $("focusSpeaker");
-      if (spk && cur) spk.textContent = cur.title || "Focus";
+      if (spk && cur) spk.textContent = [cur.title || "Focus", cur.message?.auto_info?.label].filter(Boolean).join(" · ");
 
       const cnt = $("focusCounter");
       if (cnt) {
@@ -301,6 +301,7 @@
           } else {
             bodyEl.textContent = nextText;
           }
+          ctx.addStronger?.(bodyEl, cur.message);
         }
       }
 

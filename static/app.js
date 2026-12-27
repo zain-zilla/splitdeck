@@ -1432,6 +1432,10 @@ function formatModelPrefPill(agent, pref) {
   const s = pref.strength || "auto";
   let label = shortModelName(agent, m);
   let strength = s;
+  if (m === "auto" && s === "auto") {
+    return currentState?.messages?.findLast(msg => msg.sender === agent &&
+      msg.kind !== "speaker_summary" && msg.auto_info)?.auto_info.label || "Auto";
+  }
   if (m === "auto") {
     const last = currentState?.messages?.findLast(msg =>
       msg.sender === agent && msg.used_auto && !["error", "speaker_summary", "speaker_error"].includes(msg.kind) &&
@@ -1712,14 +1716,14 @@ function createMessageElement(m) {
     kindSpan.textContent = m.kind;
     badges.appendChild(kindSpan);
   }
-  if (isAiSender && !isFake) {
+  if (isAiSender && (m.auto_info || !isFake)) {
     const rawModel = String(m.model || "").trim();
     const rawStrength = String(m.strength || "").trim().toLowerCase();
     const modelLabel = formatReportedModelLabel(m.sender, rawModel, rawStrength);
     const metaText = rawStrength ? `${modelLabel} · ${rawStrength}` : modelLabel;
     const modelSpan = document.createElement("span");
     modelSpan.className = "msg-time msg-model-meta";
-    modelSpan.textContent = metaText;
+    modelSpan.textContent = m.auto_info?.label || metaText;
     if (rawModel && !PLACEHOLDER_MODELS.has(rawModel.toLowerCase())) {
       modelSpan.title = rawStrength ? `${rawModel} (${rawStrength})` : rawModel;
     }
@@ -1800,6 +1804,7 @@ function createMessageElement(m) {
 
   article.appendChild(head);
   article.appendChild(body);
+  addStronger(article, m);
 
   if (m.kind === "error") {
     const errMatch = String(m.content || "").match(/^(CLAUDE|GEMINI|GPT)\s+did not answer/i);
@@ -2510,7 +2515,27 @@ el("btnComicMore").addEventListener("click", () => {
   el("toolsMaster").checked = webOn() || el("chkUseTools").checked;
 });
 
-async function sendLiveChat(txt, target, draft = txt, useTools = false, web = webOn()) {
+function addStronger(parent, message) {
+  const info = message?.auto_info;
+  if (!info?.question || info.level === "high") return;
+  const button = document.createElement("button");
+  button.type = "button";
+  button.className = "comic-btn stronger";
+  button.textContent = "Stronger";
+  button.onclick = event => {
+    event.stopPropagation();
+    if (busy || currentState?.active_round) return;
+    const pref = getAgentModelPref(message.sender);
+    if (pref.model !== "auto" || pref.strength !== "auto") {
+      showRoundNotice("Switch this AI to Auto to use Stronger.");
+      return;
+    }
+    sendLiveChat(info.question, message.sender, "", info.use_tools, info.web, info);
+  };
+  parent.append(button);
+}
+
+async function sendLiveChat(txt, target, draft = txt, useTools = false, web = webOn(), retry = null) {
   const view = selection;
   const id = currentProjectId;
   let completed = false;
@@ -2519,8 +2544,8 @@ async function sendLiveChat(txt, target, draft = txt, useTools = false, web = we
   const feed = el("feed");
   const msgList = el("messagesList");
   stoppedAgentsNotice = [];
-  const web_answer_id = useTools && !web && target !== "note" ? selectedAnswerId : null;
-  if (web_answer_id) clearWebAnswer();
+  const web_answer_id = retry ? retry.web_answer_id : useTools && !web && target !== "note" ? selectedAnswerId : null;
+  if (!retry && web_answer_id) clearWebAnswer();
   const progress = el("webProgress");
   const started = performance.now();
   progress.hidden = !web || target === "note";
@@ -2534,7 +2559,7 @@ async function sendLiveChat(txt, target, draft = txt, useTools = false, web = we
     const res = await fetch(`/api/projects/${currentProjectId}/chat/stream`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ text: txt, target, use_tools: useTools, web, web_answer_id, trust_search: localStorage.getItem(trustKey(id)) === "true" }),
+      body: JSON.stringify({ text: txt, target, use_tools: useTools, web, web_answer_id, stronger_from: retry?.level, trust_search: localStorage.getItem(trustKey(id)) === "true" }),
     });
 
     if (res.status === 409) {
@@ -3118,6 +3143,7 @@ if (window.SplitDeckComic && typeof window.SplitDeckComic.createComicController 
         syncQuestionsSlot();
       }
     },
+    addStronger,
     openModelPicker: (ag) => openModelPicker(ag),
     resetToAuto: (ag) => saveAgentModelPref(ag, "auto", "auto"),
     hasModelOverride: (ag) => {
@@ -3125,6 +3151,7 @@ if (window.SplitDeckComic && typeof window.SplitDeckComic.createComicController 
       return pref.model !== "auto" || pref.strength !== "auto";
     },
     getSeatTagMeta: (ag, panel) => {
+      if (panel?.autoInfo) return panel.autoInfo.label;
       if (panel && panel.model && !panel.isFake && !PLACEHOLDER_MODELS.has(String(panel.model).trim().toLowerCase())) {
         const lbl = formatReportedModelLabel(ag, panel.model, panel.strength || "");
         return panel.strength ? `${lbl} · ${panel.strength}` : lbl;
@@ -3169,6 +3196,7 @@ if (window.SplitDeckReadAlong && typeof window.SplitDeckReadAlong.createReadAlon
 }
 if (window.SplitDeckFocus && typeof window.SplitDeckFocus.createFocusController === "function") {
   focusController = window.SplitDeckFocus.createFocusController({
+    addStronger,
     getState: () => currentState,
     isVoiceSpeaking: () => voiceSpeaking,
     speakText: (text, opts) => speakText(text, opts),

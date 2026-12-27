@@ -1012,6 +1012,30 @@
 
     function renderAisSection(main) {
       const cardRefs = [];
+      const mode = makeNode("select", { id: "strengthMode" });
+      for (const option of ["Save", "Balanced", "Best"]) {
+        mode.append(makeNode("option", { value: option.toLowerCase() }, option));
+      }
+      const label = makeNode("label", { className: "auto-setting" }, "Project strength ");
+      label.append(mode);
+      main.append(label);
+      mode.onchange = async () => {
+        const project = getLiveAppState()?.project;
+        if (!project) return;
+        mode.disabled = true;
+        try {
+          const result = await api("/api/projects/" + project.id + "/settings", {
+            method: "PATCH", body: JSON.stringify({ strength_mode: mode.value }),
+          });
+          if (getLiveAppState()?.project.id === project.id) {
+            getLiveAppState().project.strength_mode = result.state.project.strength_mode;
+          }
+        } catch (error) {
+          showRoundNotice(error.message);
+        } finally {
+          syncCards();
+        }
+      };
 
       for (const ai of AI_CARDS) {
         const card = makeNode("div", { className: "st-ai", "data-settings-ai": ai.key });
@@ -1075,6 +1099,8 @@
         const usageData = state.usageCache || getLiveUsageData();
         const appState = getLiveAppState();
         const projOpen = hasOpenProject();
+        mode.disabled = !projOpen;
+        mode.value = appState?.project?.strength_mode || "balanced";
         for (const ref of cardRefs) {
           const provider = usageData && usageData.providers && usageData.providers[ref.ai.key];
           const pct = computePercentLeft(provider);
@@ -1690,7 +1716,7 @@
         state.nodes.btnHeader.setAttribute("aria-expanded", "true");
       }
 
-      selectSection(state.section, { enterNarrow: false, persist: false });
+      selectSection(state.section, { enterNarrow: Boolean(section), persist: false });
 
       const firstFocus =
         (state.nodes.nav && state.nodes.nav.querySelector(`[data-settings-section="${state.section}"]`)) ||

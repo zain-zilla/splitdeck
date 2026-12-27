@@ -36,3 +36,9 @@ The same seven tests failed as in the previous sandbox run.
 - Tests. Three Node syntax checks and research_file_budget_and_fallback passed.
 - Next. Smart strength.
 - Open. Browser checks in step 4. Live voice and Claude excluded.
+
+## Batch 3A step 2 - Choose Auto strength from job, project and known usage
+- Done. Saved project mode, level and reason, wired catalog choices and one-step Stronger retries for Auto answers. Kept manual mappings and @opus.
+- Tests. 14 model and catalog tests passed after updating obsolete Auto expectations. Four JS syntax checks passed.
+- Next. Pre-send hints.
+- Open. Full rule matrix and layout checks in step 4.

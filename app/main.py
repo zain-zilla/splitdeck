@@ -33,6 +33,7 @@ from app.models_catalog import (
     ModelCatalogCache,
     extract_strength_from_slug,
     normalize_model_prefs,
+    smart_strength,
     resolve_model_and_effort,
 )
 from app.protocol import (
@@ -123,6 +124,7 @@ class ProjectCreate(BaseModel):
 
 
 class ProjectSettingsUpdate(BaseModel):
+    strength_mode: str | None = None
     planner: str | None = None
     builder: str | None = None
     checker_1: str | None = None
@@ -139,6 +141,7 @@ class SearchDecision(BaseModel):
 
 
 class ChatInput(BaseModel):
+    stronger_from: str | None = Field(default=None, pattern="^(low|medium)$")
     text: str = Field(..., min_length=1)
     target: str | None = Field(default=None, pattern="^(claude|gemini|gpt|all|both|note)$")
     use_tools: bool = False
@@ -204,6 +207,21 @@ def create_app(
     quota_provider: UsageProvider = usage_provider or CliUsageProvider()
     # Chat never waits on a quota CLI. Reuse only known, unexpired zero windows.
     blocked_until: dict[str, float] = {}
+    usage_snapshot = {}
+
+    def decide(proj, agent, phase, text):
+        limits = (parse_claude_rate_limit_event(store.get_provider_limit(agent))
+                  if agent == "claude" else usage_snapshot.get(agent, {}))
+        return smart_strength(phase, text, proj.get("strength_mode", "balanced"),
+                              [w for w in limits.get("windows", []) if not w.get("reset_epoch")
+                               or w["reset_epoch"] > time.time()], proj.get("_stronger_from"))
+
+    def auto_info(proj, agent, text, decision, **retry):
+        if not _used_auto(proj, agent, text):
+            return None
+        level, reason = decision
+        return {"level": level, "label": f"{level.title()}, {reason}", **retry}
+
 
     def quota_error(agent: str) -> str:
         reset = blocked_until.get(agent, 0)
@@ -490,7 +508,7 @@ def create_app(
             "",
             proj.get("model_prefs"),
             catalog_cache.get_catalog(),
-            is_persistent_chat=use_pool_coach,
+            is_persistent_chat=use_pool_coach, decision=decide(proj, agent, phase, ""),
         )
 
         t0 = time.perf_counter()
@@ -584,13 +602,15 @@ def create_app(
             and persistent_pool is not None
             and (agent != "gpt" or effective_gpt_mode == "codex" or custom_chat_pool_injected)
         )
+        job_text = hint_text or ("" if phase == "speaker_summary" else proj["brief"])
+        decision = decide(proj, agent, phase, job_text)
         model, effort = resolve_model_and_effort(
             agent,
             phase,
-            hint_text or proj["brief"],
+            job_text,
             proj.get("model_prefs"),
             catalog_cache.get_catalog(),
-            is_persistent_chat=use_pool_summary,
+            is_persistent_chat=use_pool_summary, decision=decision,
         )
         d_chars = len(prompt) if delta_chars is None else delta_chars
         f_chars = len(prompt) if full_chars is None else full_chars
@@ -687,6 +707,7 @@ def create_app(
             agent,
             formatted,
             kind=phase,
+            auto_info=auto_info(proj, agent, job_text, decision),
             used_auto=_used_auto(proj, agent, hint_text),
             model=effective_model,
             strength=effective_strength,
@@ -803,13 +824,17 @@ def create_app(
             and persistent_pool is not None
             and (agent != "gpt" or effective_gpt_mode == "codex" or custom_chat_pool_injected)
         )
+        job = "web" if web else "chat"
+        decision = decide(proj, agent, job, hint_text)
+        info = auto_info(proj, agent, hint_text, decision, question=hint_text,
+                         use_tools=use_tools or bool(research), web=web, web_answer_id=proj.get("_answer_id"))
         model, effort = resolve_model_and_effort(
             agent,
-            "web" if web and agent == "gemini" else "chat",
+            job,
             hint_text or proj["brief"],
             proj.get("model_prefs"),
             catalog_cache.get_catalog(),
-            is_persistent_chat=can_use_pool,
+            is_persistent_chat=can_use_pool, decision=decision,
         )
 
         if cancel_event and cancel_event.is_set():
@@ -857,7 +882,7 @@ def create_app(
                     hint_text or proj["brief"],
                     proj.get("model_prefs"),
                     catalog_cache.get_catalog(),
-                    is_persistent_chat=False,
+                    is_persistent_chat=False, decision=decision,
                 )
                 fb = run_one_shot(recap_prompt, shot_effort=fb_effort)
                 return AdapterResult(
@@ -957,6 +982,7 @@ def create_app(
                 agent,
                 formatted,
                 kind="chat",
+                auto_info=info,
                 used_auto=_used_auto(proj, agent, hint_text),
                 model=effective_model,
                 strength=effective_strength,
@@ -1133,6 +1159,7 @@ def create_app(
             agent,
             formatted,
             kind="web" if web else "chat",
+            auto_info=info,
             used_auto=_used_auto(proj, agent, hint_text),
             model=effective_model,
             strength=effective_strength,
@@ -1503,6 +1530,7 @@ def create_app(
         claude_limits = parse_claude_rate_limit_event(claude_saved)
         gemini_limits = quota_provider.get_gemini_limits()
         gpt_limits = quota_provider.get_gpt_limits()
+        usage_snapshot.update(gemini=gemini_limits, gpt=gpt_limits)
         blocked_until.update(gemini=exhausted_until(gemini_limits), gpt=exhausted_until(gpt_limits))
 
         return {
@@ -1543,6 +1571,7 @@ def create_app(
         proj = require_project(project_id)
         updates: dict[str, Any] = {}
         for field_name, col_name, allowed in (
+            ("strength_mode", "strength_mode", ("save", "balanced", "best")),
             ("planner", "role_planner", VALID_AGENTS),
             ("builder", "role_builder", VALID_AGENTS),
             ("checker_1", "role_checker_1", VALID_CHECKER_VALUES),
@@ -1608,7 +1637,7 @@ def create_app(
             "hi",
             proj.get("model_prefs"),
             catalog_cache.get_catalog(),
-            is_persistent_chat=True,
+            is_persistent_chat=True, decision=decide(proj, chosen, "chat", "hi"),
         )
         threading.Thread(
             target=persistent_pool.warm,
@@ -2091,6 +2120,7 @@ def create_app(
     def post_chat_stream(project_id: int, body: ChatInput):
         proj = require_project(project_id)
         target, clean_text = _resolve_and_remember_chat_target(proj, body.text, body.target)
+        proj.update(_stronger_from=body.stronger_from, _answer_id=body.web_answer_id)
         excerpt = selected_web_answer(project_id, body)
         if excerpt and not has_file_reference(clean_text):
             return JSONResponse(
@@ -2131,9 +2161,9 @@ def create_app(
                     raise InterruptedError()
                 agent = targets[0]
                 model, effort = resolve_model_and_effort(
-                    agent, phase if phase == "web" and agent == "gemini" else "chat",
+                    agent, phase,
                     clean_text, proj.get("model_prefs"), catalog_cache.get_catalog(),
-                    is_persistent_chat=False)
+                    is_persistent_chat=False, decision=decide(proj, agent, phase, clean_text))
                 token = work_cancel.set(cancel_ev)
                 try:
                     result = _invoke_runner(agent, prompt, model, proj, False, "", phase, effort)
@@ -2372,6 +2402,7 @@ def create_app(
     @app.post("/api/projects/{project_id}/chat")
     def post_chat(project_id: int, body: ChatInput):
         proj = require_project(project_id)
+        proj.update(_stronger_from=body.stronger_from, _answer_id=body.web_answer_id)
         target, clean_text = _resolve_and_remember_chat_target(proj, body.text, body.target)
         excerpt = selected_web_answer(project_id, body)
         if excerpt and not has_file_reference(clean_text):

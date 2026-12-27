@@ -244,9 +244,9 @@ def test_partial_web_answer_last():
     assert web_summary([partial, dict(sender="gpt", content="Confirmed launch. https://example.org")]).startswith("Confirmed launch.")
 
 
-def test_gemini_fast_web_only():
+def test_gemini_web_requires_catalog_for_auto():
     from app.models_catalog import resolve_model_and_effort as resolve
-    assert resolve("gemini", "web", "", {}) == ("gemini-4-neon-low", "")
+    assert resolve("gemini", "web", "", {}) == ("gemini-default", "")
     assert resolve("gemini", "chat", "", {}) == ("gemini-default", "")
     prefs = {"gemini": {"model": "gemini-4-carbon-high", "strength": "auto"}}
     assert resolve("gemini", "web", "", prefs) == ("gemini-4-carbon-high", "")

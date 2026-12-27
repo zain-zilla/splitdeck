@@ -332,6 +332,64 @@ def extract_strength_from_slug(slug: str) -> str:
     return m.group(2).lower() if m else ""
 
 
+RISK = re.compile(
+    r"\b(?:safe(?:ty|ly)?|unsafe|secur(?:e|ity)|passwords?|passcodes?|credentials?|secrets?|"
+    r"money|costs?|payments?|pay(?:ing)?|paid|billing|refunds?|credit cards?|banking|"
+    r"delet(?:e[ds]?|ing|ions?)|eras(?:e|ing)|wipe|hard[-\s]+bugs?)\b", re.I)
+LOW_JOBS = {"summary": "summary", "speaker_summary": "summary", "coach_explain": "coach",
+            "coach_where": "where was I", "web": "web search", "web_context": "reading files",
+            "quick": "short question", "check_small": "small check"}
+
+
+def smart_strength(phase, text, mode="balanced", windows=(), stronger_from=None):
+    """Return the requested Auto level and a short explanation, without I/O."""
+    if phase == "review_build":
+        return "high", "merge check"
+    if RISK.search(text or ""):
+        return "high", "sensitive task"
+    if stronger_from in ("low", "medium", "high"):
+        return ("medium" if stronger_from == "low" else "high"), "Stronger"
+    if phase in LOW_JOBS:
+        index, reason = 0, LOW_JOBS[phase]
+    elif phase == "chat":
+        index = int(len(text or "") > 160)
+        reason = "long question" if index else "short question"
+    else:
+        index, reason = 1, phase.replace("_", " ")
+    if mode == "best":
+        index, reason = index + 1, "Best"
+    elif mode == "save" and index:
+        index, reason = index - 1, "Save"
+    if index == 1 and any(w.get("label") in ("5-hour", "weekly") and w.get("status") == "ok"
+                     and type(w.get("percent_left")) in (float, int) and 0 <= w["percent_left"] < 25
+                     for w in windows):
+        index, reason = index - 1, "low usage left"
+    return STRENGTH_ORDER[index], reason
+
+
+def auto_command(agent, level, catalog):
+    entries = catalog.get(agent) or []
+    if agent == "claude":
+        model = "haiku" if level == "low" else "sonnet"
+        match = next((m for m in entries if m["id"] == model), None)
+        if not match:
+            return "", ""
+        return model, "high" if level == "high" and "high" in match.get("strengths", []) else ""
+    if agent == "gpt":
+        default = next((m for m in entries if m.get("is_default")), None)
+        if not default and len(entries) == 1:
+            default = entries[0]
+        return "gpt-default", level if default and level in default.get("strengths", []) else ""
+    for entry in entries:
+        if entry["id"] == "gemini-4-neon":
+            slug = entry.get("slug_by_strength", {}).get(level)
+            if slug:
+                return slug, ""
+        if entry["id"] == f"gemini-4-neon-{level}":
+            return entry["id"], ""
+    return "gemini-default", ""
+
+
 def resolve_model_and_effort(
     agent: str,
     phase: str,
@@ -340,24 +398,21 @@ def resolve_model_and_effort(
     catalog: dict[str, Any] | None = None,
     *,
     is_persistent_chat: bool = False,
+    decision: tuple[str, str] | None = None,
 ) -> tuple[str, str]:
-    """
-    Resolves `(cli_model, cli_effort)` for a turn.
-    - Speaker summary always keeps its own small fast Auto setting.
-    - `@opus` on Claude overrides model to `opus` for that one message.
-    - Auto (`model="auto", strength="auto"`) produces EXACTLY today's CLI arguments (GPT open chat stays `"low"`,
-      other Auto paths pass `cli_effort=""` so no `--effort` flag is added).
-    - For Gemini grouped slugs (e.g. `gemini-4-neon` + `high` -> `gemini-4-neon-high`), resolves to the
-      suffixed slug and sets `cli_effort=""` so two conflicting strengths are NEVER sent.
-    """
+    """Keep the original manual mappings, including exact saved Gemini slugs."""
+    prefs = normalize_model_prefs(model_prefs).get(agent, DEFAULT_MODEL_PREFS["claude"])
+    chosen_model = prefs["model"]
+    chosen_strength = prefs["strength"]
+    if chosen_model == chosen_strength == "auto" and not (agent == "claude" and "@opus" in text.lower()):
+        level, _ = decision or smart_strength(phase, text)
+        return auto_command(agent, level, catalog or {})
+
+    # These isolated helpers historically ignore the main chat picker.
     if phase == "speaker_summary":
         return choose_model(agent, phase, text), ("low" if (agent == "gpt" and is_persistent_chat) else "")
     if phase in ("coach_explain", "coach_where"):
         return choose_model(agent, phase, ""), "low"
-
-    prefs = normalize_model_prefs(model_prefs).get(agent, {"model": "auto", "strength": "auto"})
-    chosen_model = prefs["model"]
-    chosen_strength = prefs["strength"]
 
     if agent == "claude":
         if "@opus" in (text or "").lower():
