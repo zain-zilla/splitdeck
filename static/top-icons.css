@@ -1,0 +1,39 @@
+/* Symbols instead of words in the top bar. The name shows up below when the mouse or the keyboard is on it,
+   and screen readers always get it. Sound lives inside More, like Settings. */
+.top-icon {
+  width:24px; height:24px; flex:none; display:block; fill:none; stroke:currentColor;
+  stroke-width:2; stroke-linecap:round; stroke-linejoin:round; pointer-events:none;
+}
+.top-icon .dot { stroke-width:3; }
+.top-icon .dot.big { stroke-width:4; }
+.top-icon .cap { stroke-width:4; stroke-linecap:butt; }
+body #layout :is(.deck-header .header-actions :is(.hdr-btn,.view-switch-btn), #btnComicEarlier, #btnComicLater) {
+  position:relative; min-width:44px; width:44px; padding:0; align-items:center; justify-content:center; overflow:visible;
+}
+#layout :is(.view-switch-btn, #btnComicEarlier, #btnComicLater) { display:inline-flex; }
+body.comic-theme-punk .deck-header .top-icon { stroke-width:2.4; stroke-linecap:square; stroke-linejoin:miter; }
+body.comic-theme-punk .deck-header .top-icon .dot { stroke-width:3.4; }
+body.comic-theme-punk .deck-header .top-icon .dot.big { stroke-width:4.4; }
+body.comic-theme-punk .deck-header .top-icon .cap { stroke-width:4; stroke-linecap:butt; }
+#layout .top-name {
+  position:absolute; top:calc(100% + 7px); left:50%; z-index:60; width:max-content; padding:5px 10px; border-radius:9px;
+  color:#f7f1e8; background:#17131f; border:1px solid #8c80a4; box-shadow:0 5px 16px #0009;
+  font:700 15px/1.25 var(--font-body) !important; letter-spacing:.01em; text-transform:none; text-shadow:none;
+  transform:translateX(-50%); visibility:hidden; opacity:0; transition:opacity .12s; pointer-events:none;
+}
+#layout :is(#btnComicMore,#btnComicLater) .top-name { left:auto; right:0; transform:none; }
+#layout button:is(:hover,:focus-visible) > .top-name { visibility:visible; opacity:1; transition-delay:.15s; }
+@media (hover:none) { #layout button:hover > .top-name { visibility:hidden; } }
+#layout #btnMap .count-pill { position:absolute; top:-5px; right:-5px; margin:0; }
+/* One place for sound and settings */
+body #layout #btnSound, body #layout .deck-header #btnSettings { display:none !important; }
+
+/* The host button */
+body #hostSwap {
+  position:absolute; z-index:6; width:44px; min-width:44px; height:44px; padding:0; border-radius:50% !important; cursor:pointer;
+  display:grid; place-items:center; font:700 21px/1 var(--font-body); color:#f7f1e8;
+  background:#120a1c99; border:1px solid #ffffff52; -webkit-backdrop-filter:blur(8px); backdrop-filter:blur(8px);
+}
+#hostSwap:hover, #hostSwap:focus-visible { background:#120a1cd9; border-color:#f7f1e8; }
+body #hostSwap.beside { position:static; flex:none; }
+body #layout :is(#btnSwapHost, .host-bar #btnReading) { display:none; }

@@ -489,7 +489,9 @@ async function checkAccessibilityAndLayoutMatrix() {
   // Switch to List mode and open from header Settings button
   await evalFn(() => document.getElementById("btnViewList").click());
   await waitFor(() => document.body.classList.contains("view-list"), "Switched to List");
-  await realClick("#btnSettings", "Open Settings from List header");
+  // Settings and Sound live inside More, also in List.
+  await realClick("#btnComicMore", "Open More in List");
+  await realClick("#comicMoreSettings", "Open Settings from More in List");
   await waitFor(() => document.body.classList.contains("settings-open"), "Settings opened from List header");
 
   // Step 2 & 3: All 7 sections one-truth tests
@@ -1012,12 +1014,12 @@ async function checkAccessibilityAndLayoutMatrix() {
     }
   }
 
-  // Close restores focus to #btnSettings
+  // Close restores focus to More, where Settings lives
   await setViewport(1280, 860);
   await realClick("#settingsClose", "Close Settings");
   await waitFor(() => !document.body.classList.contains("settings-open"), "Settings closed");
   const focusAfterClose = await evalFn(() => document.activeElement?.id || "");
-  assert.equal(focusAfterClose, "btnSettings");
+  assert.equal(focusAfterClose, "btnComicMore");
 
   testCompleted = true;
   chrome.kill();

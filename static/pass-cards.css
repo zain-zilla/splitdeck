@@ -71,7 +71,8 @@ body:is(.live-mode,.code-room-mode) .pass-extra { display:none; }
   #comicGrid .comic-panel:has(.pass-card) .comic-bubble { flex-basis:100%; }
   #comicGrid .comic-panel:has(.pass-card) .comic-avatar-wrap { position:absolute; z-index:3; top:12px; left:10px; pointer-events:none; }
   #comicGrid .comic-panel:has(.pass-card) .comic-orb-img { width:76px; height:76px; }
-  #comicGrid .comic-panel:has(.pass-card) .comic-paper path:not(:nth-child(2)) { display:none; }
+  #comicGrid .comic-panel:has(.pass-card) .comic-paper .with-tail { display:none; }
+  #comicGrid .comic-panel:has(.pass-card) .comic-paper .no-tail { display:inline; }
   #comicGrid .comic-panel:has(.pass-card) .comic-say { margin-left:84px; min-height:78px; }
 }
 @media (max-width:520px) and (min-height:760px) {

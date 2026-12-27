@@ -341,6 +341,45 @@ const F={
     }
   }
 
+  // One small button next to the host, wherever he is: Comic, List, Focus, big reader and live mode.
+  const swap = document.createElement("button");
+  swap.type = "button";
+  swap.id = "hostSwap";
+  swap.textContent = "\u21c4";
+  swap.title = "Change host";
+  swap.setAttribute("aria-label",swap.title);
+  for (const name of ["pointerdown","keydown"]) swap.addEventListener(name,e => e.stopPropagation());
+  swap.addEventListener("click",e => {
+    e.stopPropagation();
+    e.preventDefault();
+    window.swapHost();
+    swap.focus({preventScroll:true});
+  });
+  function placeSwap() {
+    // Never inside another button: in List the whole host picture is one.
+    const home = portrait.closest("button")?.parentElement || portrait.parentElement;
+    const small = portrait.offsetWidth < 110;
+    swap.classList.toggle("beside",small);
+    if (small) {
+      if (canvas.nextElementSibling !== swap) canvas.after(swap);
+      swap.style.cssText = "";
+      return;
+    }
+    if (swap.parentElement !== home) home.append(swap);
+    const face = portrait.getBoundingClientRect(), base = (swap.offsetParent || document.body).getBoundingClientRect();
+    const w = Math.min(face.width,face.height*944/1120), middle = face.left+face.width/2;
+    const box = home.getBoundingClientRect();
+    // In the narrow List the chat covers his lower half. Stay in the part one can see.
+    const sheet = home.closest(".stage") && document.querySelector(".panel-wrap")?.getBoundingClientRect();
+    const floor = sheet && sheet.left < face.right && sheet.top < face.bottom ? sheet.top : box.bottom+60;
+    let x = middle+w*.34;
+    // No room on his right: left of him in List. In Comic his bubble is there, so over his shoulder.
+    if (x > box.right-50) x = sheet ? middle-w*.34-44 : box.right-50;
+    const y = Math.min(face.bottom-Math.max(50,face.height*.26),floor-56);
+    swap.style.left = Math.round(x-base.left+(swap.offsetParent?.scrollLeft || 0))+"px";
+    swap.style.top = Math.round(y-base.top+(swap.offsetParent?.scrollTop || 0))+"px";
+  }
+
   function resize() {
     if (!portrait || !portrait.offsetWidth) return;
     const w = portrait.offsetWidth, h = portrait.offsetHeight;
@@ -350,6 +389,7 @@ const F={
       canvas.height = height;
       last = 0;
     }
+    placeSwap();
     Object.assign(canvas.style,{left:portrait.offsetLeft+"px",top:portrait.offsetTop+"px",width:w+"px",height:h+"px"});
     frame();
   }
@@ -379,6 +419,7 @@ const F={
       size.disconnect();
       visible = false;
       canvas.remove();
+      swap.remove();
       portrait = next;
       if (!portrait) return;
       portrait.after(canvas);

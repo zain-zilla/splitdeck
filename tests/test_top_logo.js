@@ -261,7 +261,7 @@ const LONG_NAME = "SplitDeck Very Long Project Name That Must End With Ellipsis 
             modes: [...header.querySelectorAll(".view-switch-btn")].filter(n => {
               const r = n.getBoundingClientRect();
               return n.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2));
-            }).map(n => n.innerText),
+            }).map(n => n.getAttribute("aria-label")),
           };
         });
         assert.deepEqual(metrics.modes, ["Comic", "List"], "Both view buttons visible and clickable at " + s.w);

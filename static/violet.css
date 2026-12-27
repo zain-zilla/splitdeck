@@ -12,20 +12,21 @@ body.comic-theme-punk {
   --punk-panel: #12051f;
   --punk-cream: #fff1e2;
   --punk-lilac: #d9a6ff;
+  --punk-edge: #8e4fc6;
   --comic-ink: #0d0418;
   --comic-edge: #ff759c;
   --comic-c: #ff9142;
   --comic-g: #8fb6ff;
   --comic-p: #5fdca2;
-  --comic-h: #c58bff;
+  --comic-h: #b32a55;
   --comic-hot: #ff4fa0;
   --comic-hot-ink: #16020a;
   --comic-pill-bg: rgba(18,5,31,.9);
-  --comic-pill-border: rgba(214,170,255,.45);
+  --comic-pill-border: rgba(158,92,200,.55);
   --comic-pill-ink: var(--punk-cream);
   --comic-panel-bg-color: var(--punk-panel);
-  --comic-shell: /static/look/shell_punk2.webp;
-  --comic-reader-crop: url("/static/look/shell_punk2.webp");
+  --comic-shell: /static/look/shell_punk3.webp;
+  --comic-reader-crop: url("/static/look/shell_punk3.webp");
   --comic-backdrop-image: linear-gradient(rgba(16,4,30,.86),rgba(16,4,30,.74)), var(--comic-reader-crop);
   --comic-host-image: url("/static/look/punk_host.webp");
   --comic-btn-radius: 5px;
@@ -194,13 +195,13 @@ body.comic-theme-punk .grown,
 .comic-theme-punk :is(.grown, .action-strip) button { min-height: 44px; min-width: 44px; }
 body.comic-theme-punk #chatForm .composer-pill {
   background: var(--punk-bar);
-  border: 2px solid var(--punk-lilac);
+  border: 2px solid var(--punk-edge);
   border-radius: 8px;
 }
 body.comic-theme-punk #btnSend { border-radius: 8px; }
 .comic-theme-punk #btnWeb {
   background: var(--punk-control);
-  border-color: var(--punk-lilac);
+  border-color: var(--punk-edge);
   border-radius: 8px;
 }
 body.comic-theme-punk #comicTargetBtn { font-size: 15px; border-radius: 6px; }
@@ -212,10 +213,10 @@ body.comic-theme-punk #comicTargetBtn { font-size: 15px; border-radius: 6px; }
 .title-light { display: contents; }
 body.comic-theme-punk {
   --punk-pink-light: 0 0 8px var(--comic-hot), 0 0 22px rgba(255,79,160,.68);
-  --punk-violet-light: 0 0 6px #b15cff, 0 0 20px rgba(154,61,255,.55);
-  --punk-host-light: #c26bff;
+  --punk-violet-light: 0 0 5px #7f3bbd, 0 0 18px rgba(112,38,170,.5);
+  --punk-host-light: #b32a55;
   --punk-logo-light: rgba(255,79,160,.53);
-  --punk-host-halo: #9a3dff;
+  --punk-host-halo: #7a1238;
 }
 .comic-theme-punk .title-light {
   position: relative;
@@ -245,8 +246,9 @@ body.comic-theme-punk {
 .comic-theme-punk :is(.comic-host-img,.comic-reader-host-img,.host-img) {
   filter: drop-shadow(0 0 5px var(--comic-hot)) drop-shadow(0 0 16px var(--punk-host-halo));
 }
+.comic-theme-punk .comic-panel[data-seat="host"] .comic-name-tag { color: var(--punk-cream); }
 .comic-theme-punk .comic-panel[data-seat="host"] .comic-paper {
-  stroke: var(--punk-lilac);
+  stroke: #d4537d;
   filter: url(#rough) drop-shadow(0 0 5px var(--punk-host-light)) drop-shadow(0 0 16px var(--punk-host-halo));
 }
 body.comic-theme-punk #chatForm .composer-pill { box-shadow: var(--punk-violet-light); }

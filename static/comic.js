@@ -604,18 +604,20 @@
     const w = bubble.offsetWidth, h = bubble.offsetHeight;
     if (!w || !h) return;
     const corner = parseFloat(getComputedStyle(bubble).getPropertyValue("--rough-corner")) || 46;
-    const r = Math.min(corner,h/2.4,w/4);
-    const d = `M${r} 0 H${w-r*1.3} Q${w} 0 ${w} ${r*1.1}
-      V${h-r} Q${w} ${h} ${w-r} ${h} H${r*1.4}
-      Q0 ${h} 0 ${h-r*1.2} V${r} Q0 0 ${r} 0Z`;
+    const r = Math.min(corner,h/3,w/4);
     const right = bubble.closest('[data-seat="host"],[data-seat="gemini"]');
     const mid = h*.45, g = Math.min(16,h*.15);
-    const tx = -Math.min(55,bubble.previousElementSibling.offsetWidth*.24);
-    const tail = `M8 ${mid-g} Q${tx/2} ${mid-2} ${tx} ${mid+g+8} Q${tx/2} ${mid+g} 8 ${mid+g}Z`;
+    const tx = Math.min(55,bubble.previousElementSibling.offsetWidth*.24);
+    // The tail is part of one single line. So the paper can be see-through without seams.
+    const above = Math.max(mid-g,right ? r*1.1 : r), below = Math.min(mid+g,right ? h-r : h-r*1.2);
+    const tail = right
+      ? `V${above} Q${w+tx/2} ${mid-2} ${w+tx} ${mid+g+8} Q${w+tx/2} ${mid+g} ${w} ${below}`
+      : `V${below} Q${-tx/2} ${mid+g} ${-tx} ${mid+g+8} Q${-tx/2} ${mid-2} 0 ${above}`;
+    const shape = open => `M${r} 0 H${w-r*1.3} Q${w} 0 ${w} ${r*1.1} ${open && right ? tail : ""}
+      V${h-r} Q${w} ${h} ${w-r} ${h} H${r*1.4}
+      Q0 ${h} 0 ${h-r*1.2} ${open && !right ? tail : ""} V${r} Q0 0 ${r} 0Z`;
     const svg = svgNode("svg", {class:"comic-paper", "aria-hidden":true});
-    const transform = right ? "translate("+w+" 0) scale(-1 1)" : "";
-    svg.append(svgNode("path",{d:tail,transform}),svgNode("path",{d}),
-      svgNode("path",{d:tail,transform,stroke:"none"}));
+    svg.append(svgNode("path",{d:shape(true),class:"with-tail"}),svgNode("path",{d:shape(false),class:"no-tail"}));
     bubble.querySelector(".comic-paper")?.remove();
     bubble.prepend(svg);
   }
@@ -917,19 +919,6 @@
       body.appendChild(bubble);
       article.appendChild(body);
 
-      if (seat === "host") {
-        const swap = document.createElement("button");
-        swap.type = "button";
-        swap.className = "comic-btn dark-pill comic-host-swap";
-        swap.title = "Change host";
-        swap.setAttribute("aria-label", swap.title);
-        swap.textContent = "\u21c4";
-        swap.onclick = event => {
-          event.stopPropagation();
-          ctx.swapHost();
-        };
-        article.appendChild(swap);
-      }
       const refs = { article, avatar, head, bubble, say, actions };
       const activate = () => {
         if (!refs.panel.thinking) openReader(refs.index, article);

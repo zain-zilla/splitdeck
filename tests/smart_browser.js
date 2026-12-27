@@ -48,7 +48,7 @@ module.exports = async function ({ evalFn, waitFor, setViewport, realClick }) {
         }
         setViewMode("comic");
         const row = [...document.querySelectorAll(".comic-seat")];
-        if (row.length !== 5) throw Error("Comic avatars " + row.length);
+        if (row.length !== 4) throw Error("Comic avatars " + row.length);
         for (const button of row) {
           const r = button.getBoundingClientRect();
           if (r.height < 44 || r.left < 0 || r.right > innerWidth + 1 || button.scrollWidth > button.clientWidth + 1 ||

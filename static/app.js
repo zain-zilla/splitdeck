@@ -131,8 +131,6 @@ function syncHostImages() {
   const mask = el("hostMask");
   if (!hood || !mask) return;
   const still = shouldUseStill();
-  const small = el("comicSwapHost").querySelector("img");
-  setImgSrcIfChanged(small, hostChoice === "mask" ? "/static/look/robot/rest.webp" : document.body.classList.contains("comic-theme-punk") ? "/static/look/punk_host.webp" : "/static/look/alien_host.webp");
   if (hostChoice === "mask") {
     mask.classList.remove("hidden-host");
     hood.classList.add("hidden-host");
@@ -3090,10 +3088,6 @@ for (const [cue, label] of Object.entries({
 el("btnCalm").onclick = toggleCalm;
 el("btnSwapHost").onclick = swapHost;
 el("btnHostStage").onclick = swapHost;
-el("comicSwapHost").onclick = () => {
-  swapHost();
-  comicView?.showCover("host", "I am your host now. Pick an AI below, or write a message.");
-};
 el("btnPlan").onclick = triggerPlan;
 el("btnFix").onclick = triggerFix;
 el("btnSummarise").onclick = triggerSummarise;

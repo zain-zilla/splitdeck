@@ -262,7 +262,7 @@ async function checkMoreMenu() {
   for (const b of panel.querySelectorAll("button")) {
     if (b.id === "btnCloseComicMore") continue;
     // These three live in Settings now. Their buttons must stay hidden here.
-    if (["comicMoreReading", "comicMoreSound", "comicMoreSwapHost"].includes(b.id)) {
+    if (["comicMoreReading", "comicMoreSwapHost"].includes(b.id)) {
       if (b.checkVisibility()) issues.push("Still in More " + b.id);
       continue;
     }
@@ -555,10 +555,13 @@ function checkFixes(warnings) {
   comicView.render({forceRebuild:true});
   comicView.showTarget("claude");
   check(16, panel("claude")?.innerText.includes("Nothing from Claude"), "an AI without a page shows its avatar too");
-  const small = () => el("comicSwapHost").querySelector("img").getAttribute("src"), was = small();
-  el("comicSwapHost").click();
-  check(16, host().includes("I am your host now") && small() !== was, "Host button shows the new host");
-  el("comicSwapHost").click();
+  comicView.showCover("host", "Hello");
+  hostFace.refresh();
+  const was = hostChoice, swap = el("hostSwap");
+  check(16, swap?.closest('[data-seat="host"]') && swap.offsetHeight >= 44, "one small host button next to the avatar");
+  swap.click();
+  check(16, hostChoice !== was && host().includes("Hello"), "the button changes the host and stays on the page");
+  el("hostSwap").click();
   comicView.showTarget("gpt");
   check(16, panel("gpt")?.innerText.includes("From gpt") && !host(), "back to an AI");
   currentState.messages = [{...question, id: 9040}, ...["claude","gemini","gpt"].map((seat, i) => ({id: 9041 + i, sender: seat, kind: "chat", content: "Old " + seat})), ...page(9050, "gpt")];
@@ -1178,7 +1181,7 @@ async function main() {
     if (!getComputedStyle(paper).filter.includes("rough") || !paper.children[1].getAttribute("d").startsWith("M8 ") ||
         !grid.querySelector(".comic-host-img").src.endsWith("/punk_blank.webp") ||
         !grid.querySelector(".comic-outline") || grid.querySelector(".comic-art mask") ||
-        !grid.querySelector(".comic-art image").getAttribute("href").includes("shell_punk2") ||
+        !grid.querySelector(".comic-art image").getAttribute("href").includes("shell_punk3") ||
         !getComputedStyle(grid.querySelector(".comic-tag-picker")).fontFamily.includes("Permanent Marker") ||
         !getComputedStyle(grid.querySelector(".comic-say")).fontFamily.includes("Atkinson")) throw Error("Punk artwork");
   });

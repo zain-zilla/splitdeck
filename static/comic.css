@@ -1702,7 +1702,7 @@ body.view-list .comic-more-overlay { position: fixed; }
   display: flex;
 }
 
-#comicMoreReading, #comicMoreSound, #comicMoreSwapHost,
+#comicMoreReading, #comicMoreSwapHost,
 #comicMorePanel .comic-more-row:has(#deckLook, #trustSearch) { display:none; }
 
 .comic-more-grid {

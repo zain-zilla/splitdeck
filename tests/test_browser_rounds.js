@@ -856,7 +856,7 @@ async function checkViewportRules(width, height) {
     if (width <= 390) {
       el("btnComicMore").click();
       await new Promise(r => requestAnimationFrame(r));
-      for (const id of ["btnComicMore", "comicMoreEnergy", "comicMoreControl", "comicMoreCalm", "comicMoreSettings"]) {
+      for (const id of ["btnComicMore", "comicMoreEnergy", "comicMoreControl", "comicMoreCalm", "comicMoreSettings", "comicMoreSound"]) {
         const b = el(id);
         const r = b.getBoundingClientRect();
         if (r.height < 44 || !b.contains(document.elementFromPoint(r.x + r.width/2, r.y + r.height/2))) {
@@ -865,7 +865,7 @@ async function checkViewportRules(width, height) {
       }
       el("comicMoreControl").click();
       if (!el("layout").classList.contains("map-drawer-open")) issues.push("Control room did not open");
-      for (const id of ["btnSound", "btnCalm", "btnSwapHost", "btnPlan", "btnFix", "btnSummarise"]) {
+      for (const id of ["btnCalm", "btnPlan", "btnFix", "btnSummarise"]) {
         const b = el(id);
         const h = b ? b.getBoundingClientRect().height : 0;
         if (h < 43) issues.push(`phone button ${id} too short at ${width}x${height}: ${h}`);

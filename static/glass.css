@@ -1,0 +1,25 @@
+/* Text boxes are a little see-through, like dark glass. The blur behind keeps the letters calm.
+   Only on dark paper: cream and white paper stay solid, because dark letters need a quiet ground. */
+.comic-paper .no-tail { display:none; }
+body[data-paper="dark"] { --glass: 64%; }
+body[data-paper="dark"] .comic-bubble::before {
+  content:""; position:absolute; inset:2px; z-index:-2; border-radius:26px; pointer-events:none;
+  -webkit-backdrop-filter:blur(9px) saturate(1.15); backdrop-filter:blur(9px) saturate(1.15);
+}
+body.comic-theme-punk[data-paper="dark"] .comic-bubble::before { border-radius:7px; }
+body[data-paper="dark"] #comicGrid .comic-paper { fill:color-mix(in srgb, var(--comic-paper) var(--glass), transparent); stroke-width:3px; }
+/* A shadow or glow of the paper would shine through the glass. The glow comes from the blur layer, which only glows outside. */
+body[data-paper="dark"]:not(.comic-theme-punk) #comicGrid .comic-paper { filter:none; }
+body.comic-theme-punk[data-paper="dark"] { --glass:70%; }
+body.comic-theme-punk[data-paper="dark"] #comicGrid .comic-paper { filter:url(#rough); }
+body.comic-theme-punk[data-paper="dark"] .comic-panel[data-seat="host"] .comic-bubble::before {
+  box-shadow:0 0 6px var(--punk-host-light), 0 0 18px var(--punk-host-halo);
+}
+/* The one who talks gets the coloured light and a denser box. */
+body.comic-theme-punk[data-paper="dark"][data-speaking-seat="claude"] #comicGrid [data-seat="claude"] .comic-paper,
+body.comic-theme-punk[data-paper="dark"][data-speaking-seat="gemini"] #comicGrid [data-seat="gemini"] .comic-paper,
+body.comic-theme-punk[data-paper="dark"][data-speaking-seat="gpt"] #comicGrid [data-seat="gpt"] .comic-paper {
+  --glass:92%; filter:url(#rough) drop-shadow(0 0 5px var(--voice-light)) drop-shadow(0 0 14px var(--voice-light));
+}
+body[data-paper="dark"] #layout .pass-card { background-color:#ffffff0d; }
+@media (prefers-reduced-transparency:reduce) { body[data-paper="dark"] #comicGrid .comic-paper { --glass:100%; } }
