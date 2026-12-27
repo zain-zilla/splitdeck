@@ -12,6 +12,7 @@ import sys
 import threading
 import time
 import re
+from dataclasses import replace
 from concurrent.futures import ThreadPoolExecutor, as_completed, wait
 from pathlib import Path
 from typing import Any, Callable, Literal
@@ -116,6 +117,10 @@ def compute_code_version(root: Path | None = None) -> str:
     return h.hexdigest()[:16]
 
 
+# ElevenLabs guide: v4 is made for quality, v4 Turbo for talking (about 0.1 s until the first sound).
+FAST_VOICE = {"eleven_v4": "eleven_v4_turbo"}
+
+
 class ProjectCreate(BaseModel):
     name: str = Field(..., min_length=1, max_length=100)
     folder: str = Field(..., min_length=1)
@@ -177,6 +182,7 @@ class VoiceSpeakInput(BaseModel):
     style: Literal["big_brother", "dry_calm"] | None = None
     voice: Literal["coach12", "my_voice"] = "coach12"
     with_timestamps: bool = False
+    fast: bool = False      # live mode: the quick sister of the same voice model
 
 
 class VoiceSettingsUpdate(BaseModel):
@@ -278,6 +284,7 @@ def create_app(
     voice_cache = VoiceAudioCache(max_items=24)
     voice_lock = threading.Lock()
     timestamps_disabled_models: set[str] = set()
+    slow_only: set[str] = set()     # quick voice models that this account refused
     coach_lock = threading.Lock()
     coach_cancels: dict[int, set[threading.Event]] = {}
 
@@ -1397,6 +1404,9 @@ def create_app(
                     }
                 )
 
+            usual = cfg
+            if body.fast and FAST_VOICE.get(cfg.model_id, "") not in ("", *slow_only):
+                cfg = replace(cfg, model_id=FAST_VOICE[cfg.model_id])
             try_ts = body.with_timestamps and (cfg.model_id not in timestamps_disabled_models)
             el_res = None
             if try_ts:
@@ -1420,6 +1430,13 @@ def create_app(
                     voice_id=target_voice_id,
                     stability=target_stability,
                     opener=voice_opener,
+                )
+
+            if cfg is not usual and not el_res.ok and el_res.status_code in (400, 403, 404, 422):
+                slow_only.add(cfg.model_id)     # nothing was spoken yet, so the usual model may try
+                cfg = usual
+                el_res = fetch_elevenlabs_stream(
+                    config=cfg, text=tts_text, voice_id=target_voice_id, stability=target_stability, opener=voice_opener,
                 )
 
             if not el_res.ok or (el_res.audio_chunks is None and el_res.timed_chunks is None):

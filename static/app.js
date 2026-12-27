@@ -131,6 +131,8 @@ function syncHostImages() {
   const mask = el("hostMask");
   if (!hood || !mask) return;
   const still = shouldUseStill();
+  const small = el("comicSwapHost").querySelector("img");
+  setImgSrcIfChanged(small, hostChoice === "mask" ? "/static/look/robot/rest.webp" : document.body.classList.contains("comic-theme-punk") ? "/static/look/punk_host.webp" : "/static/look/alien_host.webp");
   if (hostChoice === "mask") {
     mask.classList.remove("hidden-host");
     hood.classList.add("hidden-host");
@@ -1265,7 +1267,7 @@ function playbackNotice(anchor, reason, used, limit) {
     below : (box?.top || innerHeight) - notice.offsetHeight - 6) + "px";
 }
 
-async function speakText(rawText, { manual = false, playButton = null, speaker = "host", style = null, targetEl = null, msgId = null } = {}) {
+async function speakText(rawText, { manual = false, playButton = null, speaker = "host", style = null, targetEl = null, msgId = null, fast = false } = {}) {
   const txt = String(rawText || "").trim();
   if (!txt) return;
   const isCoach = speaker === "coach";
@@ -1298,7 +1300,7 @@ async function speakText(rawText, { manual = false, playButton = null, speaker =
 
   const payload = isCoach
     ? { text: txt, speaker: "coach", style: style === "big_brother" ? "big_brother" : "dry_calm", voice: "coach12", with_timestamps: wantTimestamps }
-    : { text: txt, speaker: "host", tone: el("voiceTone") ? el("voiceTone").value : "professional", voice: effectiveVoice, with_timestamps: wantTimestamps };
+    : { text: txt, speaker: "host", tone: el("voiceTone") ? el("voiceTone").value : "professional", voice: effectiveVoice, with_timestamps: wantTimestamps, ...(fast && { fast }) };
 
   try {
     const res = await fetch("/api/voice/speak", {
@@ -3066,7 +3068,10 @@ for (const [cue, label] of Object.entries({
 el("btnCalm").onclick = toggleCalm;
 el("btnSwapHost").onclick = swapHost;
 el("btnHostStage").onclick = swapHost;
-el("comicSwapHost").onclick = swapHost;
+el("comicSwapHost").onclick = () => {
+  swapHost();
+  comicView?.showCover("host", "I am your host now. Pick an AI below, or write a message.");
+};
 el("btnPlan").onclick = triggerPlan;
 el("btnFix").onclick = triggerFix;
 el("btnSummarise").onclick = triggerSummarise;

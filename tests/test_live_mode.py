@@ -1,8 +1,11 @@
 """Live mode without a real microphone, speech model, AI or voice service."""
+import io
+import json
 import subprocess
 import sys
 import threading
 import time
+import urllib.error
 from pathlib import Path
 
 import pytest
@@ -195,3 +198,35 @@ def test_my_voice_can_never_approve_or_change_anything(room, words):
     assert [a["status"] for a in db.list_approvals(1) if a["id"] == ap["id"]] == ["pending"]
     assert db.get_project(1)["stage"] == before["stage"]
     assert all(how.get("allow_edits") is False for _, _, how in runner.seen)
+
+
+@pytest.mark.parametrize("refused", [False, True])
+def test_live_mode_uses_the_quick_voice_and_falls_back_once(tmp_path, refused):
+    models = []
+
+    class Sound:
+        parts = [b"mp3"]
+
+        def read(self, _size=-1):
+            return self.parts.pop(0) if self.parts else b""
+
+        def close(self):
+            pass
+
+    def opener(req, timeout=25.0):
+        model = json.loads(req.data)["model_id"]
+        models.append(model)
+        if refused and model.endswith("turbo"):
+            raise urllib.error.HTTPError(req.full_url, 400, "no", {}, io.BytesIO(b"{}"))
+        sound = Sound()
+        sound.parts = [b"mp3"]
+        return sound
+
+    env = tmp_path / "voice.txt"
+    env.write_text("ELEVENLABS_API_KEY=sk_fake_live_key_123456\n")
+    client = TestClient(create_app(db=Database(tmp_path / "v.db"), runner=Runner(), voice_opener=opener, env_path=env, ears=Ears(lambda: None)))
+    say = lambda text, **more: client.post("/api/voice/speak", json={"text": text, **more})
+    assert "audio" in say("Hello one.", fast=True).headers["content-type"]
+    assert "audio" in say("Hello two.", fast=True).headers["content-type"]
+    say("Hello three.")
+    assert models == (["eleven_v4_turbo", "eleven_v4", "eleven_v4", "eleven_v4"] if refused else ["eleven_v4_turbo", "eleven_v4_turbo", "eleven_v4"])

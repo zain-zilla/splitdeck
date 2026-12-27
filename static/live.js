@@ -245,7 +245,8 @@ const liveMode = (() => {
     await talk;
     if (!live()) return;
     job = null;
-    if (answered && $("liveLine").textContent.endsWith("...")) line(hint());
+    if (answered && agent !== "claude" && times.word > 6000) line(AGENT_META[agent].name + " needed " + Math.round(times.word / 1000) + " seconds. Claude is usually quicker for talking.");
+    else if (answered) line(hint());
     go("idle");
   }
 
@@ -253,7 +254,7 @@ const liveMode = (() => {
     letters += text.trim().length;
     line("");
     go("speaking");
-    const talking = speakText(text, { manual: true, targetEl: node });
+    const talking = speakText(text, { manual: true, targetEl: node, fast: true });
     const mine = voicePlaySeq;
     for (let ended = false; live() && voicePlaySeq === mine && (voiceSpeaking || !ended);) {
       if (!times.sound && activeVoiceAudio?.currentTime > 0) { times.sound = performance.now() - times.from; sync(); }
@@ -281,6 +282,8 @@ const liveMode = (() => {
       line(testing ? "Test: nothing goes to an AI. " + hint() : hint());
       go("idle");
       $("liveHold").focus({ preventScroll: true });
+      // Start the AI now, so it is awake when I have finished my first question. This sends nothing.
+      if (!testing) fetch("/api/projects/" + currentProjectId + "/warm", { method: "POST" }).catch(() => {});
       post("open").then(r => r.json()).then(r => { if (open && PROBLEMS[r.status]) line(PROBLEMS[r.status]); }).catch(() => {});
     } else {
       micOff();
