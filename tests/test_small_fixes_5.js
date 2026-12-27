@@ -392,10 +392,10 @@ async function realClick(selector, label) {
   });
   await realClick("#btnSend", "Send @all in List view");
 
-  // Wait until round finishes (`busy === false` & summary message is rendered in #messagesList) AND voice audio is playing!
+  // Wait until round finishes (`hasRequests() === false` & summary message is rendered in #messagesList) AND voice audio is playing!
   await waitFor(
     () => Boolean(
-      !busy &&
+      !hasRequests() &&
       activeVoiceAudio &&
       activeVoiceAudio.currentTime > 0 &&
       readAlongController &&

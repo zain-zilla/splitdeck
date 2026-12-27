@@ -181,8 +181,14 @@ async function runTests() {
   for (let i = 0; i < 40 && !el("comicCoachThinking"); i++) await wait(30);
   check(el("comicCoachThinking")?.textContent === "Give me a second.", "Shows 'Give me a second.' while thinking");
   check(Boolean(el("btnCoachStop")), "Stop button shown while coach thinks");
+  // The thinking overlay appears before the server reserves the worker.
+  // Wait for actual ownership and release instead of guessing a shutdown delay.
+  const coachRunning = async () => (await (await fetch("/api/jobs")).json()).some(j => j.action === "coach");
+  for (let i = 0; i < 80 && !await coachRunning(); i++) await wait(25);
+  check(await coachRunning(), "Slow Coach worker started");
   el("btnCoachStop").click();
-  await wait(120);
+  for (let i = 0; i < 100 && await coachRunning(); i++) await wait(25);
+  check(!await coachRunning(), "Coach worker exited before retry");
   check(el("comicCoachView").hidden && !el("comicReaderBody").hidden, "Stop during thinking restored full answer");
 
   // 9. Failed coach call shows 1-line error AND keeps full answer on screen

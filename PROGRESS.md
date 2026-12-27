@@ -90,3 +90,33 @@ The same seven tests failed as in the previous sandbox run.
 - Tests. Full pytest rerun in 370.96 seconds, 272 passed, 1 failed, 2 warnings. All 273 started. Browser rounds, Settings and smart browser passed. Dummy dotenv fixtures and metadata stayed in memory, external connections blocked. No live voice providers.
 - Next. Stop for Claude.
 - Open. Claude to rerun tests/test_code_room.py::test_code_room_browser_laptop. The 1,000-line edit took 295.8 ms against the unchanged 250 ms limit.
+
+## Batch 3B step 1 - Reserve workers per AI and link replies to their questions
+- Done. Added atomic AI and folder reservations, per-job cancellation and status, saved recipients and question IDs, and filtered prompts with fixed message cutoffs. Updated the old conflict wording assertion.
+- Next. Independent send controls.
+- Open. Concurrency scenarios and browser verification in step 5.
+- Tests. 85 passed initially, then 30 passed including all three initial failures after updating the expected 409 wording and correcting the in-memory fixture harness. Fake workers only.
+
+## Batch 3B step 2 - Keep the composer available for each free AI
+- Done. Tracked local requests and server reservations, preserved per-project drafts and the selected recipient, added busy hints and scoped search cancellation. Comic and Focus use question IDs. Browser helpers now wait on local requests.
+- Next. Build List lanes and completion cues.
+- Open. Verify two windows, parallel replies and the new layout in step 5.
+- Tests. 8 browser rounds and UI tests passed. Node syntax passed for app, Comic and Focus.
+
+## Batch 3B step 3 - Show each AI in its own List lane
+- Done. Added independent lane scrolling, compact tabs and unread dots, editable six-word job titles, level, timing and Stop. Limited eye movement to workers and queued short local voice cues when voice is enabled and typing has paused.
+- Next. Code room timing test and Smart strength cases.
+- Open. Parallel browser interactions in step 5. Chat titles persist with their question. Workflow renames last for the active run.
+- Tests. Chrome verified lane count, readable controls and available reply space at 390, 829 and 1366 px in both looks. Smart browser, Comic and both browser rounds tests passed after layout and project-switch fixes.
+
+## Batch 3B step 4 - Measure typical Code room typing and flag destructive requests as High
+- Done. Separated the first edit from the median of 15 further edits. Added High for removing an old database, wiping a laptop and force pushing to main.
+- Next. Exercise parallel jobs and run all tests.
+- Open. No Code room application changes.
+- Tests. 51 passed, including the laptop browser test with 500 ms and 100 ms limits.
+
+## Batch 3B step 5 - Verify concurrent jobs, cancellation, restart and folder isolation
+- Done. Added fake-worker tests for three concurrent jobs, a blocked retry during shutdown, atomic group reservations, project-local Stop all, per-member Stop, independent histories, interleaved notes, rename, restart and two builders in one folder. Chrome checked a second browsing context, drafts, view changes, compact tabs, dots and queued host lines. Coach now waits for actual worker ownership and exit in its test.
+- Next. Stop here for Claude or Gemini review.
+- Open. One Starlette TestClient deprecation warning about httpx. No live providers tested. Split it, side view, OK box and Relay remain outside this batch.
+- Tests. First full run 280 passed and 2 failed. Both passed in isolation. After synchronizing Coach checks and creating the shared builder folder explicitly, the final full run passed all 282 in 341.78 s, 1 warning, no skips or startup failures. Timed runs used fake workers, local connections and in-memory dummy dotenv fixtures.

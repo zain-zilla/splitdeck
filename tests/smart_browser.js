@@ -13,6 +13,28 @@ module.exports = async function ({ evalFn, waitFor, setViewport, realClick }) {
   for (const theme of ["punk", "alien"]) {
     for (const width of [390, 829, 1366]) {
       await setViewport(width, 860);
+      await evalFn(theme => {
+        el("deckLook").value = theme;
+        el("deckLook").onchange();
+        setViewMode("list");
+        syncLaneSelection();
+        const lanes = [...document.querySelectorAll(".lane:not([hidden])")];
+        const small = innerWidth < 1000;
+        if (lanes.length !== (small ? 1 : 3) ||
+            document.querySelector(".lane-tabs").checkVisibility() !== small) throw Error("Lane count " + innerWidth);
+        if (lanes.some(l => l.querySelector(".lane-body").clientHeight < 50)) throw Error("No space for replies " + innerWidth + " " +
+          [".stage",".phone-orbs",".deck-header","#feed","#chatForm","#messagesList",".lane:not([hidden])",".lane:not([hidden]) .lane-body"].map(x => x + " " + document.querySelector(x).clientHeight));
+        for (const button of document.querySelectorAll(".lanes header button,.lane-tabs button,#toAgent,.lane-meta")) {
+          if (!button.checkVisibility()) continue;
+          const r = button.getBoundingClientRect();
+          if (parseFloat(getComputedStyle(button).fontSize) < 16 || r.left < 0 || r.right > innerWidth + 1 ||
+              (button.matches("button") && r.height < 44)) {
+            throw Error([button.outerHTML, r.left, r.right, r.height, innerWidth].join(" "));
+          }
+        }
+        if (document.documentElement.scrollWidth > innerWidth + 1) throw Error("Overflow " + innerWidth);
+        setViewMode("comic");
+      }, theme);
       const result = await evalFn(theme => {
         el("deckLook").value = theme;
         el("deckLook").onchange();
@@ -127,11 +149,11 @@ module.exports = async function ({ evalFn, waitFor, setViewport, realClick }) {
     el("chatInput").value = "keep draft";
     document.querySelector("#messagesList article:last-child .stronger").click();
   });
-  await waitFor(() => !busy && currentState.messages.at(-1)?.auto_info?.level === "medium", "medium retry");
+  await waitFor(() => !hasRequests() && currentState.messages.at(-1)?.auto_info?.level === "medium", "medium retry");
   await evalFn(() => document.querySelector("#messagesList article:last-child .stronger").scrollIntoView({behavior:"instant",block:"center"}));
   await new Promise(resolve => setTimeout(resolve, 600));
   await realClick("#messagesList article:last-child .stronger", "high retry");
-  await waitFor(() => !busy && currentState.messages.at(-1)?.auto_info?.level === "high", "high retry");
+  await waitFor(() => !hasRequests() && currentState.messages.at(-1)?.auto_info?.level === "high", "high retry");
   assert.ok(await evalFn(() => !document.querySelector("#messagesList article:last-child .stronger") &&
     currentState.messages.at(-2).content === "Hello" && el("chatInput").value === "keep draft"));
   // Exercise the robot with synthetic audio samples and local speech boundaries.

@@ -125,7 +125,7 @@ async function pressKey(key) {
 
   await cmd("Page.navigate", { url });
   await waitFor(
-    () => typeof currentProjectId !== "undefined" && !busy && Boolean(currentProjectId && currentState && document.getElementById("comicGrid")),
+    () => typeof currentProjectId !== "undefined" && !hasRequests() && Boolean(currentProjectId && currentState && document.getElementById("comicGrid")),
     "initial project loaded"
   );
 
@@ -136,7 +136,7 @@ async function pressKey(key) {
   });
   await realClick("#btnSend", "Send quick chat");
   await waitFor(
-    () => !busy && document.querySelector('#comicGrid .comic-panel[data-seat="claude"] .comic-say')?.textContent?.includes("What gear do you use?"),
+    () => !hasRequests() && document.querySelector('#comicGrid .comic-panel[data-seat="claude"] .comic-say')?.textContent?.includes("What gear do you use?"),
     "quick chat reply shown"
   );
 
@@ -182,7 +182,7 @@ async function pressKey(key) {
 
   // --- 2. Plan with missing facts makes 1 approval + 3 questions; approval is on top, questions are closed 1-line <= 44px ---
   await evalFn(() => triggerPlan());
-  await waitFor(() => !busy && (currentState.approvals || []).some((a) => a.status === "pending"), "plan finished with approval + 3 questions");
+  await waitFor(() => !hasRequests() && (currentState.approvals || []).some((a) => a.status === "pending"), "plan finished with approval + 3 questions");
 
   // Check across ALL 3 requested viewports: 829x1036, 907x1053, 390x844
   for (const [w, h] of [[829, 1036], [907, 1053], [390, 844]]) {

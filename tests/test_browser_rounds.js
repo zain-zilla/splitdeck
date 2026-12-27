@@ -53,6 +53,91 @@ async function layout() {
   return errors;
 }
 
+async function ownJobs() {
+  const failures = [];
+  const check = (ok, label) => { if (!ok) failures.push(label); };
+  const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
+  await selectProject(2);
+  voiceEnabled = false;
+  setWeb(false);
+  el("chkUseTools").checked = false;
+  setViewMode("list", {persist:false});
+  // A separate browser context, with its own selection and polling timer.
+  const peer = document.createElement("iframe");
+  peer.style.display = "none";
+  const loaded = new Promise(resolve => peer.onload = resolve);
+  peer.src = "/";
+  document.body.append(peer);
+  await loaded;
+  const other = peer.contentWindow;
+  await other.selectProject(2);
+  const initial = currentState.messages.at(-1)?.id || 0;
+  const submit = text => {
+    const input = el("chatInput");
+    input.value = text;
+    input.dispatchEvent(new Event("input", {bubbles:true}));
+    return el("chatForm").onsubmit({preventDefault(){}});
+  };
+  const first = submit("@gpt SLOW_STOP_TEST menu");
+  await submit("keep this draft");
+  check(el("chatInput").value === "keep this draft" && el("btnSend").disabled &&
+    el("roundNotice").textContent === "GPT is still working. Wait, or ask Claude?", "busy draft preserved");
+  await submit("@all no partial launch");
+  check(el("chatInput").value === "@all no partial launch", "shared draft preserved");
+  const second = submit("@gemini SLOW_STOP_TEST files");
+  const third = submit("@claude SLOW_STOP_TEST plan");
+  for (let i=0; i<80 && !seats.every(a => el("think-"+a)); i++) await wait(20);
+  check(seats.every(a => laneBody(a).querySelector("#think-"+a)), "three live lanes");
+  await other.selectProject(2);
+  await other.pickTarget("gpt");
+  check(other.document.getElementById("btnSend").disabled, "second window sees occupied worker");
+  await other.selectProject(1);
+  await other.pickTarget("gemini");
+  check(other.document.getElementById("btnSend").disabled, "worker reserved across projects");
+  peer.remove();
+  check(currentChatTarget() === "claude", "address remains visible after sending");
+  setViewMode("comic", {persist:false});
+  setViewMode("list", {persist:false});
+  el("lane-gemini").querySelector(".lane-stop").click();
+  await Promise.all([first, second, third]);
+  const saved = (await api("/api/projects/2")).messages.filter(m => m.id > initial);
+  const users = saved.filter(m => m.sender === "zilla");
+  check(users.length === 3 && saved.length === 5, "two replies after single stop");
+  for (const a of ["gpt", "claude"]) {
+    const answer = saved.find(m => m.sender === a);
+    check(answer && users.find(q => q.id === answer.question_id)?.audience === a, "own question " + a);
+    check(laneBody(a).textContent.includes("Hotel"), "completed lane " + a);
+  }
+  check(!saved.some(m => m.sender === "gemini"), "stopped lane");
+  check(el("tab-gpt").classList.contains("unread"), "unread dot");
+  el("tab-gpt").click();
+  check(!el("tab-gpt").classList.contains("unread") && !el("lane-gpt").hidden, "read dot cleared");
+  const spoken = [];
+  const original = speakWithLocalBrowserVoice;
+  let overlap = false;
+  try {
+    speakWithLocalBrowserVoice = async text => {
+      if (voiceSpeaking) overlap = true;
+      voiceSpeaking = true;
+      spoken.push(text);
+      await wait(40);
+      voiceSpeaking = false;
+    };
+    voiceEnabled = true;
+    el("chatInput").dispatchEvent(new Event("input", {bubbles:true}));
+    jobCompleted("gpt", "menu fixed");
+    jobCompleted("claude", "plan ready");
+    await wait(120);
+    check(!spoken.length, "silent while typing");
+    for (let i=0; i<70 && spoken.length < 2; i++) await wait(50);
+    check(!overlap && spoken.join(" ") === "GPT is done: menu fixed. Claude is done: plan ready.", "serialized host lines");
+  } finally {
+    voiceEnabled = false;
+    speakWithLocalBrowserVoice = original;
+  }
+  return failures;
+}
+
 async function rounds() {
   const failures = [];
   const check = (ok, name) => { if (!ok) failures.push(name); };
@@ -152,10 +237,11 @@ async function rounds() {
   }
 
   const feed = el("feed");
-  feed.scrollTop = 45;
+  const scrollLane = laneBody("gpt");
+  scrollLane.scrollTop = 45;
   syncActiveRoundBanner({action:"chat"});
   await wait(1900);
-  check(Math.abs(feed.scrollTop - 45) < 3, "poll scroll");
+  check(Math.abs(scrollLane.scrollTop - 45) < 3, "poll scroll");
   let attempts = 0;
   window.fetch = async (path,...args) => {
     if (path === base && ++attempts === 1) throw Error("transient");
@@ -212,7 +298,7 @@ async function rounds() {
     await post("/chat", "@note filler line " + i + " " + "x".repeat(120));
   }
   await selectProject(1);
-  const feed2 = el("feed");
+  const feed2 = laneBody("claude");
   feed2.scrollTop = 0;
   check(feed2.scrollTop === 0 && feed2.scrollHeight > feed2.clientHeight + 80, "feed scrollable");
   await sendLiveChat("scroll to me now", "claude");
@@ -295,7 +381,7 @@ async function rounds() {
   // 9. Safe Markdown formatting + XSS (<script> and <img onerror>)
   window.__xss = undefined;
   await sendLiveChat("SAFE_MD_XSS_TEST", "gpt");
-  const lastMsgBody = el("messagesList").lastElementChild.querySelector(".msg-body");
+  const lastMsgBody = laneBody("gpt").lastElementChild.querySelector(".msg-body");
   check(Boolean(lastMsgBody.querySelector("strong")), "bold rendered as strong");
   check(Boolean(lastMsgBody.querySelector("ul li")), "bullets rendered as ul/li");
   check(Boolean(lastMsgBody.querySelector("pre code")), "fenced code rendered as pre/code");
@@ -1006,6 +1092,8 @@ async function main() {
     }
   }
 
+  await command("Emulation.setDeviceMetricsOverride",{width:390,height:860,deviceScaleFactor:1,mobile:true});
+  errors.push(...await evaluate(ownJobs));
   if (errors.length) throw Error(errors.join("; "));
   console.log("Chrome: 16 viewports, Auto history, blocked messages, host voice settings, gain, bypass, early MP3 playback, echo cancellation, local voices, cards, Stop, Energy, orbs, persistence and safe Markdown passed");
 }

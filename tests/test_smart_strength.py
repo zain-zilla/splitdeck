@@ -34,6 +34,7 @@ def window(label="weekly", left=24):
     ("review_build", "", "high"),
     *[("chat", word, "high") for word in
       ("security", "passwords", "credentials", "payment details", "refunds", "moving money",
+       "Remove the old database", "Wipe my laptop", "Force push to main",
        "Delete all files in this folder", "Is it safe to share my password?",
        "Send 500 euro to this account", "This is a hard bug", "delete data", "delete a database",
        "delete an account", "delete a branch", "delete a project", "Is it safe to proceed?")],

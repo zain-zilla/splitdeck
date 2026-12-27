@@ -9,6 +9,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Iterator
 
+from app.jobs import current_job
 from app.protocol import (
     DEFAULT_CHAT_TARGET,
     DEFAULT_SPEAKER,
@@ -101,7 +102,7 @@ class Database:
             if not required_cols.issubset(cols):
                 return True
             msg_cols = {row[1] for row in conn.execute("PRAGMA table_info(messages)").fetchall()}
-            if not {"first_word_ms", "total_ms", "strength", "used_auto", "auto_info"}.issubset(msg_cols):
+            if not {"first_word_ms", "total_ms", "strength", "used_auto", "auto_info", "question_id", "audience", "job_title"}.issubset(msg_cols):
                 return True
             turn_cols = {row[1] for row in conn.execute("PRAGMA table_info(turns)").fetchall()}
             if "strength" not in turn_cols:
@@ -272,6 +273,9 @@ class Database:
                 ("strength", "TEXT NOT NULL DEFAULT ''"),
                 ("used_auto", "INTEGER"),
                 ("auto_info", "TEXT"),
+                ("question_id", "INTEGER"),
+                ("audience", "TEXT NOT NULL DEFAULT ''"),
+                ("job_title", "TEXT NOT NULL DEFAULT ''"),
             ):
                 if col_name not in msg_cols:
                     conn.execute(f"ALTER TABLE messages ADD COLUMN {col_name} {col_def}")
@@ -465,17 +469,31 @@ class Database:
         auto_info: dict | None = None,
     ) -> dict[str, Any]:
         now = utc_now()
+        job = current_job.get()
+        chat = job and job.action in {"chat", "summarise"} and job.project_id == project_id
+        audience = ",".join(job.agents) if chat else ""
+        question_id = job.question_id if chat else None
+        title = job.title if chat and sender == "zilla" else ""
         with self.connect() as conn:
             cur = conn.execute(
                 """
-                INSERT INTO messages (project_id, sender, kind, model, strength, content, first_word_ms, total_ms, created_at, used_auto, auto_info)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                INSERT INTO messages (project_id, sender, kind, model, strength, content, first_word_ms, total_ms, created_at, used_auto, auto_info, question_id, audience, job_title)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
-                (project_id, sender, kind, model, strength or "", content, first_word_ms, total_ms, now, used_auto, json.dumps(auto_info)),
+                (project_id, sender, kind, model, strength or "", content, first_word_ms, total_ms, now, used_auto, json.dumps(auto_info), question_id, audience, title),
             )
             mid = int(cur.lastrowid)
+            if chat and sender == "zilla":
+                job.question_id = mid
             row = conn.execute("SELECT * FROM messages WHERE id = ?", (mid,)).fetchone()
         return _message(row)
+
+    def rename_question(self, project_id: int, question_id: int, title: str) -> bool:
+        with self.connect() as conn:
+            return bool(conn.execute(
+                "UPDATE messages SET job_title=? WHERE project_id=? AND id=? AND sender='zilla' AND kind='chat'",
+                (title, project_id, question_id),
+            ).rowcount)
 
     def update_web_recap(self, project_id: int, message_id: int, content: str) -> None:
         with self.connect() as conn:
