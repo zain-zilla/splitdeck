@@ -30,13 +30,13 @@ const F={
   const jokes = ["laugh","wink","love","sad","music"];
   const health = /\b(health|medical|medicine|doctor|symptoms?|diagnosis|pain|hospital|illness|injury|medications?|pills?|dose|dosage|suicid\w*|emergency|blood|cancer|diabetes|pregnan\w*|therapy|mental|depression|anxiety|sick|heart attack)\b/i;
   let portrait, visible = false, timer, reset, idle, last = 0;
-  let reaction = "", working = false, speaking = "", sleepy = false, blocked = false, serious = false;
+  let reaction = "", working = false, speaking = "", sleepy = false, blocked = false, serious = false, listening = false;
   let previous = "", pending = false, blinkAt = 2, pointer, gx = 0, gy = 0;
   let analyser, audio, context, meterSource, boundary = 0, timings = [];
   const samples = new Uint8Array(512);
   const calm = () => document.body.classList.contains("calm") || matchMedia("(prefers-reduced-motion: reduce)").matches;
   const look = () => document.body.classList.contains("comic-theme-punk") ? "punk" : "alien";
-  const face = () => speaking ? "speak" : reaction || (working ? "think" : sleepy ? "sleep" : "rest");
+  const face = () => speaking ? "speak" : listening ? "listen" : reaction || (working ? "think" : sleepy ? "sleep" : "rest");
 
   function pulse(key) {
     if (blocked && (jokes.includes(key) || key === "happy")) return;
@@ -363,7 +363,7 @@ const F={
 
   function refresh() {
     const reader = byId("comicReader");
-    const next = document.body.classList.contains("code-room-mode") ? null : reader.offsetWidth ? reader.querySelector(".comic-reader-host-img") :
+    const next = document.body.classList.contains("live-mode") ? byId("liveHost") : document.body.classList.contains("code-room-mode") ? null : reader.offsetWidth ? reader.querySelector(".comic-reader-host-img") :
       document.body.classList.contains("focus-mode") ? byId("focusHost") :
       document.body.classList.contains("view-list") ? byId(hostChoice === "mask" ? "hostMask" : "hostHood") :
       document.querySelector("#comicGrid .comic-host-img");
@@ -405,6 +405,7 @@ const F={
     pointer = [Math.max(-1,Math.min(1,(e.clientX-box.x)/box.width*2-1)),Math.max(-1,Math.min(1,(e.clientY-box.y)/box.height*2-1.1))];
   });
   return {update,refresh,meter,pulse,
+    listen(value) { if (listening !== value) { listening = value; refresh(); } },
     busy(value) { working = value; if (working) reaction = ""; refresh(); },
     speak(seat) {
       if (seat && seat !== speaking) talkStart = performance.now();

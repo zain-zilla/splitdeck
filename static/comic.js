@@ -400,6 +400,12 @@
       : who + " did not answer this one. It was stopped or interrupted.";
   }
 
+  // A page with one avatar and one sentence.
+  function coverPanel(seat, text) {
+    return { seat, order: 0, solo: true, title: SEAT_NAMES[seat], kind: "welcome", messageId: null, fullText: text,
+      model: "", strength: "", details: "", streaming: false, thinking: false };
+  }
+
   function buildRoundPanels(round, projectBrief, working = false) {
     const seats = FIXED_AI_ORDER.filter(ag => round.replies.some(m => m.sender === ag));
     const summary = round.speakerSummary;
@@ -435,6 +441,11 @@
       return { ...entries.at(-1), entries };
     });
     if (solo) return panels;
+    // Only one AI was asked and nothing came: show that AI, not the host.
+    const only = String(round.userMessage?.audience || "").split(",");
+    if (!panels.length && only.length === 1 && SEAT_NAMES[only[0]] && !summary && !gate && !notices.length && !round.speakerError) {
+      return [coverPanel(only[0], unanswered(round.userMessage, working))];
+    }
 
     const done = panels.filter(p => !p.thinking && !p.streaming && !["error","stopped"].includes(p.kind)).length;
     const parts = [];
@@ -1165,12 +1176,13 @@
       if (proj && proj.id !== state.lastRenderedProjectId) {
         state.lastRenderedProjectId = proj.id;
         state.pinnedToLatest = true;
+        state.cover = null;
         closeReader({ restoreFocus: false });
       }
 
       const round = getCurrentRound();
       const working = Boolean(appState?.jobs?.some(j => j.question_id != null && j.question_id === round.userMessage?.id));
-      const panels = buildRoundPanels(round, proj ? proj.brief : "", working);
+      const panels = state.cover ? [coverPanel(state.cover.seat, state.cover.text)] : buildRoundPanels(round, proj ? proj.brief : "", working);
       const bigAgent = round.isLive ? determineBigAgent(state.liveTurn) : null;
 
       renderNowBar();
@@ -1180,7 +1192,7 @@
 
       // A live user message and its saved copy share the same ID. Retain each
       // seat through thinking, streaming, completion and background refreshes.
-      const key = JSON.stringify([proj?.id, round.userMessage?.id ?? round.index]);
+      const key = JSON.stringify([proj?.id, state.cover ? "cover " + state.cover.seat : round.userMessage?.id ?? round.index]);
       state.artObserver ??= new ResizeObserver(entries => {
         for (const {target} of entries) {
           if (target.classList.contains("comic-panel")) drawPanel(target);
@@ -1779,6 +1791,7 @@
       state.rounds = currentRounds();
       const next = state.roundIndex + delta;
       if (next < 0 || next >= state.rounds.length) return;
+      state.cover = null;
       state.roundIndex = next;
       state.pinnedToLatest = state.roundIndex === state.rounds.length - 1;
       closeReader({ restoreFocus: false });
@@ -1788,12 +1801,22 @@
     // Picking an AI opens its newest page. "Same question" opens the newest page of all three.
     function showTarget(target) {
       if (!ctx.isComicMode() || state.liveTurn.active) return;
-      const asked = r => r.userMessage?.audience?.split(",") || Object.keys(r.agents || {});
+      if (!FIXED_AI_ORDER.includes(target) && target !== "all") return;
+      const asked = r => r.userMessage?.audience ? r.userMessage.audience.split(",") : [...new Set(r.replies.map(m => m.sender))];
       state.rounds = currentRounds();
       const page = state.rounds.findLastIndex(r => target === "all" ? asked(r).length === 3
         : asked(r).length === 1 && asked(r)[0] === target);
-      if (page < 0 || page === state.roundIndex) return;
+      if (page < 0) return showCover(target === "all" ? "host" : target, target === "all" ? "All three have not answered the same question yet. Ask one below."
+        : "Nothing from " + SEAT_NAMES[target] + " in this project yet. Ask something below.");
+      state.cover = null;
       turnPage(page - state.roundIndex);
+    }
+
+    function showCover(seat, text) {
+      if (!ctx.isComicMode() || state.liveTurn.active) return;
+      closeReader({ restoreFocus: false });
+      state.cover = { seat, text };
+      renderComicPage();
     }
 
     // -------------------------------------------------------------------------
@@ -1856,6 +1879,7 @@
       state.liveTurn.active = true;
       state.liveTurn.target = target;
       state.pinnedToLatest = true;
+      state.cover = null;
       closeReader({ restoreFocus: false });
       renderComicPage();
     }
@@ -2063,6 +2087,7 @@
       closeReader,
       turnPage,
       showTarget,
+      showCover,
       setMoreOpen,
       syncComposerTarget,
       redrawArt() {

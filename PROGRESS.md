@@ -120,3 +120,11 @@ The same seven tests failed as in the previous sandbox run.
 - Next. Stop here for Claude or Gemini review.
 - Open. One Starlette TestClient deprecation warning about httpx. No live providers tested. Split it, side view, OK box and Relay remain outside this batch.
 - Tests. First full run 280 passed and 2 failed. Both passed in isolation. After synchronizing Coach checks and creating the shared builder folder explicitly, the final full run passed all 282 in 341.78 s, 1 warning, no skips or startup failures. Timed runs used fake workers, local connections and in-memory dummy dotenv fixtures.
+
+## Batch 4A - Live mode, hold to talk (built by Claude)
+- Done. `app/ears_worker.py` is a separate program with the speech model, `app/ears.py` starts, watches and stops it. `static/live.js` and `live.css` are the view. Spoken questions go through the normal chat with `spoken: true`: one AI, short answer, no files, no web, level Low unless the words sound risky.
+- The button is a microphone next to the message box, so it is there at every width. The note had asked for a button in the header, but the header is full at 829 px.
+- The host says the first full sentence at once and the rest after it.
+- Next. Real try with the real model, microphone and AIs. Then a check by Codex.
+- Open. Hands-free, three AIs at once and own voices per AI are not in here. The time to the first sound with real AIs is not measured yet, goal under 2 seconds.
+- Tests. 24 server tests and one browser test (fake ears, tone instead of a microphone, fake AIs). Full run in the cloud: all pass except the Linux-only one and three that need files that were not copied there.

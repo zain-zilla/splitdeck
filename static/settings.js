@@ -863,6 +863,7 @@
       }
 
       // Try it (free Windows voice ONLY — never calls ElevenLabs)
+      liveMode.settings(main, makeRow, makeNode);
       const btnPlay = makeNode("button", { id: "settingsVoicePlay", type: "button" }, "Play");
       const tryRow = makeRow("Try it", "Uses the free Windows voice", btnPlay, { controlKey: "voicePlayFree" });
       const playStatus = makeNode("div", { id: "settingsVoicePlayStatus", className: "st-status", role: "status", hidden: true }, "");

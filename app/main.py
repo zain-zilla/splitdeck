@@ -12,6 +12,7 @@ import sys
 import threading
 import time
 import re
+from dataclasses import replace
 from concurrent.futures import ThreadPoolExecutor, as_completed, wait
 from pathlib import Path
 from typing import Any, Callable, Literal
@@ -28,6 +29,7 @@ from app.chat_sessions import ChatSessionPool
 from app.jobs import Jobs, current_job, short_title, submit
 from app.coach import build_coach_explain_prompt, build_where_was_i_prompt, run_coach_call
 from app.code_room import inject_code_token_meta, register_code_room_routes
+from app.ears import SPOKEN_NOTE, Ears, register_live_routes
 from app.db import Database
 from app.models_catalog import (
     STRENGTH_ORDER,
@@ -115,6 +117,10 @@ def compute_code_version(root: Path | None = None) -> str:
     return h.hexdigest()[:16]
 
 
+# ElevenLabs guide: v4 is made for quality, v4 Turbo for talking (about 0.1 s until the first sound).
+FAST_VOICE = {"eleven_v4": "eleven_v4_turbo"}
+
+
 class ProjectCreate(BaseModel):
     name: str = Field(..., min_length=1, max_length=100)
     folder: str = Field(..., min_length=1)
@@ -154,6 +160,7 @@ class ChatInput(BaseModel):
     use_tools: bool = False
     web: bool = False
     trust_search: bool = False
+    spoken: bool = False
     web_answer_id: int | None = None
 
 
@@ -175,6 +182,7 @@ class VoiceSpeakInput(BaseModel):
     style: Literal["big_brother", "dry_calm"] | None = None
     voice: Literal["coach12", "my_voice"] = "coach12"
     with_timestamps: bool = False
+    fast: bool = False      # live mode: the quick sister of the same voice model
 
 
 class VoiceSettingsUpdate(BaseModel):
@@ -204,6 +212,7 @@ def create_app(
     env_path: Path | None = None,
     voice_opener: Callable[..., Any] | None = None,
     code_room_config: dict[str, Any] | None = None,
+    ears: Ears | None = None,
 ) -> FastAPI:
     # Computed ONCE at server startup so a running old server never claims to match edited code on disk.
     server_code_version = compute_code_version()
@@ -219,6 +228,9 @@ def create_app(
     def decide(proj, agent, phase, text):
         limits = (parse_claude_rate_limit_event(store.get_provider_limit(agent))
                   if agent == "claude" else usage_snapshot.get(agent, {}))
+        if phase == "chat" and proj.get("_spoken"):     # quick, unless the words sound risky
+            level, reason = smart_strength(phase, text)
+            return (level, reason) if level == "high" else ("low", "spoken")
         return smart_strength(phase, text, proj.get("strength_mode", "balanced"),
                               [w for w in limits.get("windows", []) if not w.get("reset_epoch")
                                or w["reset_epoch"] > time.time()], proj.get("_stronger_from"))
@@ -272,6 +284,7 @@ def create_app(
     voice_cache = VoiceAudioCache(max_items=24)
     voice_lock = threading.Lock()
     timestamps_disabled_models: set[str] = set()
+    slow_only: set[str] = set()     # quick voice models that this account refused
     coach_lock = threading.Lock()
     coach_cancels: dict[int, set[threading.Event]] = {}
 
@@ -286,9 +299,11 @@ def create_app(
         try:
             yield
         finally:
+            ears.close()
             if persistent_pool is not None:
                 persistent_pool.close_all()
 
+    ears = ears or Ears()
     app = FastAPI(title="SplitDeck (Claude + Gemini + GPT)", version="0.3.0", lifespan=lifespan)
 
     allowed_hosts = {"127.0.0.1", "localhost"}
@@ -853,7 +868,7 @@ def create_app(
                     )
                 char_box["delta"] = d_c
                 char_box["full"] = f_c
-                return p
+                return p + SPOKEN_NOTE if proj.get("_spoken") else p
 
             def _fallback_one_shot(recap_prompt: str) -> AdapterResult:
                 fb_model, fb_effort = resolve_model_and_effort(
@@ -1054,6 +1069,8 @@ def create_app(
             delta_chars = len(prompt)
             full_chars = max(full_chars, delta_chars)
 
+        if proj.get("_spoken"):
+            prompt += SPOKEN_NOTE
         t0 = time.perf_counter()
         res = run_one_shot(prompt, chat_sess, "web_context" if research or (use_tools and on_delta) else "web" if web else "web_context" if context else "chat_tools" if gpt_tools else "chat")
         if files:
@@ -1387,6 +1404,9 @@ def create_app(
                     }
                 )
 
+            usual = cfg
+            if body.fast and FAST_VOICE.get(cfg.model_id, "") not in ("", *slow_only):
+                cfg = replace(cfg, model_id=FAST_VOICE[cfg.model_id])
             try_ts = body.with_timestamps and (cfg.model_id not in timestamps_disabled_models)
             el_res = None
             if try_ts:
@@ -1410,6 +1430,13 @@ def create_app(
                     voice_id=target_voice_id,
                     stability=target_stability,
                     opener=voice_opener,
+                )
+
+            if cfg is not usual and not el_res.ok and el_res.status_code in (400, 403, 404, 422):
+                slow_only.add(cfg.model_id)     # nothing was spoken yet, so the usual model may try
+                cfg = usual
+                el_res = fetch_elevenlabs_stream(
+                    config=cfg, text=tts_text, voice_id=target_voice_id, stability=target_stability, opener=voice_opener,
                 )
 
             if not el_res.ok or (el_res.audio_chunks is None and el_res.timed_chunks is None):
@@ -2110,7 +2137,12 @@ def create_app(
     def post_chat_stream(project_id: int, body: ChatInput):
         proj = require_project(project_id)
         target, clean_text = _resolve_chat_target(proj, body.text, body.target)
-        proj.update(_stronger_from=body.stronger_from, _answer_id=body.web_answer_id)
+        if body.spoken:     # spoken words are only a question: one AI, no files, no web
+            if target not in VALID_AGENTS:
+                raise HTTPException(400, "Live mode talks to one AI.")
+            body.web = body.use_tools = False
+            body.web_answer_id = None
+        proj.update(_stronger_from=body.stronger_from, _answer_id=body.web_answer_id, _spoken=body.spoken)
         excerpt = selected_web_answer(project_id, body)
         if excerpt and not has_file_reference(clean_text):
             return JSONResponse(
@@ -2535,6 +2567,7 @@ def create_app(
         )
         return {"allowed": False, "blocked_secret": False, "approval": ap}
 
+    register_live_routes(app, ears, code_room_token)
     register_code_room_routes(
         app,
         token=code_room_token,
