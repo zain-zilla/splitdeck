@@ -2269,6 +2269,13 @@
           </div>
           <div id="webProgress" role="status" hidden></div>
           <div id="usageHint" role="status" hidden></div>
+          <div id="comicSeats" role="group" aria-label="Who do I talk to">
+            <button type="button" class="comic-seat" data-orb-target="claude" aria-pressed="false" aria-label="Claude" style="--ink:#ffb594"><img src="/static/look/orb_claude_still.webp" alt="" /><span>Claude</span></button>
+            <button type="button" class="comic-seat" data-orb-target="gemini" aria-pressed="false" aria-label="Gemini" style="--ink:#a3bdff"><img src="/static/look/orb_gemini_still.webp" alt="" /><span>Gemini</span></button>
+            <button type="button" class="comic-seat" data-orb-target="gpt" aria-pressed="false" aria-label="GPT" style="--ink:#86ebc7"><img src="/static/look/orb_gpt_still.webp" alt="" /><span>GPT</span></button>
+            <button type="button" class="comic-seat" data-orb-target="all" aria-pressed="false" aria-label="Same question to all three" style="--ink:#e6eeea"><img class="team-still" data-agent="all" src="/static/look/orb_team_alien.webp" alt="" /><span>All 3</span></button>
+            <button type="button" class="comic-seat" id="comicSwapHost" aria-label="Change host"><img src="/static/look/hood_still.webp" alt="" /><span>Host ⇄</span></button>
+          </div>
           <div class="composer-pill">
             <button id="comicTargetBtn" type="button" aria-label="Switch AI target">
               <img src="/static/look/orb_gpt_still.webp" alt="" />

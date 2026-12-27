@@ -10,8 +10,8 @@ const laneVisible = agent => viewMode === "list" && !document.hidden &&
 function syncLaneSelection() {
   if (seats.includes(currentChatTarget())) selectedLane = currentChatTarget();
   for (const agent of seats) {
-    const lane = el("lane-" + agent), tab = el("tab-" + agent);
-    if (!lane || !tab) continue;
+    const lane = el("lane-" + agent);
+    if (!lane) continue;
     const selected = selectedLane === agent;
     const hidden = compactLanes.matches && !selected;
     const wasHidden = lane.hidden;
@@ -19,9 +19,11 @@ function syncLaneSelection() {
     lane.classList.toggle("selected", selected);
     if (wasHidden && !hidden) laneBody(agent).scrollTop = laneBody(agent).scrollHeight;
     if (laneVisible(agent)) unreadLanes.delete(laneKey(agent));
-    tab.setAttribute("aria-pressed", String(selected));
-    tab.classList.toggle("unread", unreadLanes.has(laneKey(agent)));
-    tab.setAttribute("aria-label", AGENT_META[agent].name + (tab.classList.contains("unread") ? ", new answer" : ""));
+    const unread = unreadLanes.has(laneKey(agent));
+    for (const button of document.querySelectorAll('[data-orb-target="' + agent + '"]')) {
+      button.classList.toggle("unread", unread);
+      button.title = unread ? AGENT_META[agent].name + ", new answer" : "";
+    }
   }
 }
 
@@ -29,17 +31,8 @@ function createLanes() {
   const list = el("messagesList");
   list.replaceChildren();
   list.classList.add("lanes");
-  const tabs = document.createElement("div");
-  tabs.className = "lane-tabs";
-  list.append(tabs);
   for (const agent of seats) {
     const {name, color} = AGENT_META[agent];
-    const tab = document.createElement("button");
-    tab.id = "tab-" + agent;
-    tab.style.setProperty("--ink", color);
-    tab.textContent = name;
-    tab.onclick = () => pickTarget(agent);
-    tabs.append(tab);
     const lane = document.createElement("section");
     lane.id = "lane-" + agent;
     lane.className = "lane";
@@ -164,8 +157,9 @@ function playNextCompletion() {
   }
   cuePlaying = true;
   const line = completionQueue.shift();
-  const seq = voicePlaySeq;
-  speakWithLocalBrowserVoice(line, seq, { rate:voiceSpeed }).finally(() => {
+  const spoken = speakText(line); // the host's own voice, like every answer
+  const seq = voicePlaySeq;       // speakText has just started a new one
+  spoken.finally(() => {
     const check = () => {
       if (voiceSpeaking && seq === voicePlaySeq) return setTimeout(check, 150);
       cuePlaying = false;
@@ -178,6 +172,7 @@ function playNextCompletion() {
 function jobCompleted(agent, title) {
   if (!laneVisible(agent)) unreadLanes.add(laneKey(agent));
   syncLaneSelection();
+  hostFace.pulse("happy"); // thumbs up; stays away when something needs me
   if (voiceEnabled && title) {
     completionQueue.push(AGENT_META[agent].name + " is done: " + title.replace(/[.!?]+$/, "") + ".");
     playNextCompletion();

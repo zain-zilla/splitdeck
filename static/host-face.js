@@ -30,7 +30,7 @@ const F={
   const jokes = ["laugh","wink","love","sad","music"];
   const health = /\b(health|medical|medicine|doctor|symptoms?|diagnosis|pain|hospital|illness|injury|medications?|pills?|dose|dosage|suicid\w*|emergency|blood|cancer|diabetes|pregnan\w*|therapy|mental|depression|anxiety|sick|heart attack)\b/i;
   let portrait, visible = false, timer, reset, idle, last = 0;
-  let reaction = "", working = false, speaking = "", sleepy = false, blocked = false;
+  let reaction = "", working = false, speaking = "", sleepy = false, blocked = false, serious = false;
   let previous = "", pending = false, blinkAt = 2, pointer, gx = 0, gy = 0;
   let analyser, audio, context, meterSource, boundary = 0, timings = [];
   const samples = new Uint8Array(512);
@@ -39,7 +39,7 @@ const F={
   const face = () => speaking ? "speak" : reaction || (working ? "think" : sleepy ? "sleep" : "rest");
 
   function pulse(key) {
-    if (blocked && jokes.includes(key)) return;
+    if (blocked && (jokes.includes(key) || key === "happy")) return;
     clearTimeout(reset);
     reaction = key;
     reset = setTimeout(() => { reaction = ""; refresh(); },4000);
@@ -54,7 +54,8 @@ const F={
     const needsOK = approvals.some(a => a.status === "pending");
     const gate = project.last_gate;
     const unsafe = gate?.passed === false || /NOT SAFE/i.test(gate?.verdict || "") || /\bNOT SAFE\b/i.test(text);
-    blocked = unsafe || needsOK || errors.length || health.test(text);
+    serious = Boolean(unsafe || errors.length || health.test(text));
+    blocked = serious || needsOK;
     if (blocked && jokes.includes(reaction)) reaction = "";
     const key = JSON.stringify([project.id,tail.at(-1)?.id,gate?.verdict,needsOK,missing_cards.length]);
     if (key === previous) return;
@@ -67,7 +68,7 @@ const F={
     else if (/strongly disagree|sharp disagreement|disagree strongly/i.test(text) ||
              (/\bYES\b/i.test(text) && /\bNO\b/i.test(text))) pulse("wow");
     else if (completed || gate?.passed || /^SAFE/.test(gate?.verdict || "")) pulse("happy");
-    else { reaction = ""; refresh(); }
+    else if (reaction !== "happy") { reaction = ""; refresh(); }
   }
 
   function wake() {
@@ -124,15 +125,31 @@ const F={
     return Math.max(0,1-(performance.now()-boundary)/180);
   }
 
+  // Left and right, for both hosts: small while resting, clear while thinking and talking.
+  function sway(key,t) {
+    const [turn,side,speed] = {rest:[2,11,.6],sleep:[1,4,.35],think:[3,17,.95],speak:[3.4,14,1.45],listen:[1.2,5,.8]}[key] || [2.4,10,1.3];
+    const wave = Math.sin(t*speed)+(key==="speak" ? .35*Math.sin(t*2.9) : 0);
+    return {turn:turn*wave,side:side*wave};
+  }
+
+  // Hands while talking: a new one about every 3 seconds, with a pause in between.
+  const TALK = ["","wave","","shrug","","thumb"];
+  let talkStart = 0;
+  function talkHand(now) {
+    const step = Math.floor((now-talkStart+900)/1600);
+    const hand = TALK[step%TALK.length];
+    return blocked && hand === "thumb" ? "" : hand; // no thumbs up while something waits for me
+  }
+
   function drawHood(f,t,still,L) {
     const colors = COL[look()];
-    const sin = Math.sin, cos = Math.cos;
+    const sin = Math.sin, cos = Math.cos, move = sway(face(),t);
     const beat = .5+.5*cos(t*Math.PI*4);
     const nod = f.beat && !still ? beat**3*11 : 0;
     const hop = f.hop && !still ? Math.abs(sin(t*3.2))*7*Math.max(.25,sin(t*.9)) : 0;
     const breath = still ? 0 : f.m.ha ? sin(t*16)*2.4 : sin(t*(f.slow?.8:1.25))*(f.slow?5:2.6);
-    const tilt = (f.tilt||0)+(still?0:sin(t*.55)*.9+(f.beat?sin(t*Math.PI)*2.4:0)+(f.talk?sin(t*1.7)*1.1:0));
-    ctx.translate(472+gx*.25,1090+breath+nod-hop-(f.up||0));
+    const tilt = (f.tilt||0)+(still?0:move.turn+(f.beat?sin(t*Math.PI)*2.4:0));
+    ctx.translate(472+gx*.25+(still?0:move.side),1090+breath+nod-hop-(f.up||0));
     ctx.rotate(tilt*Math.PI/180);
     ctx.translate(-472,-1090);
     ctx.drawImage(portrait,0,0,944,1120);
@@ -246,7 +263,8 @@ const F={
     const gesture = {happy:"thumb",roll:"palm",conf:"shrug",music:"rock",love:"rock"}[key];
     const greeting = !still && now-opening < 4000 && !blocked && key==="rest";
     const blink = !still && t>blinkAt && t<blinkAt+.17;
-    const pose = voice || gesture || (greeting ? "wave" : blink ? "shut" : "rest");
+    const hand = speaking && !still && !serious ? talkHand(now) : "";
+    const pose = hand || voice || gesture || (greeting ? "wave" : blink ? "shut" : "rest");
     if (pose !== currentPose && poses.get(pose)?.naturalWidth) {
       oldPose = currentPose;
       currentPose = pose;
@@ -255,7 +273,10 @@ const F={
     canvas.dataset.pose = currentPose;
     const mix = still ? 1 : Math.min(1,(now-changed)/150);
     const breath = still ? 1 : 1+.009*Math.sin(t*1.25);
-    ctx.translate(472,1110+(still?0:5*Math.sin(t*1.25)));
+    const f = F[key], move = sway(key,t);
+    const hop = !still && key==="happy" ? Math.abs(Math.sin(t*3.6))*16 : 0;
+    ctx.translate(472+(still?0:move.side),1110+(still?0:5*Math.sin(t*1.25))-hop);
+    ctx.rotate(((f.tilt||0)*.7+(still?0:move.turn))*Math.PI/180);
     ctx.scale(1,breath);
     ctx.translate(-472,-1120);
     if (mix<1) {
@@ -267,6 +288,15 @@ const F={
     ctx.drawImage(poses.get(currentPose)?.naturalWidth ? poses.get(currentPose) : portrait,0,0);
     ctx.globalCompositeOperation = "source-over";
     ctx.globalAlpha = 1;
+    // The hands come from the gesture picture, the eyes still show which AI is talking.
+    if (hand && voice && currentPose === hand && poses.get(voice)?.naturalWidth) {
+      ctx.save();
+      ctx.beginPath();
+      ctx.ellipse(463,425,150,128,0,0,7);
+      ctx.clip();
+      ctx.drawImage(poses.get(voice),0,0);
+      ctx.restore();
+    }
     // The chin follows the voice down fast and up a little slower.
     jaw += ((speaking ? L : 0)-jaw)*(still ? 1 : L>jaw ? .75 : .4);
     if (jaw > .02) drawJaw(poses.get(currentPose)?.naturalWidth ? poses.get(currentPose) : portrait,t,still,COL[look()][speaking] || COL[look()].host);
@@ -306,7 +336,7 @@ const F={
     if (!robot) drawHood(f,t,still,volume);
     ctx.restore();
     if (!still) {
-      const interval = blending || speaking || t>blinkAt-.2 ? 42 : key==="rest" || key==="sleep" ? 190 : 80;
+      const interval = blending || speaking || t>blinkAt-.2 ? 42 : key==="rest" || key==="sleep" ? 80 : 50;
       timer = setTimeout(frame,interval);
     }
   }
@@ -377,6 +407,7 @@ const F={
   return {update,refresh,meter,pulse,
     busy(value) { working = value; if (working) reaction = ""; refresh(); },
     speak(seat) {
+      if (seat && seat !== speaking) talkStart = performance.now();
       speaking = seat;
       if (!seat && (!audio || audio.ended || !voiceSpeaking)) {
         try { if (analyser) meterSource?.disconnect(analyser); } catch { /* already detached */ }

@@ -20,11 +20,10 @@ module.exports = async function ({ evalFn, waitFor, setViewport, realClick }) {
         syncLaneSelection();
         const lanes = [...document.querySelectorAll(".lane:not([hidden])")];
         const small = innerWidth < 1000;
-        if (lanes.length !== (small ? 1 : 3) ||
-            document.querySelector(".lane-tabs").checkVisibility() !== small) throw Error("Lane count " + innerWidth);
+        if (lanes.length !== (small ? 1 : 3)) throw Error("Lane count " + innerWidth);
         if (lanes.some(l => l.querySelector(".lane-body").clientHeight < 50)) throw Error("No space for replies " + innerWidth + " " +
           [".stage",".phone-orbs",".deck-header","#feed","#chatForm","#messagesList",".lane:not([hidden])",".lane:not([hidden]) .lane-body"].map(x => x + " " + document.querySelector(x).clientHeight));
-        for (const button of document.querySelectorAll(".lanes header button,.lane-tabs button,#toAgent,.lane-meta")) {
+        for (const button of document.querySelectorAll(".lanes header button,#toAgent,.lane-meta")) {
           if (!button.checkVisibility()) continue;
           const r = button.getBoundingClientRect();
           if (parseFloat(getComputedStyle(button).fontSize) < 16 || r.left < 0 || r.right > innerWidth + 1 ||
@@ -33,7 +32,23 @@ module.exports = async function ({ evalFn, waitFor, setViewport, realClick }) {
           }
         }
         if (document.documentElement.scrollWidth > innerWidth + 1) throw Error("Overflow " + innerWidth);
+        if (small) { // the host and the avatars must stay visible, nothing on top of them
+          const stage = document.querySelector(".stage").clientHeight;
+          if (stage < 190) throw Error("Host is a thin strip " + innerWidth + " " + stage);
+          for (const orb of document.querySelectorAll(".phone-orb-btn .org")) {
+            const r = orb.getBoundingClientRect();
+            const top = document.elementFromPoint(r.left + r.width / 2, r.top + 4);
+            if (!orb.closest(".phone-orb-btn").contains(top)) throw Error("Avatar covered " + innerWidth + " " + top?.className);
+          }
+        }
         setViewMode("comic");
+        const row = [...document.querySelectorAll(".comic-seat")];
+        if (row.length !== 5) throw Error("Comic avatars " + row.length);
+        for (const button of row) {
+          const r = button.getBoundingClientRect();
+          if (r.height < 44 || r.left < 0 || r.right > innerWidth + 1 || button.scrollWidth > button.clientWidth + 1 ||
+              parseFloat(getComputedStyle(button).fontSize) < 16) throw Error("Comic avatar " + button.textContent + " " + innerWidth);
+        }
       }, theme);
       const result = await evalFn(theme => {
         el("deckLook").value = theme;

@@ -777,7 +777,8 @@ async function checkAccessibilityAndLayoutMatrix() {
     window.fetch = orig;
     return urls;
   });
-  assert.deepEqual(checkNowRes, ["/api/usage"]);
+  // The page also looks for running jobs every 1.5 seconds. That is not part of this click.
+  assert.deepEqual(checkNowRes.filter((u) => !/^\/api\/projects\/\d+$/.test(u)), ["/api/usage"]);
 
   // 5. Web and files (plus inverted #trustSearch verification)
   await realClick('[data-settings-section="web"]', "Select Web and files");

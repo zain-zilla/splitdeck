@@ -500,6 +500,7 @@ async function pickTarget(target) {
   const sel = el("chatTarget");
   if (sel) sel.value = target;
   syncOrbStates();
+  comicView?.showTarget(target);
 
   if (!currentProjectId || !seats.includes(target)) return;
   const view = selection;
@@ -633,6 +634,7 @@ function syncActiveRoundBanner(activeRound) {
           currentState.jobs = state.jobs;
           currentState.active_round = state.active_round;
           syncJobs();
+          if (viewMode === "comic") comicView?.render();
         }
       }
     } catch { /* Retry after transient failures, including a server restart. */ }
@@ -3063,6 +3065,7 @@ for (const [cue, label] of Object.entries({
 el("btnCalm").onclick = toggleCalm;
 el("btnSwapHost").onclick = swapHost;
 el("btnHostStage").onclick = swapHost;
+el("comicSwapHost").onclick = swapHost;
 el("btnPlan").onclick = triggerPlan;
 el("btnFix").onclick = triggerFix;
 el("btnSummarise").onclick = triggerSummarise;

@@ -391,7 +391,16 @@
     return text;
   }
 
-  function buildRoundPanels(round, projectBrief) {
+  // A stopped answer is not saved, so the page itself has to say who was asked.
+  function unanswered(user, working) {
+    const names = String(user.audience || "").split(",").filter(a => SEAT_NAMES[a]).map(a => SEAT_NAMES[a]);
+    if (!names.length) return "No answer yet.";
+    const who = names.length > 1 ? names.slice(0, -1).join(", ") + " and " + names.at(-1) : names[0];
+    return working ? who + (names.length > 1 ? " are" : " is") + " still working."
+      : who + " did not answer this one. It was stopped or interrupted.";
+  }
+
+  function buildRoundPanels(round, projectBrief, working = false) {
     const seats = FIXED_AI_ORDER.filter(ag => round.replies.some(m => m.sender === ag));
     const summary = round.speakerSummary;
     const gate = round.gateVerdict?.content?.replace(/^MERGE GATE:\s*/i, "") || "";
@@ -452,7 +461,7 @@
       kind = "welcome";
       const user = round.userMessage;
       const note = user?.kind === "note" || user?.target === "note" || /^@note\b/i.test(user?.content || "");
-      parts.push(note ? "Note saved." : user ? "No answer yet."
+      parts.push(note ? "Note saved." : user ? unanswered(user, working)
         : projectBrief ? "Ready. " + projectBrief : "Send a message below to start talking with Claude, Gemini, and GPT.");
     }
     panels.push({
@@ -1160,7 +1169,8 @@
       }
 
       const round = getCurrentRound();
-      const panels = buildRoundPanels(round, proj ? proj.brief : "");
+      const working = Boolean(appState?.jobs?.some(j => j.question_id != null && j.question_id === round.userMessage?.id));
+      const panels = buildRoundPanels(round, proj ? proj.brief : "", working);
       const bigAgent = round.isLive ? determineBigAgent(state.liveTurn) : null;
 
       renderNowBar();
@@ -1775,6 +1785,17 @@
       renderComicPage();
     }
 
+    // Picking an AI opens its newest page. "Same question" opens the newest page of all three.
+    function showTarget(target) {
+      if (!ctx.isComicMode() || state.liveTurn.active) return;
+      const asked = r => r.userMessage?.audience?.split(",") || Object.keys(r.agents || {});
+      state.rounds = currentRounds();
+      const page = state.rounds.findLastIndex(r => target === "all" ? asked(r).length === 3
+        : asked(r).length === 1 && asked(r)[0] === target);
+      if (page < 0 || page === state.roundIndex) return;
+      turnPage(page - state.roundIndex);
+    }
+
     // -------------------------------------------------------------------------
     // Composer target button & More menu (Rule 10)
     // -------------------------------------------------------------------------
@@ -2041,6 +2062,7 @@
       openCoachWhereWasI,
       closeReader,
       turnPage,
+      showTarget,
       setMoreOpen,
       syncComposerTarget,
       redrawArt() {

@@ -534,6 +534,25 @@ function checkFixes(warnings) {
   const host = () => panel("host")?.innerText || "";
   show();
   check(16, host().includes("No answer yet."), "unanswered");
+  const asked = {...question, id: 9001, audience: "gemini"};
+  currentState.messages = [asked];
+  comicView.render({forceRebuild:true});
+  check(16, host().includes("Gemini did not answer this one."), "says who was stopped");
+  currentState.jobs = [{agents: ["gemini"], question_id: 9001, project_id: currentProjectId}];
+  comicView.render({forceRebuild:true});
+  check(16, host().includes("Gemini is still working."), "says who still works");
+  currentState.jobs = [];
+  const page = (id, seat) => [{...question, id, audience: seat}, {id: id + 1, sender: seat, kind: "chat", content: "From " + seat, question_id: id}];
+  currentState.messages = [...page(9010, "gpt"), ...page(9020, "claude"), asked];
+  comicView.render({forceRebuild:true});
+  const before = comicView.getDebugState().roundIndex;
+  comicView.showTarget("claude");
+  check(16, panel("claude")?.innerText.includes("From claude"), "picking an AI opens its page");
+  comicView.showTarget("gpt");
+  check(16, panel("gpt")?.innerText.includes("From gpt"), "picking another AI opens its page");
+  comicView.showTarget("note");
+  check(16, panel("gpt"), "a note keeps the page");
+  comicView.turnPage(before - comicView.getDebugState().roundIndex);
   show(msg("zilla", "note", "Remember this"));
   check(16, host().includes("Note saved."), "note");
   show(msg("claude","plan","First"), msg("gemini","build","Second"),
@@ -1114,6 +1133,28 @@ async function main() {
       for (let i=0; i<30 && canvas.dataset.pose !== pose; i++) await new Promise(r=>setTimeout(r,50));
       if (canvas.dataset.pose !== pose) throw Error("Punk robot eye "+seat+" got "+canvas.dataset.pose);
     }
+    const calmState = {messages: [], project: {id: -1}, missing_cards: []};
+    const update = hostFace.update;
+    hostFace.update = () => {}; // the page keeps polling, it must not change this state
+    update({...calmState, approvals: [{status: "pending"}]});
+    const wasCalm = document.body.classList.contains("calm");
+    document.body.classList.remove("calm");
+    hostFace.speak("claude");
+    for (let i=0; i<40 && canvas.dataset.pose !== "wave"; i++) await new Promise(r=>setTimeout(r,50));
+    if (canvas.dataset.pose !== "wave") throw Error("No hands while talking, got "+canvas.dataset.pose);
+    document.body.classList.add("calm");
+    await new Promise(r=>setTimeout(r,200));
+    if (canvas.dataset.pose !== "only_c") throw Error("Calm mode moves, got "+canvas.dataset.pose);
+    document.body.classList.remove("calm");
+    update({...calmState, approvals: [], messages: [{id: 1, sender: "system", kind: "error", content: "Failed"}]});
+    hostFace.speak("gpt");
+    for (let i=0; i<50; i++) {
+      await new Promise(r=>setTimeout(r,50));
+      if (i > 8 && canvas.dataset.pose === "wave") throw Error("Hands next to an error");
+    }
+    update({...calmState, approvals: []});
+    hostFace.update = update;
+    document.body.classList.toggle("calm", wasCalm);
     hostFace.speak("");
     swapHost();
   });

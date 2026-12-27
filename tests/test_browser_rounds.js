@@ -109,14 +109,15 @@ async function ownJobs() {
     check(laneBody(a).textContent.includes("Hotel"), "completed lane " + a);
   }
   check(!saved.some(m => m.sender === "gemini"), "stopped lane");
-  check(el("tab-gpt").classList.contains("unread"), "unread dot");
-  el("tab-gpt").click();
-  check(!el("tab-gpt").classList.contains("unread") && !el("lane-gpt").hidden, "read dot cleared");
+  const seat = document.querySelector('.phone-orb-btn[data-orb-target="gpt"]');
+  check(seat.classList.contains("unread"), "unread dot");
+  seat.click();
+  check(!seat.classList.contains("unread") && !el("lane-gpt").hidden, "read dot cleared");
   const spoken = [];
-  const original = speakWithLocalBrowserVoice;
+  const original = speakText;
   let overlap = false;
   try {
-    speakWithLocalBrowserVoice = async text => {
+    speakText = async text => {
       if (voiceSpeaking) overlap = true;
       voiceSpeaking = true;
       spoken.push(text);
@@ -133,7 +134,7 @@ async function ownJobs() {
     check(!overlap && spoken.join(" ") === "GPT is done: menu fixed. Claude is done: plan ready.", "serialized host lines");
   } finally {
     voiceEnabled = false;
-    speakWithLocalBrowserVoice = original;
+    speakText = original;
   }
   return failures;
 }
