@@ -1334,6 +1334,15 @@
       padding: 22px;
       width: min(520px, 92vw);
     }
+    #searchCheck { padding: 16px; }
+    #searchCheck label, #searchCheck input, #searchCheck button { font-size: 16px; }
+    #searchCheck label:has(#rememberSearch) { display:flex; align-items:center; gap:8px; margin:16px 0; }
+    #rememberSearch { flex:none; width:18px; height:18px; margin:0; }
+    #searchCheck .search-actions { display:grid; grid-template-columns:repeat(4,1fr); gap:8px; }
+    #searchCheck button { height:44px; padding:0 4px; border-radius:12px; }
+    @media (max-width:430px) {
+      #searchCheck .search-actions { grid-template-columns:1fr 1fr; }
+    }
     dialog::backdrop { background: rgba(2, 4, 4, 0.78); }
     dialog label { display: block; font-size: 13px; color: var(--muted); margin: 10px 0 4px; font-weight: 600; }
     dialog input,
@@ -1606,11 +1615,15 @@
   </style>
   <link rel="stylesheet" href="/static/violet.css" />
 </head>
-<body class="comic-theme-alien view-comic" data-paper="dark"><dialog id="searchCheck">
+<body class="comic-theme-alien view-comic" data-paper="dark"><dialog id="searchCheck" class="grown">
     <label>Search the web for <input id="searchQuery" readonly maxlength="300"></label>
     <label><input type="checkbox" id="rememberSearch"> Do not ask again for this project</label>
-    <button id="doSearch">Search</button><button id="editSearch">Change</button>
-    <button id="skipSearch">Skip</button><button id="stopSearch">Stop</button>
+    <div class="search-actions">
+      <button id="doSearch" class="d pearl" autofocus>Search</button>
+      <button id="editSearch" class="d plate">Change</button>
+      <button id="skipSearch" class="d plate">Skip</button>
+      <button id="stopSearch" class="d plate">Stop</button>
+    </div>
   </dialog>
   <script>
     // Apply the saved look before parsing any visible content.
