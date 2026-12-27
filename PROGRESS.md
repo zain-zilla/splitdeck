@@ -7,9 +7,10 @@
 4. Show the current research stage in the agent boxes
 5. Separate project file labels from web answers and speech
 6. Expand safe file context and support requested files and web-only fallback
+7. Put faces below the equal-height More buttons
 
 ## Next
-Point 7
+Point 8
 
 ## Open problems
 None known. Verification pending.

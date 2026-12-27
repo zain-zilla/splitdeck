@@ -1709,7 +1709,7 @@ body.view-list .comic-more-overlay { position: fixed; }
 }
 
 .comic-more-grid button {
-  min-height: 44px;
+  height: 44px;
   padding: 0 10px;
   border-radius: 14px;
   font-size: 13px;
@@ -2301,7 +2301,7 @@ body.comic-theme-alien #comicGrid.comic-grid { gap:0; overflow:clip; }
 .face-base { opacity:0 !important; transition:none !important; }
 .living-face { position:absolute; pointer-events:none; z-index:2; }
 .comic-reader-host-col,.focus-card-head { position:relative; }
-#faceButtons { display:flex; align-items:center; flex-wrap:wrap; gap:5px; }
+#faceButtons { grid-column:1 / -1; order:1; display:flex; align-items:center; flex-wrap:wrap; gap:5px; }
 #faceButtons button { min-height:44px; padding:6px 9px; border:1px solid currentColor; border-radius:8px; color:var(--text); }
 #faceStatus { flex-basis:60%; }
 
