@@ -189,6 +189,7 @@ function setViewMode(mode, { persist = true } = {}) {
   if (viewMode === "list") requestAnimationFrame(() => {
     const feed = el("feed");
     feed.scrollTop = feed.scrollHeight;
+    for (const a of seats) { const body = laneBody(a); if (body) body.scrollTop = body.scrollHeight; }
   });
   const btnC = el("btnViewComic");
   const btnL = el("btnViewList");
@@ -207,6 +208,7 @@ function setViewMode(mode, { persist = true } = {}) {
   }
   syncQuestionsSlot();
   syncLayoutMode();
+  syncLaneSelection();
 }
 
 function swapHost() {
@@ -488,6 +490,7 @@ function syncOrbStates() {
 
   syncHostLine();
   syncSend();
+  syncLaneSelection();
   updateUsageHint();
   if (comicView) comicView.syncComposerTarget();
 }
@@ -578,6 +581,7 @@ function syncJobs() {
   stop.textContent = mine.length > 1 || mine[0]?.agents.length > 1 ? "Stop all" : "Stop";
   el("activeWorkerText").textContent = mine.map(j => j.title).join(" · ") || "Idle";
   syncOrbStates();
+  updateLanes();
   comicView?.syncMoreMenuState();
 }
 
@@ -611,11 +615,15 @@ function syncActiveRoundBanner(activeRound) {
       const state = await api(`/api/projects/${currentProjectId}`);
       if (view !== selection || timer !== activeRoundPollTimer) return;
       if (version === latestSnapshot && currentState) {
-        const changed = state.messages.length !== currentState.messages.length ||
-          state.messages.at(-1)?.id !== currentState.messages.at(-1)?.id ||
+        const changed = state.messages.some((m,i) => m.job_title !== currentState.messages[i]?.job_title) ||
+          state.messages.length > currentState.messages.length ||
           state.project.stage !== currentState.project.stage;
         const wasActive = currentState.jobs?.length;
         if (changed && !hasRequests()) {
+          const last = currentState.messages.at(-1)?.id || 0;
+          for (const m of state.messages) {
+            if (m.id > last && seats.includes(m.sender) && !laneVisible(m.sender)) unreadLanes.add(laneKey(m.sender));
+          }
           currentState = state;
           renderState();
           if (wasActive && !state.jobs.length) loadUsage();
@@ -847,6 +855,7 @@ function renderUsagePanel(data) {
 }
 
 function playCue(name) {
+  if (Date.now() < quietUntil && name !== "sent") return;
   if (window.SplitDeckSounds && typeof window.SplitDeckSounds.play === "function") {
     window.SplitDeckSounds.play(name);
   }
@@ -2410,33 +2419,11 @@ function renderState(opts = {}) {
   // 1-line expandable 2-of-2 gate banner
   renderGateBanner(project.last_gate);
 
-  // Feed messages (skip full DOM rebuild if ids already match so CSS animations never restart!)
   if (!opts.skipFeedRebuild) {
-    const existingIds = Array.from(msgList.children).map((n) => n.dataset && n.dataset.msgId).filter(Boolean);
-    const incomingIds = messages.map((m) => String(m.id));
-    const sameList =
-      stoppedAgentsNotice.length === 0 &&
-      existingIds.length === incomingIds.length &&
-      existingIds.every((id, idx) => id === incomingIds[idx]) &&
-      msgList.children.length === incomingIds.length;
-
-    if (!sameList) {
-      const frag = document.createDocumentFragment();
-      for (const m of messages) {
-        frag.appendChild(createMessageElement(m));
-      }
-      for (const ag of stoppedAgentsNotice) {
-        frag.appendChild(createStoppedElement(ag));
-      }
-      // Preserve streamed text from the other requests when one reply finishes.
-      for (const node of msgList.querySelectorAll('[id^="think-"]')) {
-        if (hasRequests()) frag.append(node);
-      }
-      msgList.replaceChildren(frag);
-      if (activeVoiceMsgId && readAlongController && readAlongController.isActive()) {
-        const reboundBody = msgList.querySelector(`[data-msg-id="${CSS.escape(activeVoiceMsgId)}"] .msg-body`);
-        if (reboundBody) readAlongController.rebindContainer(reboundBody);
-      }
+    renderLanes(messages, opts.newest);
+    if (activeVoiceMsgId && readAlongController?.isActive()) {
+      const body = msgList.querySelector(`[data-msg-id="${CSS.escape(activeVoiceMsgId)}"] .msg-body`);
+      if (body) readAlongController.rebindContainer(body);
     }
   }
 
@@ -2645,6 +2632,11 @@ async function sendLiveChat(txt, target, draft = txt, useTools = false, web = we
     return showRoundNotice(waitMessage(blocked));
   }
   const request = beginRequest("chat", agentsFor(target), txt);
+  request.answered = new Set();
+  if (seats.includes(target)) {
+    el("chatTarget").value = target;
+    syncOrbStates();
+  }
   foregroundTurn = request;
   let completed = false;
   let streaming = false;
@@ -2695,6 +2687,8 @@ async function sendLiveChat(txt, target, draft = txt, useTools = false, web = we
 
     const handleEvent = (ev) => {
       if (view !== selection) return;
+      const bodies = request.agents.map(laneBody).filter(Boolean);
+      const following = bodies.filter(nearBottom);
       const follow = nearBottom(feed);
       let forceScroll = false;
       if (ev.type === "stage") {
@@ -2731,7 +2725,9 @@ async function sendLiveChat(txt, target, draft = txt, useTools = false, web = we
       }
       if (ev.type === "user_message" && ev.message) {
         request.question_id = ev.message.id;
-        msgList.appendChild(createMessageElement(ev.message));
+        request.title = ev.message.job_title || request.title;
+        updateLanes();
+        appendLaneMessage(ev.message);
         playCue("sent");
         // Always scroll to the user's own message right after Send; after that follow only if near bottom!
         forceScroll = true;
@@ -2740,14 +2736,14 @@ async function sendLiveChat(txt, target, draft = txt, useTools = false, web = we
         for (const ag of ev.agents) {
           answeringAgents.add(ag);
           const pretty = ag === "gpt" ? "GPT" : ag.charAt(0).toUpperCase() + ag.slice(1);
-          msgList.appendChild(createThinkingElement(`think-${ag}`, ag, web ? progress.textContent : `${pretty} is thinking...`));
+          laneBody(ag).appendChild(createThinkingElement(`think-${ag}`, ag, web ? progress.textContent : `${pretty} is thinking...`));
         }
         syncOrbStates();
       } else if (ev.type === "agent_delta" && ev.agent && ev.delta) {
         let placeholder = el(`think-${ev.agent}`);
         if (!placeholder) {
           placeholder = createThinkingElement(`think-${ev.agent}`, ev.agent, "");
-          msgList.appendChild(placeholder);
+          laneBody(ev.agent).appendChild(placeholder);
         }
         const bodyEl = placeholder.querySelector(".msg-body");
         if (placeholder.dataset.streaming !== "1") {
@@ -2764,6 +2760,7 @@ async function sendLiveChat(txt, target, draft = txt, useTools = false, web = we
             : placeholder.dataset.rawText;
         if (bodyEl) renderSafeBody(bodyEl, cleanStream, true);
       } else if (ev.type === "agent_stopped" && ev.agent) {
+        request.answered.add(ev.agent);
         answeringAgents.delete(ev.agent);
         syncOrbStates();
         if (!stoppedAgentsNotice.includes(ev.agent)) stoppedAgentsNotice.push(ev.agent);
@@ -2772,9 +2769,10 @@ async function sendLiveChat(txt, target, draft = txt, useTools = false, web = we
         if (placeholder) {
           placeholder.replaceWith(stoppedEl);
         } else {
-          msgList.appendChild(stoppedEl);
+          laneBody(ev.agent).appendChild(stoppedEl);
         }
       } else if (ev.type === "agent_reply") {
+        request.answered.add(ev.agent);
         answeringAgents.delete(ev.agent);
         syncOrbStates();
         if (ev.ok && ["claude", "gemini", "gpt"].includes(ev.agent)) {
@@ -2789,16 +2787,16 @@ async function sendLiveChat(txt, target, draft = txt, useTools = false, web = we
         } else if (placeholder) {
           placeholder.remove();
         } else if (msgEl) {
-          msgList.appendChild(msgEl);
+          appendLaneMessage(ev.message);
         }
       } else if (ev.type === "notice" && ev.message) {
-        msgList.appendChild(createMessageElement(ev.message));
+        appendLaneMessage(ev.message);
       } else if (ev.type === "thinking_speaker") {
         const sp = ev.speaker || "claude";
-        answeringAgents.add("speaker");
+        answeringAgents.add(sp);
         syncOrbStates();
         const pretty = sp === "gpt" ? "GPT" : sp.charAt(0).toUpperCase() + sp.slice(1);
-        msgList.appendChild(createThinkingElement("think-speaker", sp, `${pretty} (Speaker) is writing the summary...`));
+        laneBody(sp).appendChild(createThinkingElement("think-speaker", sp, `${pretty} (Speaker) is writing the summary...`));
       } else if (ev.type === "speaker_summary") {
         answeringAgents.delete("speaker");
         syncOrbStates();
@@ -2809,9 +2807,9 @@ async function sendLiveChat(txt, target, draft = txt, useTools = false, web = we
         } else if (placeholder) {
           placeholder.remove();
         } else if (msgEl) {
-          msgList.appendChild(msgEl);
+          appendLaneMessage(ev.message);
         }
-        if (voiceEnabled && target === "all" && ev.ok && ev.message && ev.message.content) {
+        if (Date.now() >= quietUntil && voiceEnabled && target === "all" && ev.ok && ev.message && ev.message.content) {
           const inFocus = Boolean(focusController && focusController.isActive());
           const spoken = (!inFocus && viewMode === "comic") ? SplitDeckComic.hostPreview(ev.message.content).preview : ev.message.content;
           if (request === foregroundTurn) comicView?.onLiveEvent(ev);
@@ -2828,11 +2826,16 @@ async function sendLiveChat(txt, target, draft = txt, useTools = false, web = we
       } else if (ev.type === "done" && ev.state) {
         completed = true;
         if (ev.state.messages.length >= currentState.messages.length) currentState = ev.state;
+        if (ev.ok && !ev.stopped && seats.includes(ev.target)) {
+          const question = ev.state.messages.find(m => m.id === request.question_id);
+          jobCompleted(ev.target, question?.job_title || request.title);
+        }
         if (ev.ok && !ev.stopped && ev.target === "all") {
           playCue("all_done");
         }
         loadUsage();
       }
+      for (const body of forceScroll ? bodies : following) body.scrollTop = body.scrollHeight;
       if (forceScroll || follow) feed.scrollTop = feed.scrollHeight;
       if (request === foregroundTurn) comicView?.onLiveEvent(ev);
       if (request === foregroundTurn) focusController?.onLiveEvent(ev);

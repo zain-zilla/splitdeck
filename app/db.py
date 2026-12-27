@@ -488,6 +488,13 @@ class Database:
             row = conn.execute("SELECT * FROM messages WHERE id = ?", (mid,)).fetchone()
         return _message(row)
 
+    def rename_question(self, project_id: int, question_id: int, title: str) -> bool:
+        with self.connect() as conn:
+            return bool(conn.execute(
+                "UPDATE messages SET job_title=? WHERE project_id=? AND id=? AND sender='zilla' AND kind='chat'",
+                (title, project_id, question_id),
+            ).rowcount)
+
     def update_web_recap(self, project_id: int, message_id: int, content: str) -> None:
         with self.connect() as conn:
             conn.execute(

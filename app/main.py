@@ -25,7 +25,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from app.adapters import AdapterResult, check_adapter_guards, get_gpt_mode, work_cancel
 from app.chat_files import collect_files, has_file_reference, list_recent_text_files
 from app.chat_sessions import ChatSessionPool
-from app.jobs import Jobs, current_job, submit
+from app.jobs import Jobs, current_job, short_title, submit
 from app.coach import build_coach_explain_prompt, build_where_was_i_prompt, run_coach_call
 from app.code_room import inject_code_token_meta, register_code_room_routes
 from app.db import Database
@@ -134,6 +134,12 @@ class ProjectSettingsUpdate(BaseModel):
     auto_summary: bool | None = None
     last_chat_target: str | None = None
     model_prefs: dict[str, dict[str, str]] | None = None
+
+
+class JobTitle(BaseModel):
+    title: str
+    question_id: int | None = None
+    job_id: str = ""
 
 
 class SearchDecision(BaseModel):
@@ -1849,6 +1855,22 @@ def create_app(
             if msg["sender"] == "zilla":
                 question = questions[msg["id"]] = msg["content"]
             yield public_message(msg, questions.get(msg["question_id"], question))
+
+    @app.patch("/api/projects/{project_id}/job-title")
+    def rename_job(project_id: int, body: JobTitle):
+        title = short_title(body.title)
+        if not title or contains_secret_material(body.title):
+            raise HTTPException(400, "Enter a short job name without secrets.")
+        if body.question_id and not store.rename_question(project_id, body.question_id, title):
+            raise HTTPException(404, "Question not found.")
+        with round_lock:
+            job = next((j for j in jobs.active.values() if j.project_id == project_id and
+                        (j.question_id == body.question_id if body.question_id else j.id == body.job_id)), None)
+            if job:
+                job.title = title
+            elif not body.question_id:
+                raise HTTPException(409, "This job has ended.")
+        return {"title": title, "question_id": body.question_id, "job_id": job.id if job else ""}
 
     @app.get("/api/jobs")
     def active_jobs():

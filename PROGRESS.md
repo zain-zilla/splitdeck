@@ -102,3 +102,9 @@ The same seven tests failed as in the previous sandbox run.
 - Next. Build List lanes and completion cues.
 - Open. Verify two windows, parallel replies and the new layout in step 5.
 - Tests. 8 browser rounds and UI tests passed. Node syntax passed for app, Comic and Focus.
+
+## Batch 3B step 3 - Show each AI in its own List lane
+- Done. Added independent lane scrolling, compact tabs and unread dots, editable six-word job titles, level, timing and Stop. Limited eye movement to workers and queued short local voice cues when voice is enabled and typing has paused.
+- Next. Code room timing test and Smart strength cases.
+- Open. Parallel browser interactions in step 5. Chat titles persist with their question. Workflow renames last for the active run.
+- Tests. Chrome verified lane count, readable controls and available reply space at 390, 829 and 1366 px in both looks. Smart browser, Comic and both browser rounds tests passed after layout and project-switch fixes.

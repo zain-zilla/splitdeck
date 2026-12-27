@@ -152,10 +152,11 @@ async function rounds() {
   }
 
   const feed = el("feed");
-  feed.scrollTop = 45;
+  const scrollLane = laneBody("gpt");
+  scrollLane.scrollTop = 45;
   syncActiveRoundBanner({action:"chat"});
   await wait(1900);
-  check(Math.abs(feed.scrollTop - 45) < 3, "poll scroll");
+  check(Math.abs(scrollLane.scrollTop - 45) < 3, "poll scroll");
   let attempts = 0;
   window.fetch = async (path,...args) => {
     if (path === base && ++attempts === 1) throw Error("transient");
@@ -212,7 +213,7 @@ async function rounds() {
     await post("/chat", "@note filler line " + i + " " + "x".repeat(120));
   }
   await selectProject(1);
-  const feed2 = el("feed");
+  const feed2 = laneBody("claude");
   feed2.scrollTop = 0;
   check(feed2.scrollTop === 0 && feed2.scrollHeight > feed2.clientHeight + 80, "feed scrollable");
   await sendLiveChat("scroll to me now", "claude");
@@ -295,7 +296,7 @@ async function rounds() {
   // 9. Safe Markdown formatting + XSS (<script> and <img onerror>)
   window.__xss = undefined;
   await sendLiveChat("SAFE_MD_XSS_TEST", "gpt");
-  const lastMsgBody = el("messagesList").lastElementChild.querySelector(".msg-body");
+  const lastMsgBody = laneBody("gpt").lastElementChild.querySelector(".msg-body");
   check(Boolean(lastMsgBody.querySelector("strong")), "bold rendered as strong");
   check(Boolean(lastMsgBody.querySelector("ul li")), "bullets rendered as ul/li");
   check(Boolean(lastMsgBody.querySelector("pre code")), "fenced code rendered as pre/code");
