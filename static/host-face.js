@@ -214,6 +214,33 @@ const F={
     rest.src = "/static/look/robot/rest.webp";
   }
 
+  // The chin plate and the dark space behind it, in the 944 by 1120 space of the robot pictures.
+  const chin = new Path2D("M412 629L420 624L463 643L503 626L509 622L515 632L513 645L505 693L502 697L471 716L463 716L432 699L428 692L413 645Z");
+  const throat = new Path2D("M418 628L463 640L508 626L509 668L471 702L440 692L424 662Z");
+  let jaw = 0;
+  function drawJaw(image,t,still,color) {
+    const drop = jaw*44;
+    ctx.save();
+    ctx.globalCompositeOperation = "destination-out";
+    ctx.fill(chin);
+    ctx.globalCompositeOperation = "source-over";
+    ctx.fillStyle = "#0b080d";
+    ctx.fill(throat);
+    ctx.fillStyle = ctx.shadowColor = color;
+    ctx.shadowBlur = 6;
+    for (let i=0;i<9;i++) {
+      const z = (i-4)/4, h = 6+jaw*(58-30*Math.abs(z))*(still ? .8 : .6+.4*Math.abs(Math.sin(t*(7+i%4)+i*1.9)));
+      ctx.beginPath();
+      ctx.roundRect(463+z*36-3,630+drop*.55-11*Math.abs(z)-h/2,6,h,3);
+      ctx.fill();
+    }
+    ctx.shadowBlur = 0;
+    ctx.translate(0,drop);
+    ctx.clip(chin);
+    ctx.drawImage(image,0,0);
+    ctx.restore();
+  }
+
   function drawRobot(key,t,still,L,now) {
     const voice = {claude:"only_c",gemini:"only_g",gpt:"only_p"}[speaking];
     const gesture = {happy:"thumb",roll:"palm",conf:"shrug",music:"rock",love:"rock"}[key];
@@ -239,6 +266,10 @@ const F={
     ctx.globalAlpha = mix;
     ctx.drawImage(poses.get(currentPose)?.naturalWidth ? poses.get(currentPose) : portrait,0,0);
     ctx.globalCompositeOperation = "source-over";
+    ctx.globalAlpha = 1;
+    // The chin follows the voice down fast and up a little slower.
+    jaw += ((speaking ? L : 0)-jaw)*(still ? 1 : L>jaw ? .75 : .4);
+    if (jaw > .02) drawJaw(poses.get(currentPose)?.naturalWidth ? poses.get(currentPose) : portrait,t,still,COL[look()][speaking] || COL[look()].host);
     if (speaking) {
       ctx.globalAlpha = .25+L*.7;
       for (const x of [213,750]) {
@@ -249,7 +280,7 @@ const F={
         ctx.fillRect(x-125,317,250,250);
       }
     }
-    return mix<1;
+    return mix<1 || jaw>.02;
   }
 
   function frame() {

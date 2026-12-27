@@ -134,4 +134,65 @@ module.exports = async function ({ evalFn, waitFor, setViewport, realClick }) {
   await waitFor(() => !busy && currentState.messages.at(-1)?.auto_info?.level === "high", "high retry");
   assert.ok(await evalFn(() => !document.querySelector("#messagesList article:last-child .stronger") &&
     currentState.messages.at(-2).content === "Hello" && el("chatInput").value === "keep draft"));
+  // Exercise the robot with synthetic audio samples and local speech boundaries.
+  await evalFn(async () => {
+    const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
+    // A solo answer deliberately has no host panel in Comic.
+    currentState.messages.push({ id: 5000, sender: "claude", kind: "chat", content: "Second answer" });
+    renderState();
+    if (hostChoice !== "mask") swapHost();
+    const canvas = document.querySelector(".living-face");
+    const ctx = canvas.getContext("2d");
+    let bars = 0, drop = 0;
+    const rect = ctx.roundRect.bind(ctx), translate = ctx.translate.bind(ctx);
+    ctx.roundRect = (...args) => {
+      if (args[2] === 6 && args[3] > 6) bars++;
+      return rect(...args);
+    };
+    ctx.translate = (x, y) => {
+      if (x === 0 && y > 0 && y <= 44) drop = y;
+      return translate(x, y);
+    };
+    for (const theme of ["punk", "alien"]) {
+      el("deckLook").value = theme;
+      el("deckLook").onchange();
+      for (const view of ["comic", "list", "focus", "reader"]) {
+        setViewMode(view === "list" ? "list" : "comic");
+        if (view === "focus") el("btnFocus").click();
+        if (view === "reader") document.querySelector('#comicGrid [data-seat="host"]').click();
+        calmPref = false;
+        syncMediaMotion();
+        await wait(300);
+        const selector = {comic:".comic-host-img",list:"#hostMask",focus:"#focusHost",reader:".comic-reader-host-img"}[view];
+        const check = (ok, why) => { if (!ok) throw Error(theme + " " + view + " " + why); };
+        check(canvas.previousElementSibling?.matches(selector) && canvas.offsetWidth, "missing robot");
+        bars = drop = 0;
+        hostFace.meter({ currentTime: 0 }, {
+          connect() {}, disconnect() {},
+          context: { createAnalyser: () => ({ getByteTimeDomainData: samples => samples.fill(152) }) }
+        });
+        hostFace.speak("gpt");
+        await wait(300);
+        check(bars >= 9 && drop > 20, "audio meter");
+        hostFace.speak("");
+        await wait(550);
+        bars = 0;
+        await wait(150);
+        check(!bars, "mouth stayed open");
+        hostFace.speak("gemini");
+        for (let i = 0; i < 5; i++) { hostFace.boundary(); await wait(55); }
+        check(bars >= 9, "speech boundaries");
+        calmPref = true;
+        syncMediaMotion();
+        await wait(140);
+        const still = canvas.toDataURL();
+        hostFace.boundary();
+        await wait(110);
+        check(still === canvas.toDataURL(), "Calm movement");
+        hostFace.speak("");
+        if (view === "focus") el("btnLeaveFocus").click();
+        if (view === "reader") el("btnReaderClose").click();
+      }
+    }
+  });
 };

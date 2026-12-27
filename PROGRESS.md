@@ -84,3 +84,9 @@ The same seven tests failed as in the previous sandbox run.
 - Tests. All four targeted catalog and override tests passed.
 - Next. Point 6.
 - Open. None.
+
+## Batch 3A step small round 6 - Apply the supplied robot mouth patch and verify voice motion
+- Done. Applied robot-mouth.patch unchanged, blob 99fac33. Chrome verified Comic, List, Focus and reader in Punk and Alien with simulated paid audio levels and Windows speech boundaries, resting mouth and Calm. The full run also exposed a small Settings checkbox, now 44 px with 16 px text in point 4.
+- Tests. Full pytest rerun in 370.96 seconds, 272 passed, 1 failed, 2 warnings. All 273 started. Browser rounds, Settings and smart browser passed. Dummy dotenv fixtures and metadata stayed in memory, external connections blocked. No live voice providers.
+- Next. Stop for Claude.
+- Open. Claude to rerun tests/test_code_room.py::test_code_room_browser_laptop. The 1,000-line edit took 295.8 ms against the unchanged 250 ms limit.
