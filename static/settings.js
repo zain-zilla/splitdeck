@@ -1019,6 +1019,15 @@
       const label = makeNode("label", { className: "auto-setting" }, "Project strength ");
       label.append(mode);
       main.append(label);
+      const hints = makeNode("input", { type: "checkbox", id: "usageHintsEnabled" });
+      hints.checked = readStore("splitdeck.usageHints", "on") !== "off";
+      hints.onchange = () => {
+        writeStore("splitdeck.usageHints", hints.checked ? "on" : "off");
+        updateUsageHint();
+      };
+      const hintLabel = makeNode("label", { className: "auto-setting" });
+      hintLabel.append(hints, "Show usage hints before sending");
+      main.append(hintLabel);
       mode.onchange = async () => {
         const project = getLiveAppState()?.project;
         if (!project) return;

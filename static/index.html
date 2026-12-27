@@ -1342,6 +1342,15 @@
     body .auto-setting { display:flex; flex-wrap:wrap; align-items:center; gap:10px; margin-bottom:12px; }
     body #strengthMode, body button.stronger { min-height:44px; padding:4px 12px; }
     body button.stronger { background:var(--comic-hot); color:var(--comic-hot-ink); border-radius:12px; }
+    #usageHint:not([hidden]) {
+      display:flex; flex-wrap:wrap; align-items:center; justify-content:center;
+      gap:4px 10px; font-size:16px; line-height:1.25; color:inherit;
+    }
+    #usageHint button {
+      background:transparent; color:inherit; text-decoration:underline;
+      border:none; min-height:44px; font-size:16px; cursor:pointer;
+    }
+    #usageHintsEnabled { width:22px; height:22px; }
     #playNotice {
       position:fixed; inset:auto; margin:0; padding:8px; max-width:calc(100vw - 32px);
       border:1px solid currentColor; border-radius:10px; font-size:16px;
@@ -2244,6 +2253,7 @@
             <button type="button" aria-label="Remove web answer">×</button>
           </div>
           <div id="webProgress" role="status" hidden></div>
+          <div id="usageHint" role="status" hidden></div>
           <div class="composer-pill">
             <button id="comicTargetBtn" type="button" aria-label="Switch AI target">
               <img src="/static/look/orb_gpt_still.webp" alt="" />

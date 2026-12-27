@@ -42,3 +42,9 @@ The same seven tests failed as in the previous sandbox run.
 - Tests. 14 model and catalog tests passed after updating obsolete Auto expectations. Four JS syntax checks passed.
 - Next. Pre-send hints.
 - Open. Full rule matrix and layout checks in step 4.
+
+## Batch 3A step 3 - Show optional usage hints above Send
+- Done. Used known five-hour and weekly balances, explicit switch buttons, hourly suppression and Settings switch.
+- Tests. Both JavaScript syntax checks and two Settings tests passed.
+- Next. Rule matrix and browser checks.
+- Open. Browser interactions pending.

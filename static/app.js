@@ -488,6 +488,7 @@ function syncOrbStates() {
   });
 
   syncHostLine();
+  updateUsageHint();
   if (comicView) comicView.syncComposerTarget();
 }
 
@@ -671,8 +672,67 @@ function updateOrbRings(providers) {
   }
 }
 
+const routePrefix = /^\s*@(claude|gemini|gpt|all|both|note)(?:\s+|$)/i;
+
+function usageHintFor(text, target, providers, now) {
+  const route = text.match(routePrefix);
+  if (route) target = route[1].toLowerCase();
+  const question = text.replace(routePrefix, "").trim();
+  if (!question || !providers || target === "note") return null;
+  const limits = {};
+  for (const agent of ["gpt", "claude", "gemini"]) {
+    const windows = (providers[agent]?.windows || []).filter(w =>
+      ["5-hour", "weekly"].includes(w.label) && (!w.reset_epoch || w.reset_epoch * 1000 > now));
+    limits[agent] = tightestLimit({ windows });
+  }
+  const alternative = Object.keys(limits).filter(a => a !== target && limits[a]?.percent_left >= 25)
+    .sort((a, b) => limits[b].percent_left - limits[a].percent_left)[0];
+  if (target === "all" && Object.values(limits).some(Boolean)) {
+    if (alternative && question.length <= 160 && !webOn() && !el("chkUseTools").checked &&
+        !/\b(passwords?|safety|security|money|pay\w*|delet\w*|hard bug|merge|build|fix|plan)\b/i.test(question)) {
+      return { key: "small", text: "This looks like a small question. One AI is enough.", alternative };
+    }
+    return { key: "all", text: "All three: about 3x the usage." };
+  }
+  const low = limits[target];
+  if (!low || low.percent_left >= 25) return null;
+  const period = low.label === "weekly" ? "this week" : "in the 5-hour window";
+  return { key: target + low.label, alternative,
+    text: AGENT_META[target].name + " is low " + period + " (" + low.percent_left + "% left)." };
+}
+
+function updateUsageHint() {
+  const line = el("usageHint");
+  const input = el("chatInput");
+  const now = Date.now();
+  const hint = currentProjectId && !busy && readStorage("splitdeck.usageHints", "on") !== "off" &&
+    usageHintFor(input.value, currentChatTarget(), lastUsageData?.providers, now);
+  const key = hint && "splitdeck.hint." + hint.key;
+  if (!hint || (line.dataset.key !== key && now - Number(readStorage(key, "0")) < 3600000)) {
+    line.hidden = true;
+    delete line.dataset.key;
+    return;
+  }
+  if (line.dataset.key !== key) writeStorage(key, String(now));
+  line.dataset.key = key;
+  line.textContent = hint.text;
+  if (hint.alternative) {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.textContent = "Ask " + AGENT_META[hint.alternative].name + "?";
+    button.onclick = () => {
+      input.value = input.value.replace(routePrefix, "");
+      pickTarget(hint.alternative);
+      input.focus();
+    };
+    line.append(button);
+  }
+  line.hidden = false;
+}
+
 function renderUsagePanel(data) {
   lastUsageData = data;
+  updateUsageHint();
   const panel = el("usagePanel");
   const vials = el("energyVials");
   const providers = (data && data.providers) || {};
@@ -3009,6 +3069,9 @@ function hasFileRefInText(message) {
   return false;
 }
 
+el("chatInput").addEventListener("input", updateUsageHint);
+el("chkUseTools").addEventListener("change", updateUsageHint);
+el("btnWeb").addEventListener("click", () => queueMicrotask(updateUsageHint));
 el("chatForm").onsubmit = async (ev) => {
   ev.preventDefault();
   stopSpeaking();
@@ -3045,6 +3108,7 @@ el("chatForm").onsubmit = async (ev) => {
     return;
   }
   el("chatInput").value = "";
+  updateUsageHint();
   await sendLiveChat(txt, target, draft, useTools);
 };
 
