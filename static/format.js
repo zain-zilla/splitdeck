@@ -233,7 +233,30 @@
     container.append(details);
   }
 
-  function appendSources(parent, sources, ms, id, seat) {
+  function appendSources(parent, sources, ms, id, seat, fileLabel, requestedFile) {
+    if (requestedFile) {
+      const request = document.createElement("div");
+      request.className = "file-request";
+      request.textContent = requestedFile + " ";
+      const button = document.createElement("button");
+      button.type = "button";
+      button.className = "d pearl";
+      button.textContent = "Send this file too";
+      button.onclick = event => {
+        event.stopPropagation();
+        sendRequestedFile(requestedFile, seat, id);
+      };
+      request.append(button);
+      parent.append(request);
+    }
+    if (fileLabel) {
+      const line = document.createElement("small");
+      line.className = "file-label";
+      line.style.display = "block";
+      line.style.overflowWrap = "anywhere";
+      line.textContent = fileLabel;
+      parent.append(line);
+    }
     if (!sources) return;
     const row = document.createElement("div");
     row.className = "web-sources";
@@ -242,12 +265,18 @@
       link.href = url;
       link.target = "_blank";
       link.rel = "noopener noreferrer";
+      link.title = site;
+      link.setAttribute("aria-label", site);
       link.textContent = site;
       link.onclick = e => e.stopPropagation();
       row.append(link);
     }
     if (!row.childElementCount) row.append("No sources given");
-    if (ms != null) row.append(" · " + (ms / 1000).toFixed(1) + "s");
+    if (ms != null) {
+      const time = document.createElement("span");
+      time.textContent = (ms / 1000).toFixed(1) + "s";
+      row.append(time);
+    }
     if (sources.length && id) {
       const button = document.createElement("button");
       button.type = "button";

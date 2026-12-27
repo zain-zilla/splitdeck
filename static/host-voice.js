@@ -137,5 +137,5 @@ function createHostVoice(volume) {
     setVolume(volume);
   };
 
-  return { start, stop, setVolume, get tailMs() { return effected ? 2050 : 0; } };
+  return { start, stop, setVolume, get output() { return source ? gain : null; }, get tailMs() { return effected ? 2050 : 0; } };
 }

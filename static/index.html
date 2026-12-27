@@ -275,7 +275,6 @@
       .phone-orbs { padding: 8px 8px 4px; }
       .phone-orb-btn .org { width: 48px; height: 48px; }
       .phone-orb-btn .orb { width: 66px; height: 66px; }
-      .phone-orb-btn[data-orb-target="all"] .orb { width: 48px; height: 48px; }
     }
     .host-btn {
       position: absolute;
@@ -666,12 +665,7 @@
       --orb-u: 1.08;
       --orb-h: 1.15;
     }
-    .phone-orb-btn[data-orb-target="all"] .orb {
-      width: 58px;
-      height: 58px;
-    }
     body.compact-host .phone-orb-btn .orb { width: 66px; height: 66px; }
-    body.compact-host .phone-orb-btn[data-orb-target="all"] .orb { width: 48px; height: 48px; }
     .phone-orb-btn .orb-name {
       display: block;
       font-size: 13px;
@@ -1340,6 +1334,15 @@
       padding: 22px;
       width: min(520px, 92vw);
     }
+    #searchCheck { padding: 16px; }
+    #searchCheck label, #searchCheck input, #searchCheck button { font-size: 16px; }
+    #searchCheck label:has(#rememberSearch) { display:flex; align-items:center; gap:8px; margin:16px 0; }
+    #rememberSearch { flex:none; width:18px; height:18px; margin:0; }
+    #searchCheck .search-actions { display:grid; grid-template-columns:repeat(4,1fr); gap:8px; }
+    #searchCheck button { height:44px; padding:0 4px; border-radius:12px; }
+    @media (max-width:430px) {
+      #searchCheck .search-actions { grid-template-columns:1fr 1fr; }
+    }
     dialog::backdrop { background: rgba(2, 4, 4, 0.78); }
     dialog label { display: block; font-size: 13px; color: var(--muted); margin: 10px 0 4px; font-weight: 600; }
     dialog input,
@@ -1539,23 +1542,14 @@
       .wide-orb-btn .orb-label .orb-pct { color: #dbe6e1; font-size: 13px; }
 
       .core-orb-btn {
-        position: absolute;
-        left: calc(188 * var(--s));
-        top: calc(190 * var(--s));
-        width: calc(64 * var(--s));
-        height: calc(64 * var(--s));
-        border-radius: 50%;
-        z-index: 4;
-      }
-      .core-orb-btn.active {
-        box-shadow: 0 0 0 2px #e6eeea, 0 0 26px rgba(230, 238, 234, 0.5);
-      }
-      .core-orb-btn .orb {
-        width: calc(88 * var(--s));
-        height: calc(88 * var(--s));
-        --orb-s: 0.72;
-        --orb-u: 1.12;
-        --orb-h: 1.25;
+        position:absolute;
+        left:calc(220 * var(--s));
+        top:calc(245 * var(--s));
+        transform:translate(-50%,-50%);
+        width:clamp(60px,calc(84 * var(--s)),110px);
+        aspect-ratio:662/858;
+        z-index:1;
+        padding:0;
       }
 
       .host-bar {
@@ -1620,8 +1614,18 @@
     }
   </style>
   <link rel="stylesheet" href="/static/violet.css" />
+  <link rel="stylesheet" href="/static/settings.css" />
 </head>
-<body class="comic-theme-alien view-comic" data-paper="dark">
+<body class="comic-theme-alien view-comic" data-paper="dark"><dialog id="searchCheck" class="grown">
+    <label>Search the web for <input id="searchQuery" readonly maxlength="300"></label>
+    <label><input type="checkbox" id="rememberSearch"> Do not ask again for this project</label>
+    <div class="search-actions">
+      <button id="doSearch" class="d pearl" autofocus>Search</button>
+      <button id="editSearch" class="d plate">Change</button>
+      <button id="skipSearch" class="d plate">Skip</button>
+      <button id="stopSearch" class="d plate">Stop</button>
+    </div>
+  </dialog>
   <script>
     // Apply the saved look before parsing any visible content.
     try {
@@ -1658,8 +1662,8 @@
     <!-- Left Stage (Wide) / Top Host Header (Phone) -->
     <section id="stage" class="stage" aria-label="Team host and seats">
       <button id="btnHostStage" type="button" class="host-btn" aria-label="Change host">
-        <img id="hostHood" class="host-img" src="/static/look/hood_still.webp" data-still="/static/look/hood_still.webp" data-anim="/static/look/hood.webp" alt="Your radio host: a floating hooded figure with three glowing eyes and headphones" />
-        <img id="hostMask" class="host-img hidden-host" data-still="/static/look/mask_still.webp" data-anim="/static/look/mask.webp" alt="Your radio host: a robotic mask with three eyes, headphones and floating rings" />
+        <img id="hostHood" class="host-img" src="/static/look/alien_blank.webp" data-still="/static/look/alien_blank.webp" data-anim="/static/look/alien_blank.webp" alt="Your radio host: a floating hooded figure with three glowing eyes and headphones" />
+        <img id="hostMask" class="host-img hidden-host" data-still="/static/look/robot/rest.webp" data-anim="/static/look/robot/rest.webp" alt="Your radio host: a robotic mask with three eyes, headphones and floating rings" />
       </button>
 
       <!-- Wide-layout socketed orbs locked to shell.webp -->
@@ -1718,7 +1722,7 @@
 
         <button type="button" class="orb-btn core-orb-btn" data-orb-target="all" aria-pressed="false" aria-label="Talk to all three">
           <span class="orb" data-orb-wrap="all" aria-hidden="true">
-            <img class="orb-img" data-agent="all" src="/static/look/orb_all_still.webp" data-still="/static/look/orb_all_still.webp" data-anim="/static/look/orb_all.webp" alt="" />
+            <img class="team-still" data-agent="all" src="/static/look/orb_team_alien.webp" alt="" />
           </span>
         </button>
       </div>
@@ -1805,7 +1809,7 @@
             <button type="button" class="orb-btn phone-orb-btn" data-orb-target="all" aria-pressed="false" style="--orb-c:#e6eeea; --orb-glow:rgba(230,238,234,.55);">
               <span class="org" aria-hidden="true">
                 <span class="orb" data-orb-wrap="all">
-                  <img class="orb-img" data-agent="all" src="/static/look/orb_all_still.webp" data-still="/static/look/orb_all_still.webp" data-anim="/static/look/orb_all.webp" alt="" />
+                  <img class="team-still" data-agent="all" src="/static/look/orb_team_alien.webp" alt="" />
                 </span>
               </span>
               <span class="d orb-name" style="color:#e6eeea;">All</span>
@@ -2084,7 +2088,7 @@
             <div id="comicReaderOthers" class="comic-reader-others"></div>
             <div id="comicReaderSpeaker" class="comic-reader-speaker"></div>
             <div class="comic-reader-host-col" aria-hidden="true">
-              <img class="comic-reader-host-img" src="/static/look/alien_host.webp" alt="" />
+              <img class="comic-reader-host-img" src="/static/look/alien_blank.webp" alt="" />
             </div>
             <div class="comic-reader-bubble">
               <div id="comicCoachError" class="comic-coach-error" role="status" hidden></div>
@@ -2116,6 +2120,7 @@
             <button id="comicMoreFix" type="button" class="d plate">Fix Loop (F)</button>
             <button id="comicMoreSummarise" type="button" class="d plate">Summarise</button>
             <button id="comicMoreWhereWasI" type="button" class="d pearl">Where was I?</button>
+            <div id="faceButtons">Faces <span id="faceStatus" role="status"></span></div>
             <button id="comicMoreSwapHost" type="button" class="d plate">Change host</button>
           </div>
           <label class="comic-more-row">
@@ -2126,14 +2131,21 @@
             </select>
           </label>
           <label class="comic-more-row" style="cursor:pointer;">
-            <span>Use files</span>
+            <span>Use tools</span>
+            <input id="toolsMaster" role="switch" type="checkbox" />
+          </label>
+          <label class="comic-more-row">
+            <span>Files</span>
             <input id="comicMoreUseTools" type="checkbox" />
           </label>
           <label class="comic-more-row">
             <span>Web</span>
             <input id="comicMoreWeb" type="checkbox" />
           </label>
-          <p id="webFilesHint">One at a time, so a web page can never reach your files.</p>
+          <label class="comic-more-row">
+            <span>Do not ask again for this project</span>
+            <input id="trustSearch" type="checkbox" />
+          </label>
           <label class="comic-more-row">
             <span>Talk to</span>
             <select id="comicMoreTarget" aria-label="Comic chat target">
@@ -2168,7 +2180,7 @@
           <div class="focus-inner">
             <button id="focusApprovalBtn" type="button" class="focus-approval-line" hidden></button>
             <article id="focusCard" class="focus-card" data-seat="host">
-              <div class="focus-card-head">
+              <div class="focus-card-head"><img id="focusHost" alt="SplitDeck host" width="72" height="86">
                 <span id="focusSpeaker" class="focus-speaker">Focus</span>
                 <span id="focusWarningBadge" class="focus-warning-badge" hidden></span>
                 <span id="focusCounter" class="focus-counter" hidden></span>
@@ -2378,6 +2390,9 @@
   <script src="/static/host-voice.js"></script>
   <script src="/static/comic.js"></script>
   <script src="/static/code-room.js"></script>
+  <script src="/static/host-face.js"></script>
+  <script src="/static/team-logo.js"></script>
   <script src="/static/app.js"></script>
+  <script src="/static/settings.js"></script>
 </body>
 </html>

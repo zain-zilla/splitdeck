@@ -14,15 +14,17 @@
     claude: "/static/look/orb_claude_still.webp",
     gemini: "/static/look/orb_gemini_still.webp",
     gpt: "/static/look/orb_gpt_still.webp",
-    all: "/static/look/orb_all_still.webp",
-    note: "/static/look/orb_all_still.webp",
+    get all() { return document.body.classList.contains("comic-theme-punk") ?
+      "/static/look/orb_team_punk.webp" : "/static/look/orb_team_alien.webp"; },
+    get note() { return this.all; },
   };
   const ORB_ANIM = {
     claude: "/static/look/orb_claude.webp",
     gemini: "/static/look/orb_gemini.webp",
     gpt: "/static/look/orb_gpt.webp",
-    all: "/static/look/orb_all.webp",
-    note: "/static/look/orb_all.webp",
+    get all() { return document.body.classList.contains("comic-theme-punk") ?
+      "/static/look/orb_team_punk.webp" : "/static/look/orb_team_alien.webp"; },
+    get note() { return this.all; },
   };
 
   const SEAT_NAMES = {
@@ -152,7 +154,8 @@
       };
     }
 
-    const [first, second] = sentenceEnds(text);
+    const labels = text.match(/^(?:(?:Not fully confirmed|Partially verified|Unverified|News date not confirmed)[.:]\s+)+/i)?.[0] || "";
+    const [first, second] = sentenceEnds(text.slice(labels.length)).map(end => end && end + labels.length);
     let end = second || text.length;
     if (end > maxChars && first <= maxChars) end = first;
     let preview = text.slice(0, end);
@@ -345,7 +348,7 @@
             id: `think-${ag}`,
             sender: ag,
             kind: "thinking",
-            content: liveTurn.web ? "Searching the web..." : `${SEAT_NAMES[ag]} is thinking…`,
+            content: liveTurn.web ? liveTurn.stage : `${SEAT_NAMES[ag]} is thinking…`,
             model: "",
             strength: "",
             thinking: true,
@@ -405,7 +408,7 @@
           messageId: typeof msg.id === "number" ? msg.id : null,
           title: phase ? SEAT_NAMES[seat] + " · " + phase : SEAT_NAMES[seat],
           kind,
-          sources: msg.sources, details: msg.details,
+          sources: msg.sources, fileLabel: msg.file_label, requestedFile: msg.requested_file, details: msg.details,
           fullText: cleanChatText(kind, msg.content, Boolean(msg.streaming)),
           model: msg.model || "",
           strength: msg.strength || "",
@@ -521,11 +524,31 @@
       [left ? w-dx : w-2, h-(left ? 0 : bottom)],
       [right ? -dx : 2, h+(right ? 0 : bottom)],
     ].map(p => p.join(",")).join(" ");
+    const punk = document.body.classList.contains("comic-theme-punk");
+    const signature = [w,h,points,punk,phone,article.classList.contains("is-big")].join("/");
+    if (article.dataset.paint === signature) return;
+    article.dataset.paint = signature;
     const svg = svgNode("svg", {class:"comic-art", "aria-hidden":true});
     const id = "comic-cut-" + seat;
-    const clip = svgNode("clipPath", {id});
-    clip.append(svgNode("polygon", {points}));
-    const group = svgNode("g", {"clip-path":"url(#" + id + ")"});
+    const group = svgNode("g", {[punk ? "clip-path" : "mask"]:"url(#" + id + ")"});
+    if (punk) {
+      const clip = svgNode("clipPath", {id});
+      clip.append(svgNode("polygon", {points}));
+      svg.append(clip);
+    } else {
+      const bounds = {x:-64,y:-64,width:w+128,height:h+128};
+      const filter = svgNode("filter", {id:id+"-edge",filterUnits:"userSpaceOnUse",...bounds});
+      filter.append(
+        svgNode("feTurbulence", {baseFrequency:".012",numOctaves:2,result:"noise"}),
+        svgNode("feDisplacementMap", {in:"SourceGraphic",in2:"noise",scale:46,
+          xChannelSelector:"R",yChannelSelector:"G"}),
+        svgNode("feGaussianBlur", {stdDeviation:13})
+      );
+      const mask = svgNode("mask", {id,maskUnits:"userSpaceOnUse",...bounds});
+      mask.append(svgNode("polygon", {points,fill:"white",stroke:"white","stroke-width":32,
+        filter:"url(#"+id+"-edge)"}));
+      svg.append(filter,mask);
+    }
     const page = article.parentElement.clientWidth;
     const width = Math.max(page * (phone ? 2.86 : 2.2), h * 3.2);
     const [ox,oy] = phone ? [60, {claude:300,gemini:420,gpt:500,host:520}[seat]]
@@ -534,7 +557,8 @@
     const shell = getComputedStyle(article).getPropertyValue("--comic-shell").trim();
     group.append(svgNode("image", {href:shell, x:-ox*scale, y:-Math.min(oy*scale,width*1720/2560-h-tilt),
       width, height:width*1720/2560, preserveAspectRatio:"none"}));
-    group.append(svgNode("polygon", {points, class:"comic-tint"}));
+    group.append(punk ? svgNode("polygon", {points, class:"comic-tint"}) :
+      svgNode("rect", {x:-64,y:-64,width:w+128,height:h+128,class:"comic-tint"}));
     if (document.body.classList.contains("comic-theme-punk"))
       group.append(svgNode("polygon", {points, fill:"url(#punkDots)", opacity:".3"}));
     if (article.classList.contains("is-big")) {
@@ -546,7 +570,8 @@
           "stroke-width":3-k*.5, opacity:.6-k*.1}));
       }
     }
-    svg.append(clip,group,svgNode("polygon",{points, class:"comic-outline"}));
+    svg.append(group);
+    if (punk) svg.append(svgNode("polygon",{points, class:"comic-outline"}));
     article.querySelector(".comic-art")?.remove();
     article.prepend(svg);
   }
@@ -605,9 +630,8 @@
 
     const $ = (id) => document.getElementById(id);
 
-    const hostImage = () => document.body.classList.contains("comic-theme-punk")
-      ? "/static/look/punk_host.webp"
-      : ctx.getHost() === "mask" ? "/static/look/mask_host.webp" : "/static/look/alien_host.webp";
+    const hostImage = () => ctx.getHost() === "mask" ? "/static/look/robot/rest.webp" :
+      document.body.classList.contains("comic-theme-punk") ? "/static/look/punk_blank.webp" : "/static/look/alien_blank.webp";
 
     function currentRounds() {
       const appState = ctx.getState();
@@ -927,8 +951,10 @@
           : panel.summary ? hostPreview(panel.summary, panel.verdict) : makeShortPreview(panel.fullText);
         if (panel.summary && stripCodeAndTables(panel.fullText).text !== preview.preview) preview.truncated = true;
         if (refs.preview?.preview !== preview.preview) setSayContent(say, preview);
+        refs.bubble.querySelector(".file-request")?.remove();
+        refs.bubble.querySelector(".file-label")?.remove();
         refs.bubble.querySelector(".web-sources")?.remove();
-        SplitDeckFormat.appendSources(refs.bubble, panel.sources, panel.totalMs, panel.messageId, panel.seat);
+        SplitDeckFormat.appendSources(refs.bubble, panel.sources, panel.totalMs, panel.messageId, panel.seat, panel.fileLabel, panel.requestedFile);
         if (panel.sources) refs.bubble.append(actions);
         refs.preview = preview;
       }
@@ -1057,6 +1083,66 @@
       state.activeBigAgent = bigAgent;
     }
 
+    let fitFrame = 0;
+    function scheduleFit() {
+      if (fitFrame) return;
+      fitFrame = requestAnimationFrame(() => {
+        fitFrame = 0;
+        const grid = $("comicGrid"), stage = grid.parentElement;
+        if (!stage.clientHeight) return;
+        const seats = Object.values(state.panelNodesBySeat);
+        const wide = innerWidth >= 700 && innerHeight >= 700;
+        const overflow = () => stage.scrollHeight > stage.clientHeight + 1;
+        grid.removeAttribute("data-fit");
+        for (const ref of seats) {
+          if (ref.shortened) setSayContent(ref.say, ref.preview);
+          ref.shortened = false;
+          if (ref.readAll) ref.readAll.hidden = !(ref.preview.truncated || ref.panel.details);
+          const row = ref.bubble.querySelector(".web-sources");
+          if (!row) continue;
+          const button = row.querySelector("button");
+          if (button) {
+            button.textContent = wide ? "Files" : "Use with my files";
+            button.title = "Use with my files";
+            button.setAttribute("aria-label", button.title);
+          }
+          row.querySelectorAll("a").forEach(a => a.textContent = a.title);
+        }
+        if (!wide) return;
+        grid.dataset.fit = "line";
+        if (overflow()) grid.dataset.fit = "compact";
+        if (overflow()) grid.dataset.fit = "tight";
+        for (const {bubble} of seats) {
+          const row = bubble.querySelector(".web-sources");
+          if (!row) continue;
+          const links = [...row.querySelectorAll("a")];
+          if (row.scrollWidth > row.clientWidth || links.some(a => a.scrollWidth > a.clientWidth))
+            links.forEach((link, i) => link.textContent = String(i+1));
+        }
+        // Measure actual line boxes with the user's font and tracking.
+        for (let lines = 8; lines >= 3 && overflow(); lines--) {
+          for (const ref of seats) {
+            const {say, panel, readAll, preview} = ref;
+            if (!readAll || hasWarning(panel.fullText) || panel.kind === "error") continue;
+            const limit = parseFloat(getComputedStyle(say).lineHeight) * lines + 1;
+            if (say.offsetHeight <= limit) continue;
+            const words = preview.preview.split(/\s+/);
+            let lo = 1, hi = words.length;
+            const show = n => say.textContent = words.slice(0,n).join(" ").replace(/…$/, "") + "…";
+            while (lo < hi) {
+              const mid = Math.ceil((lo + hi)/2);
+              show(mid);
+              if (say.offsetHeight <= limit) lo = mid;
+              else hi = mid - 1;
+            }
+            show(lo);
+            ref.shortened = true;
+            readAll.hidden = false;
+          }
+        }
+      });
+    }
+
     function renderComicPage() {
       const grid = $("comicGrid");
       if (!grid) return;
@@ -1095,7 +1181,13 @@
           delete nodes[seat];
         }
       }
+      if (state.roundKey !== key) grid.parentElement.scrollTop = 0;
       state.roundKey = key;
+      if (!state.fitObserver) {
+        state.fitObserver = new ResizeObserver(scheduleFit);
+        state.fitObserver.observe(grid.parentElement);
+        document.fonts.ready.then(scheduleFit);
+      }
       applyBigGridClass(grid, bigAgent);
       panels.forEach((panel, index) => {
         let refs = nodes[panel.seat];
@@ -1109,6 +1201,7 @@
         updatePanel(refs, panel, index, panel.seat === bigAgent);
       });
       grid.classList.toggle("paired", Boolean(nodes.claude && nodes.gemini));
+      scheduleFit();
 
       if (state.readerOpen && !state.coach.active && !state.coach.openedFromList) {
         renderReaderContent(readerEntries(panels));
@@ -1420,7 +1513,7 @@
       const panel = {
         seat,
         messageId: msg.id,
-        sources: msg.sources, totalMs: msg.total_ms,
+        sources: msg.sources, fileLabel: msg.file_label, requestedFile: msg.requested_file, totalMs: msg.total_ms,
         title: msg.kind === "speaker_summary" ? "Host summary" : (SEAT_NAMES[seat] || seat),
         kind: msg.kind || "chat",
         fullText: String(msg.content || ""),
@@ -1492,7 +1585,7 @@
           const top = same ? bodyEl.scrollTop : 0;
           ctx.renderSafeBody(bodyEl, panel.fullText, panel.streaming);
           SplitDeckFormat.appendDetails(bodyEl, panel.details);
-          SplitDeckFormat.appendSources(bodyEl, panel.sources, panel.totalMs, panel.messageId, panel.seat);
+          SplitDeckFormat.appendSources(bodyEl, panel.sources, panel.totalMs, panel.messageId, panel.seat, panel.fileLabel, panel.requestedFile);
           bodyEl.scrollTop = top;
         }
       }
@@ -1509,7 +1602,7 @@
         btn.className = "comic-mini-seat";
         btn.setAttribute("aria-label", `Jump to ${p.title}`);
         const im = document.createElement("img");
-        im.src = p.seat === "host" ? hostImage() : ORB_SRC[p.seat];
+        im.src = p.seat === "host" ? "/static/look/logo_top.webp" : ORB_SRC[p.seat];
         im.alt = "";
         btn.appendChild(im);
         const lbl = document.createElement("span");
@@ -1529,7 +1622,7 @@
       speaker.appendChild(buildNameTag(panel));
       const orb = document.createElement("img");
       orb.className = "comic-reader-orb";
-      orb.src = panel.seat === "host" ? hostImage() : (ctx.shouldUseStill() ? ORB_SRC[panel.seat] : ORB_ANIM[panel.seat]);
+      orb.src = panel.seat === "host" ? "/static/look/logo_top.webp" : (ctx.shouldUseStill() ? ORB_SRC[panel.seat] : ORB_ANIM[panel.seat]);
       orb.alt = "";
       speaker.appendChild(orb);
 
@@ -1732,6 +1825,7 @@
     // Live streaming hooks (called from app.js regardless of Comic/List mode!)
     // -------------------------------------------------------------------------
     function startLiveTurn(target) {
+      $("comicGrid").parentElement.scrollTop = 0;
       state.liveTurn = createEmptyLiveTurn();
       state.liveTurn.active = true;
       state.liveTurn.target = target;
@@ -1754,8 +1848,12 @@
         renderComicPage();
       } else if (ev.type === "thinking" && Array.isArray(ev.agents)) {
         lt.web = Boolean(ev.web);
+        lt.stage = ev.label || "Searching the web...";
         lt.agents = ev.agents.slice();
         for (const ag of ev.agents) lt.thinking.add(ag);
+        renderComicPage();
+      } else if (ev.type === "stage") {
+        lt.stage = ev.label;
         renderComicPage();
       } else if (ev.type === "agent_delta" && ev.agent && ev.delta) {
         const ag = ev.agent;

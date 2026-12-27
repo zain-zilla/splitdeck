@@ -30,7 +30,7 @@ def _names(message: str) -> dict[str, bool]:
     return names
 
 
-def collect_files(folder: Path, message: str, *, missing: list[str] | None = None) -> dict[str, str]:
+def collect_files(folder: Path, message: str, *, missing: list[str] | None = None, limit: int = 3) -> dict[str, str]:
     names = _names(message)
     if not names:
         return {}
@@ -58,8 +58,8 @@ def collect_files(folder: Path, message: str, *, missing: list[str] | None = Non
                 continue
         if not supported:
             raise ValueError("only supported text files can be shared")
-        if len(files) >= 3:
-            raise ValueError("maximum 3 files per message")
+        if len(files) >= limit:
+            raise ValueError(f"maximum {limit} files per message")
         if not candidate.is_relative_to(root):
             raise ValueError("path outside project")
         relative = candidate.relative_to(root)
@@ -93,6 +93,8 @@ def collect_files(folder: Path, message: str, *, missing: list[str] | None = Non
             raise ValueError("binary data is not text")
         if contains_secret_material(text):
             raise ValueError("secret check failed on file contents")
+        if limit == 6 and sum(len(s.encode()) for s in files.values()) + len(data) > 150 * 1024:
+            raise ValueError("maximum 150 KB per message")
         files[relative.as_posix()] = text
     return files
 
@@ -180,7 +182,7 @@ def search_project(folder: Path, question: str) -> dict[str, str]:
                    and not (Path(directory) / d).is_junction()]
         for name in names:
             budget -= 1
-            if budget < 0 or len(found) == 3:
+            if budget < 0 or len(found) == 6:
                 return found
             path = (Path(directory) / name).relative_to(root)
             if path.suffix.lower() not in TEXT_EXTENSIONS or '"' in str(path):
@@ -194,3 +196,44 @@ def search_project(folder: Path, question: str) -> dict[str, str]:
                 if hits:
                     found[key] = "\n".join(hits[:10])
     return found
+
+
+def bounded_files(items):
+    result = {}
+    remaining = 150 * 1024
+    for name, content in items:
+        size = len(content.encode())
+        if len(result) == 6 or size > remaining:
+            break
+        result[name] = content
+        remaining -= size
+    return result
+
+
+def research_files(folder: Path, question: str, names=None, *, fallback_readme=False) -> dict[str, str]:
+    """Prefer explicit requests. Otherwise rank bounded, guarded project text locally."""
+    if _names(question):
+        return collect_files(folder, question, limit=6)
+    if has_file_reference(question):
+        return bounded_files(search_project(folder, question).items())
+    ignored = set("what where when which with from this that about your files project search compare newest latest using find".split())
+    terms = set(re.findall(r"[a-z0-9]{3,}", question.casefold())) - ignored
+    ranked = []
+    readme = {}
+    for name in (names if names is not None else list_recent_text_files(folder, limit=60)):
+        try:
+            content = collect_files(folder, f'"{name}"')[name]
+        except (ValueError, OSError, KeyError):
+            continue
+        filename = set(re.findall(r"[a-z0-9]+", name.casefold()))
+        words = set(re.findall(r"[a-z0-9]+", content.casefold()))
+        score = len(terms & words) + 3 * len(terms & filename)
+        if score:
+            ranked.append((score, name, content))
+        elif fallback_readme and Path(name).stem.casefold() == "readme":
+            if not readme or len(Path(name).parts) < len(Path(next(iter(readme))).parts):
+                readme = {name: content}
+    if not ranked:
+        return readme
+    ranked.sort(key=lambda item: -item[0])
+    return bounded_files((name, content) for _, name, content in ranked)

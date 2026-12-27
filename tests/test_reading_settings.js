@@ -122,16 +122,22 @@ async function testReadingInteractions() {
   // 1. Open Reading from More menu (real hit-tested click!)
   hitClick(el("btnComicMore"), "More button");
   await wait(80);
-  hitClick(el("comicMoreReading"), "More -> Reading");
-  await wait(580);
-  check(el("readingPanel").classList.contains("open"), "Reading panel opened from More");
+  const openReading = async () => {
+    hitClick(el("comicMoreSettings"), "More -> Settings");
+    await wait(80);
+    hitClick(document.querySelector('[data-settings-section="read"]'), "Settings -> Reading");
+    await wait(580);
+    check(el("settingsView").getAttribute("aria-hidden") === "false" &&
+      el("settingsReadingPreview").checkVisibility(), "Reading opened in Settings");
+  };
+  await openReading();
 
   // 2. Test all 3 papers for real >= 7:1 contrast on actual rendered surfaces (and AI accent colors unchanged!)
   const aiAccentBefore = getComputedStyle(claudePanelBefore).getPropertyValue("--panel-accent").trim();
   for (const paper of ["cream", "gray", "dark"]) {
-    hitClick(document.querySelector(`[data-read-paper="${paper}"]`), `Paper ${paper}`);
+    hitClick(document.querySelector(`[data-read-mirror-attr="read-paper"][data-read-mirror-val="${paper}"]`), `Paper ${paper}`);
     await wait(60);
-    const exStyle = getComputedStyle(el("readingExampleBox"));
+    const exStyle = getComputedStyle(el("settingsReadingPreview"));
     const ratioEx = contrast(exStyle.color, exStyle.backgroundColor);
     check(ratioEx >= 7.0, `Paper ${paper} example contrast >= 7:1 (got ${ratioEx.toFixed(2)})`);
     const nowStyle = getComputedStyle(el("comicNowBar"));
@@ -140,11 +146,11 @@ async function testReadingInteractions() {
     const aiAccentAfter = getComputedStyle(claudePanelBefore).getPropertyValue("--panel-accent").trim();
     check(aiAccentAfter === aiAccentBefore, `Paper ${paper} kept Claude AI color unchanged`);
   }
-  hitClick(document.querySelector('[data-read-paper="cream"]'), "Paper cream restore");
+  hitClick(document.querySelector('[data-read-mirror-attr="read-paper"][data-read-mirror-val="cream"]'), "Paper cream restore");
   await wait(40);
 
   // 3. Test Easy read preset: Lexend, A+ (115%), More line (1.65), More letter (0.04em), Short (45ch)
-  hitClick(document.querySelector('[data-read-preset="easy_read"]'), "Easy read preset");
+  hitClick(document.querySelector('[data-read-mirror-attr="read-preset"][data-read-mirror-val="easy_read"]'), "Easy read preset");
   await wait(120);
   const csEasy = getComputedStyle(sayBefore);
   check(csEasy.fontFamily.toLowerCase().includes("lexend"), "Easy read switched text font to Lexend");
@@ -157,15 +163,15 @@ async function testReadingInteractions() {
   // 4. Test Short vs Wide line width visibly changes rendered width on GPT wide bubble
   const gptSay = document.querySelector('.comic-panel[data-seat="gpt"] .comic-say');
   const shortWidth = gptSay.getBoundingClientRect().width;
-  hitClick(document.querySelector('[data-read-measure="wide"]'), "Wide line width");
+  hitClick(document.querySelector('[data-read-mirror-attr="read-measure"][data-read-mirror-val="wide"]'), "Wide line width");
   await wait(80);
   const wideWidth = gptSay.getBoundingClientRect().width;
   check(wideWidth > shortWidth + 40, `Wide line width grew rendered text (${Math.round(shortWidth)} -> ${Math.round(wideWidth)})`);
-  check(document.querySelector('[data-read-preset="my_own"]').getAttribute("aria-pressed") === "true", "Tweaking activated My own preset");
+  check(document.querySelector('[data-read-mirror-attr="read-preset"][data-read-mirror-val="my_own"]').getAttribute("aria-pressed") === "true", "Tweaking activated My own preset");
 
   // 5. Test A++ and Most line space + verify input box and reader also reflect settings
-  hitClick(document.querySelector('[data-read-size="xl"]'), "Text size A++");
-  hitClick(document.querySelector('[data-read-leading="most"]'), "Line space Most");
+  hitClick(document.querySelector('[data-read-mirror-attr="read-size"][data-read-mirror-val="xl"]'), "Text size A++");
+  hitClick(document.querySelector('[data-read-mirror-attr="read-leading"][data-read-mirror-val="most"]'), "Line space Most");
   await wait(80);
   const csBig = getComputedStyle(sayBefore);
   check(parseFloat(csBig.fontSize) >= baseFontSize * 1.25, "A++ visibly scaled text to ~130%");
@@ -181,7 +187,7 @@ async function testReadingInteractions() {
   // 7. Close Reading panel via Esc, then verify opening from Sound panel top button
   document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
   await wait(60);
-  check(!el("readingPanel").classList.contains("open"), "Esc closed Reading panel");
+  check(el("settingsView").getAttribute("aria-hidden") === "true", "Esc closed Settings");
 
   setSoundOpen(true);
   await wait(580);
@@ -196,16 +202,14 @@ async function testReadingInteractions() {
   await wait(120);
   hitClick(el("btnComicMore"), "List More");
   await wait(100);
-  hitClick(el("comicMoreReading"), "List More -> Reading");
-  await wait(580);
-  check(el("readingPanel").classList.contains("open"), "List Reading button opened Reading panel");
-  hitClick(document.querySelector('[data-read-paper="dark"]'), "Paper Dark in List");
+  await openReading();
+  hitClick(document.querySelector('[data-read-mirror-attr="read-paper"][data-read-mirror-val="dark"]'), "Paper Dark in List");
   await wait(80);
   const listBody = document.querySelector("#messagesList .msg-body");
   const listCs = getComputedStyle(listBody);
   check(listCs.fontFamily.toLowerCase().includes("lexend"), "List body uses Lexend");
   check(contrast(listCs.color, listCs.backgroundColor) >= 7.0, "List Dark paper contrast >= 7:1");
-  hitClick(el("btnCloseReading"), "Close Reading in List");
+  hitClick(el("settingsClose"), "Close Settings in List");
   await wait(60);
   setViewMode("comic");
   await wait(100);
@@ -237,8 +241,8 @@ async function checkBiggestAtSize(width, height) {
     if (bubble && !bubble.querySelector(".comic-paper path[d*='Q']")) {
       issues.push(`missing bubble tail in ${p.dataset.seat} at ${width}x${height}`);
     }
-    if (!p.querySelector(".comic-outline")) {
-      issues.push(`missing panel outline in ${p.dataset.seat} at ${width}x${height}`);
+    if (!p.querySelector(document.body.classList.contains("comic-theme-punk") ? ".comic-outline" : ".comic-art mask polygon")) {
+      issues.push(`missing panel shape in ${p.dataset.seat} at ${width}x${height}`);
     }
     // Check no text bubble sits under orb or host picture
     const pic = p.querySelector(".comic-orb-img, .comic-host-img");

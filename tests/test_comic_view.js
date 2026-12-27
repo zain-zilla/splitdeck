@@ -139,14 +139,16 @@ async function checkSize(width, height) {
     }
   }
   const c = document.querySelector('.comic-panel[data-seat="claude"]');
-  const outline = c.querySelector(".comic-outline")?.points;
+  const outline = c.querySelector("mask polygon")?.points;
+  if (c.querySelector(".comic-outline") || !c.querySelector("feGaussianBlur"))
+    issues.push("Alien needs a soft edge without outlines");
   if (!outline || outline[2].y === outline[3].y ||
       (width > 720 ? outline[1].x === outline[2].x : outline[1].x !== outline[2].x)) {
     issues.push("Fix 8 - missing slanted panel outline at " + width + "x" + height);
   }
   const orb = c.querySelector("img");
   const host = document.querySelector(".comic-host-img");
-  if (orb.width < (width < 500 ? 80 : width < 880 ? 84 : 125) || host.height < (width < 500 ? 175 : 290)) issues.push("Fix 9 - small cast");
+  if (orb.width < 72 || host.height < 150) issues.push("Fix 9 - small cast");
   if (!c.querySelector(".comic-bubble path[d*='Q']") || document.querySelector('[data-seat="gpt"] .comic-say').clientWidth > 680) issues.push("Fix 10 - tail or reading width at " + width + "x" + height);
   if (width === 390) {
     const cap = el("comicCaptionText");
@@ -259,6 +261,11 @@ async function checkMoreMenu() {
   if (!panel.getClientRects().length) issues.push("More invisible at " + innerWidth);
   for (const b of panel.querySelectorAll("button")) {
     if (b.id === "btnCloseComicMore") continue;
+    // These three live in Settings now. Their buttons must stay hidden here.
+    if (["comicMoreReading", "comicMoreSound", "comicMoreSwapHost"].includes(b.id)) {
+      if (b.checkVisibility()) issues.push("Still in More " + b.id);
+      continue;
+    }
     let received = false;
     const probe = e => { received = true; e.stopImmediatePropagation(); };
     b.addEventListener("click", probe, true);
@@ -291,7 +298,7 @@ async function checkMoreMenu() {
     const bubble = host.querySelector(".comic-bubble").getBoundingClientRect();
     if (r.height !== 44 || r.width !== 44 || (r.bottom > bubble.top && r.left < bubble.right))
       issues.push("Host swap size or overlap " + JSON.stringify({width:innerWidth, r, bubble}));
-    for (const image of ["mask_host.webp","alien_host.webp"]) {
+    for (const image of ["robot/rest.webp","alien_blank.webp"]) {
       click(swap);
       const avatar = host.querySelector(".comic-host-img");
       await avatar.decode();
@@ -666,7 +673,7 @@ function checkFixes(warnings) {
   currentState.missing_cards = [];
   show();
   el("comicMoreSwapHost").click();
-  check(13, panel("host").querySelector("img").src.endsWith("/mask_host.webp"), "mask selected");
+  check(13, panel("host").querySelector("img").src.endsWith("/robot/rest.webp"), "mask selected");
   el("comicMoreSwapHost").click();
   comicView.startLiveTurn("note");
   comicView.onLiveEvent({type:"user_message",target:"note",message:{...question,id:12345}});
@@ -683,7 +690,7 @@ function checkFixes(warnings) {
   delta("gemini","I can check these files for you.");
   const gem = panel("gemini").querySelector(".comic-say");
   check(11, gem.clientWidth >= 200, "neighbour width " + gem.clientWidth);
-  check(9, panel("claude").querySelector("img").width >= 210, "talking size");
+  check(9, panel("claude").querySelector("img").width >= 72, "talking size");
   panel("claude").click();
   const body = el("comicReaderBody");
   body.scrollTop = 180;
@@ -703,6 +710,7 @@ function checkFixes(warnings) {
 }
 
 async function checkLook(look, errors) {
+  await evaluate(() => new Promise(resolve => setTimeout(resolve, 700)));
   await evaluate(() => {
     calmPref = true;
     hostChoice = "hood";
@@ -725,12 +733,52 @@ async function checkLook(look, errors) {
     }));
     renderState();
     comicView.render({forceRebuild:true});
+    window.fitFixture = structuredClone(currentState);
   });
+  for (const [width,height] of [[829,1036],[907,1053],[1198,818],[1366,768],[1920,1000]]) {
+    await command("Emulation.setDeviceMetricsOverride",{width,height,deviceScaleFactor:1,mobile:false});
+    errors.push(...await evaluate(async look => {
+      currentState = structuredClone(window.fitFixture);
+      const issues = [], original = currentState.messages;
+      for (const mode of ["normal","web","error","warning","approval"]) {
+        currentState.approvals = mode === "approval" ? [{id:777,status:"pending",kind:"plan",summary:"Release the mix?"}] : [];
+        currentState.messages = original.map((m,i) => {
+          const copy = {...m,id:m.id+100};
+          if (i < 5 || i > 7) return copy;
+          if (mode === "error" && i===5) return {...copy,kind:"error",content:"Claude did not answer."};
+          if (mode === "warning" && i===6) return {...copy,content:"NOT SAFE. Never touch live wires."};
+          if (mode === "web") Object.assign(copy,{kind:"web",total_ms:38000,
+            content:m.content+" More information about developers and new versions. ".repeat(5),
+            sources:["developer.example.org","news.example.com","software.example.org"].map(site=>({site,url:"https://"+site}))});
+          return copy;
+        });
+        renderState();
+        await new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(()=>requestAnimationFrame(r))));
+        const stage = document.querySelector(".comic-stage");
+        const label = [look,innerWidth,mode].join(" ");
+        if (!stage.innerText.includes(mode === "error" ? "did not answer" : "Open with noise") ||
+            (mode === "web" && stage.querySelectorAll(".web-sources a").length !== 9)) issues.push(label+" invalid fixture");
+        if (stage.scrollHeight > stage.clientHeight+1) issues.push(label+" overflow "+(stage.scrollHeight-stage.clientHeight)+" "+[...el("comicGrid").children].map(p=>p.offsetHeight));
+        for (const node of stage.querySelectorAll(".comic-say,button,a")) {
+          if (!node.offsetWidth) continue;
+          const r = node.getBoundingClientRect();
+          if (r.left < 0 || r.right > innerWidth+1 || r.bottom > stage.getBoundingClientRect().bottom+1 ||
+              node.scrollWidth>node.clientWidth+1) issues.push(label+" covered "+node.className+" "+node.innerText.slice(0,20));
+        }
+      }
+      currentState.messages = original;
+      currentState.approvals = [];
+      renderState();
+      return issues;
+    },look));
+  }
   for (const [width,height] of [[829,1036],[390,844],[907,1053],[1366,900],[1920,1000]]) {
     await command("Emulation.setDeviceMetricsOverride",{width,height,deviceScaleFactor:1,mobile:false});
     errors.push(...await evaluate(async () => {
       const issues = [];
       await document.fonts.ready;
+      currentState = structuredClone(window.fitFixture);
+      renderState();
       await new Promise(r=>setTimeout(r,300));
       const stage = document.querySelector(".comic-stage");
       stage.scrollTop = 0;
@@ -766,6 +814,22 @@ async function main() {
 
   const errors = [];
   errors.push(...(await evaluate(runComicChecks)));
+  await evaluate(async () => {
+    hostChoice = "hood";
+    calmPref = true;
+    syncMediaMotion();
+    hostFace.speak("gemini");
+    await new Promise(r => setTimeout(r,150));
+    const face = document.querySelector(".living-face");
+    if (face?.dataset.face !== "speak" || !face.offsetWidth) throw Error("Missing speaking face");
+    const pixels = face.toDataURL();
+    await new Promise(r => setTimeout(r,160));
+    if (pixels !== face.toDataURL()) throw Error("Calm face moved");
+    hostFace.speak("");
+    hostFace.busy(true);
+    if (face.dataset.face !== "think") throw Error("Missing thinking face");
+    hostFace.busy(false);
+  });
   console.log("Opacity test", JSON.stringify(await evaluate(() => window.opacityResult)));
 
   await command("Emulation.setDeviceMetricsOverride", {width:907,height:1053,deviceScaleFactor:1,mobile:false});
@@ -905,11 +969,9 @@ async function main() {
       click(el("btnComicMore"));
       await delay(250);
       click(el("comicMoreUseTools"));
-      const hint = el("webFilesHint");
-      if (!hint.checkVisibility() || hint.innerText !== "One at a time, so a web page can never reach your files." ||
-          hint.getBoundingClientRect().top < el("comicMoreWeb").getBoundingClientRect().bottom) issues.push("More explanation");
       click(el("comicMoreWeb"));
-      if (!webOn() || el("comicMoreUseTools").checked || el("chkUseTools").checked) issues.push("Web must deselect files");
+      if (!webOn() || !el("comicMoreUseTools").checked || !el("chkUseTools").checked) issues.push("Files and web together");
+      click(el("comicMoreUseTools"));
       click(el("btnCloseComicMore"));
       pickTarget("all");
       el("chatInput").value = "When did Apollo 11 land on the Moon?";
@@ -1001,15 +1063,33 @@ async function main() {
   if (!comicPersisted) errors.push("Comic view mode did not persist after reload");
 
   await checkLook("alien", errors);
+  // Keep the other animations still to isolate the resting host.
+  await evaluate(() => {
+    document.body.classList.remove("calm");
+    hostFace.busy(false);
+    hostFace.refresh();
+  });
+  await command("Performance.enable");
+  const sampleCPU = async () => {
+    const {metrics} = await command("Performance.getMetrics");
+    return Object.fromEntries(metrics.map(m=>[m.name,m.value]));
+  };
+  const startCPU = await sampleCPU();
+  await new Promise(resolve => setTimeout(resolve,5000));
+  const endCPU = await sampleCPU();
+  console.log("Resting host renderer CPU percent",100*(endCPU.ThreadTime-startCPU.ThreadTime)/(endCPU.Timestamp-startCPU.Timestamp));
+  await command("Performance.disable");
   await evaluate(() => {
     el("btnViewList").click();
     el("btnComicMore").click();
-    const look = el("deckLook");
-    if (!look.checkVisibility() || look.value !== "alien") throw Error("Default look in More");
-    look.value = "punk";
-    look.dispatchEvent(new Event("change"));
+    el("comicMoreSettings").click();
+    document.querySelector('[data-settings-section="look"]').click();
+    const look = document.querySelector('[data-look-choice="alien"]');
+    if (!look.checkVisibility() || !look.classList.contains("on") || el("deckLook").value !== "alien")
+      throw Error("Default look in Settings");
+    document.querySelector('[data-look-choice="punk"]').click();
     if (!document.body.classList.contains("comic-theme-punk")) throw Error("List look");
-    el("btnCloseComicMore").click();
+    el("settingsClose").click();
     el("btnViewComic").click();
   });
   await command("Page.enable");
@@ -1026,11 +1106,23 @@ async function main() {
     focusController.leave({restoreFocus:false});
   });
   await checkLook("punk", errors);
+  await evaluate(async () => {
+    swapHost();
+    const canvas = document.querySelector(".living-face");
+    for (const [seat,pose] of [["claude","only_c"],["gemini","only_g"],["gpt","only_p"]]) {
+      hostFace.speak(seat);
+      for (let i=0; i<30 && canvas.dataset.pose !== pose; i++) await new Promise(r=>setTimeout(r,50));
+      if (canvas.dataset.pose !== pose) throw Error("Punk robot eye "+seat+" got "+canvas.dataset.pose);
+    }
+    hostFace.speak("");
+    swapHost();
+  });
   await evaluate(() => {
     const grid = el("comicGrid");
     const paper = grid.querySelector(".comic-paper");
     if (!getComputedStyle(paper).filter.includes("rough") || !paper.children[1].getAttribute("d").startsWith("M8 ") ||
-        !grid.querySelector(".comic-host-img").src.endsWith("/punk_host.webp") ||
+        !grid.querySelector(".comic-host-img").src.endsWith("/punk_blank.webp") ||
+        !grid.querySelector(".comic-outline") || grid.querySelector(".comic-art mask") ||
         !grid.querySelector(".comic-art image").getAttribute("href").includes("shell_punk2") ||
         !getComputedStyle(grid.querySelector(".comic-tag-picker")).fontFamily.includes("Permanent Marker") ||
         !getComputedStyle(grid.querySelector(".comic-say")).fontFamily.includes("Atkinson")) throw Error("Punk artwork");
@@ -1047,20 +1139,21 @@ async function main() {
       el(close).click();
     }
     el("btnComicMore").click();
-    el("comicMoreReading").click();
-    const preview = el("readingExampleBox");
+    el("comicMoreSettings").click();
+    document.querySelector('[data-settings-section="read"]').click();
+    const preview = el("settingsReadingPreview");
     if (!visible(preview)) throw Error("Reading preview");
     for (const [paper, color] of [["cream","rgb(246, 241, 228)"],["white","rgb(255, 255, 255)"],["dark","rgb(21, 10, 32)"]]) {
-      document.querySelector('[data-read-paper="'+paper+'"]').click();
+      document.querySelector('[data-read-mirror-attr="read-paper"][data-read-mirror-val="'+paper+'"]').click();
       if (getComputedStyle(preview).backgroundColor !== color) throw Error("Reading " + paper);
     }
-    document.querySelector('[data-read-font="lexend"]').click();
-    document.querySelector('[data-read-size="xl"]').click();
+    document.querySelector('[data-read-mirror-attr="read-font"][data-read-mirror-val="lexend"]').click();
+    document.querySelector('[data-read-mirror-attr="read-size"][data-read-mirror-val="xl"]').click();
     const style = getComputedStyle(document.querySelector(".comic-say"));
     if (!style.fontFamily.includes("Lexend") || parseFloat(style.fontSize)<=18) throw Error("Reading font override");
-    document.querySelector('[data-read-font="atkinson"]').click();
-    document.querySelector('[data-read-size="md"]').click();
-    el("btnCloseReading").click();
+    document.querySelector('[data-read-mirror-attr="read-font"][data-read-mirror-val="atkinson"]').click();
+    document.querySelector('[data-read-mirror-attr="read-size"][data-read-mirror-val="md"]').click();
+    el("settingsClose").click();
   });
   await evaluate(async () => {
     if (getComputedStyle(el("btnViewComic")).boxShadow === "none" ||

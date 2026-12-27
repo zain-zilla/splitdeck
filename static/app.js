@@ -113,6 +113,7 @@ function syncLayoutMode() {
     el("approvalList").childElementCount;
   const compact = !wide && (window.innerHeight < 760 || keyboardOpen || Boolean(stacked));
   document.body.classList.toggle("compact-host", compact);
+  teamBadge.sync();
 }
 
 function shouldUseStill() {
@@ -158,6 +159,8 @@ function syncMediaMotion() {
   }
 
   syncHostImages();
+  hostFace.refresh();
+  teamBadge.sync();
 
   const still = shouldUseStill();
   document.querySelectorAll(".orb-img").forEach((img) => {
@@ -208,6 +211,7 @@ function swapHost() {
   writeStorage("splitdeck.host", hostChoice);
   comicView?.render({forceRebuild:true});
   syncHostImages();
+  hostFace.refresh();
 }
 
 function toggleCalm() {
@@ -450,6 +454,7 @@ function syncHostLine() {
 }
 
 function syncOrbStates() {
+  teamBadge.sync();
   const target = currentChatTarget();
   const isAll = target === "all";
 
@@ -509,6 +514,7 @@ async function pickTarget(target) {
 function setBusy(flag, label = "") {
   if (label === "Loading...") el("webProgress").hidden = true;
   busy = flag;
+  hostFace.busy(flag && label !== "Loading...");
   el("btnPlan").disabled = flag || !currentProjectId;
   el("btnFix").disabled = flag || !currentProjectId;
   el("btnSummarise").disabled = flag || !currentProjectId;
@@ -775,7 +781,9 @@ function setAnswerGlow(target, seq) {
   if (seq !== voicePlaySeq) return;
   document.querySelector(".msg.reading-now")?.classList.remove("reading-now");
   delete document.body.dataset.speakingSeat;
-  const seat = target?.closest("[data-seat]")?.dataset.seat;
+  const seat = target?.closest("[data-seat]")?.dataset.seat ||
+    ["claude","gemini","gpt"].find(name => target?.closest(".msg."+name));
+  hostFace.speak(target ? (["claude","gemini","gpt"].includes(seat) ? seat : "host") : "");
   if (["claude", "gemini", "gpt"].includes(seat)) document.body.dataset.speakingSeat = seat;
   target?.closest(".msg:not(.speaker_summary)")?.classList.add("reading-now");
 }
@@ -998,7 +1006,8 @@ async function speakWithLocalBrowserVoice(cleanedText, seq, { rate = 1.0, target
       readAlongController.start({ container: targetEl, spoken: cleanedText });
       readAlongController.attachUtterance(utt, utt.rate);
     }
-    utt.onstart = () => setAnswerGlow(targetEl, seq);
+    utt.addEventListener?.("boundary",hostFace.boundary);
+    utt.onstart = () => { setAnswerGlow(targetEl || document.body, seq); hostFace.boundary(); };
     utt.onend = () => {
       if (seq === voicePlaySeq) {
         if (readAlongController) readAlongController.stop();
@@ -1210,12 +1219,13 @@ async function speakText(rawText, { manual = false, speaker = "host", style = nu
         // Coach 12 plays clean with no Host character effect and no echo, at pitch-preserved voiceSpeed.
         applyVoicePlaybackRate(audio, { setDirectVolume: true });
       }
+      hostFace.meter(audio, useHostFx ? hostVoice.output : null);
       audio.addEventListener("loadedmetadata", () => {
         if (seq === voicePlaySeq && activeVoiceAudio === audio) {
           applyVoicePlaybackRate(audio, { setDirectVolume: !useHostFx });
         }
       }, { once: true });
-      audio.addEventListener("playing", () => setAnswerGlow(resolveLiveTarget(), seq));
+      audio.addEventListener("playing", () => setAnswerGlow(resolveLiveTarget() || document.body, seq));
       for (const event of ["pause", "waiting", "ended"]) {
         audio.addEventListener(event, () => setAnswerGlow(null, seq));
       }
@@ -1241,7 +1251,7 @@ async function speakText(rawText, { manual = false, speaker = "host", style = nu
       if (media) {
         if (isNdjson) {
           await streamNdjsonMp3(res, media, audio, ctrl.signal, (align) => {
-            if (seq === voicePlaySeq && readAlongController) readAlongController.pushAlignment(align);
+            if (seq === voicePlaySeq) { hostFace.alignment(align); readAlongController?.pushAlignment(align); }
           });
         } else {
           await streamMp3(res, media, audio, ctrl.signal);
@@ -1747,7 +1757,7 @@ function createMessageElement(m) {
   body.className = "msg-body";
   renderSafeBody(body, shownText, false);
   SplitDeckFormat.appendDetails(body, m.details);
-  SplitDeckFormat.appendSources(body, m.sources, m.total_ms, m.id, m.sender);
+  SplitDeckFormat.appendSources(body, m.sources, m.total_ms, m.id, m.sender, m.file_label, m.requested_file);
 
   article.appendChild(head);
   article.appendChild(body);
@@ -2216,6 +2226,7 @@ function renderState(opts = {}) {
   const oldTop = feed.scrollTop;
   const follow = nearBottom(feed);
   const { project, messages, missing_cards, approvals, stats, active_round } = currentState;
+  hostFace.update(currentState);
 
   el("projTitle").textContent = project.name;
   el("projFolder").textContent = project.folder;
@@ -2415,6 +2426,14 @@ function clearWebAnswer() {
 }
 el("withAnswer").querySelector("button").onclick = clearWebAnswer;
 
+function sendRequestedFile(name, seat, id) {
+  if (busy || !currentState?.messages?.some(m => m.id === id && m.requested_file === name && m.sender === seat)) return;
+  comicView?.closeReader({ restoreFocus: false });
+  clearWebAnswer();
+  const text = 'Continue the previous answer using "' + name + '".';
+  return sendLiveChat(text, seat, text, true, false);
+}
+
 function selectWebAnswer(id, seat) {
   if (focusController?.isActive()) focusController.leave({ restoreFocus: false });
   comicView?.closeReader({ restoreFocus: false });
@@ -2428,18 +2447,28 @@ function selectWebAnswer(id, seat) {
 }
 
 function setWeb(enabled) {
-  if (enabled) clearWebAnswer();
+  if (enabled && selectedAnswerId != null) clearWebAnswer();
   el("btnWeb").setAttribute("aria-pressed", String(enabled));
   el("btnWeb").title = enabled ? "Web search on" : "Search the web";
   el("comicMoreWeb").checked = enabled;
-  if (enabled) el("chkUseTools").checked = el("comicMoreUseTools").checked = false;
+  el("toolsMaster").checked = enabled || el("chkUseTools").checked;
 }
 el("comicMoreWeb").onchange = event => setWeb(event.target.checked);
 const webOn = () => el("btnWeb").getAttribute("aria-pressed") === "true";
 el("btnWeb").onclick = () => setWeb(!webOn());
 el("chkUseTools").addEventListener("change", () => {
-  if (el("chkUseTools").checked) setWeb(false);
-  else clearWebAnswer();
+  if (!el("chkUseTools").checked) clearWebAnswer();
+  el("toolsMaster").checked = webOn() || el("chkUseTools").checked;
+});
+el("toolsMaster").onchange = ({target}) => {
+  if (!target.checked) { clearWebAnswer(); setWeb(false); }
+  else el("comicMoreUseTools").checked = el("chkUseTools").checked = true;
+};
+const trustKey = id => "trust-search-" + id;
+el("trustSearch").onchange = ({target}) => localStorage.setItem(trustKey(currentProjectId), String(target.checked));
+el("btnComicMore").addEventListener("click", () => {
+  el("trustSearch").checked = localStorage.getItem(trustKey(currentProjectId)) === "true";
+  el("toolsMaster").checked = webOn() || el("chkUseTools").checked;
 });
 
 async function sendLiveChat(txt, target, draft = txt, useTools = false, web = webOn()) {
@@ -2456,8 +2485,8 @@ async function sendLiveChat(txt, target, draft = txt, useTools = false, web = we
   const progress = el("webProgress");
   const started = performance.now();
   progress.hidden = !web || target === "note";
-  progress.textContent = "Searching the web...";
-  setBusy(true, web ? "Searching the web..." : target === "all" ? "Asking Claude, Gemini & GPT..." : `${target} thinking...`);
+  progress.textContent = useTools && web ? "Reading files... 1 of 3" : "Searching the web...";
+  setBusy(true, web ? progress.textContent : target === "all" ? "Asking Claude, Gemini & GPT..." : `${target} thinking...`);
   showRoundNotice("");
   if (comicView) comicView.startLiveTurn(target);
   if (focusController) focusController.startLiveTurn();
@@ -2466,7 +2495,7 @@ async function sendLiveChat(txt, target, draft = txt, useTools = false, web = we
     const res = await fetch(`/api/projects/${currentProjectId}/chat/stream`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ text: txt, target, use_tools: Boolean(useTools && !web), web, web_answer_id }),
+      body: JSON.stringify({ text: txt, target, use_tools: useTools, web, web_answer_id, trust_search: localStorage.getItem(trustKey(id)) === "true" }),
     });
 
     if (res.status === 409) {
@@ -2496,16 +2525,48 @@ async function sendLiveChat(txt, target, draft = txt, useTools = false, web = we
       if (view !== selection) return;
       const follow = nearBottom(feed);
       let forceScroll = false;
+      if (ev.type === "stage") {
+        progress.textContent = ev.label;
+        el("activeWorkerText").textContent = ev.label;
+        msgList.querySelectorAll(".msg.thinking .msg-body").forEach(body => body.textContent = ev.label);
+        if (comicView) comicView.onLiveEvent(ev);
+        return;
+      }
+      if (ev.type === "confirm_search") {
+        const dialog = el("searchCheck"), input = el("searchQuery");
+        input.value = ev.question;
+        input.readOnly = true;
+        el("rememberSearch").checked = false;
+        const stop = () => { dialog.close(); triggerStop(); };
+        dialog.oncancel = stop;
+        el("stopSearch").onclick = stop;
+        el("editSearch").onclick = () => { input.readOnly = false; input.select(); };
+        const decide = async search => {
+          if (search && !input.value.trim()) return;
+          try {
+            await api("/api/projects/" + id + "/search-decision", {
+              method: "POST", body: JSON.stringify({token: ev.token, question: search ? input.value : ""})
+            });
+            if (search && el("rememberSearch").checked) localStorage.setItem(trustKey(id), "true");
+            dialog.close();
+          } catch (err) { stop(); showRoundNotice(err.message); }
+        };
+        el("doSearch").onclick = () => decide(true);
+        el("skipSearch").onclick = () => decide(false);
+        dialog.showModal();
+        return;
+      }
       if (ev.type === "user_message" && ev.message) {
         msgList.appendChild(createMessageElement(ev.message));
         playCue("sent");
         // Always scroll to the user's own message right after Send; after that follow only if near bottom!
         forceScroll = true;
       } else if (ev.type === "thinking" && Array.isArray(ev.agents)) {
+        if (web) ev.label = progress.textContent;
         for (const ag of ev.agents) {
           answeringAgents.add(ag);
           const pretty = ag === "gpt" ? "GPT" : ag.charAt(0).toUpperCase() + ag.slice(1);
-          msgList.appendChild(createThinkingElement(`think-${ag}`, ag, web ? "Searching the web..." : `${pretty} is thinking...`));
+          msgList.appendChild(createThinkingElement(`think-${ag}`, ag, web ? progress.textContent : `${pretty} is thinking...`));
         }
         syncOrbStates();
       } else if (ev.type === "agent_delta" && ev.agent && ev.delta) {
@@ -2630,6 +2691,7 @@ async function sendLiveChat(txt, target, draft = txt, useTools = false, web = we
   } catch (e) {
     notice = e.message || "Chat stream interrupted.";
   } finally {
+    el("searchCheck").close();
     if (streaming && !completed && view === selection) {
       try {
         const state = await api(`/api/projects/${id}`);
