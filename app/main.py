@@ -25,6 +25,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from app.adapters import AdapterResult, check_adapter_guards, get_gpt_mode, work_cancel
 from app.chat_files import collect_files, has_file_reference, list_recent_text_files
 from app.chat_sessions import ChatSessionPool
+from app.jobs import Jobs, current_job, submit
 from app.coach import build_coach_explain_prompt, build_where_was_i_prompt, run_coach_call
 from app.code_room import inject_code_token_meta, register_code_room_routes
 from app.db import Database
@@ -312,53 +313,17 @@ def create_app(
             )
         return await call_next(request)
 
-    # In-memory per-project lock (never persisted to SQLite, so restart always starts unlocked).
-    round_lock = threading.Lock()
-    active_rounds: dict[int, dict[str, Any]] = {}
+    jobs = Jobs()
+    round_lock = jobs.lock
 
-    def acquire_project_round(project_id: int, action: str, waiting_on: list[str] | None = None) -> threading.Event:
+    def update_project_round(project_id, waiting_on):
         with round_lock:
-            existing = active_rounds.get(project_id)
-            if existing is not None:
-                who = ", ".join(existing.get("waiting_on") or []) or existing.get("action", "AI")
-                raise HTTPException(
-                    status_code=409,
-                    detail=(
-                        f"A {existing['action']} round is already running for this project "
-                        f"(waiting on: {who}). Please wait for it to finish before sending again."
-                    ),
-                )
-            cancel_ev = threading.Event()
-            active_rounds[project_id] = {
-                "action": action,
-                "waiting_on": list(waiting_on or []),
-                "started_at": time.time(),
-                "cancel_event": cancel_ev,
-                "finished": threading.Event(),
-            }
-            return cancel_ev
+            current_job.get().waiting_on = list(waiting_on)
 
-    def update_project_round(project_id: int, waiting_on: list[str]) -> None:
-        with round_lock:
-            if project_id in active_rounds:
-                active_rounds[project_id]["waiting_on"] = list(waiting_on)
-
-    def release_project_round(project_id: int) -> None:
-        with round_lock:
-            current = active_rounds.pop(project_id, None)
-            if current:
-                current["finished"].set()
-
-    def get_active_round(project_id: int) -> dict[str, Any] | None:
-        with round_lock:
-            cur = active_rounds.get(project_id)
-            if not cur:
-                return None
-            return {k: v for k, v in cur.items() if k not in ("cancel_event", "finished")}
-
-    def has_any_active_round() -> bool:
-        with round_lock:
-            return bool(active_rounds)
+    def history_for(pid, agent, cutoff):
+        return [m for m in store.get_messages(pid)
+                if (cutoff is None or m["id"] <= cutoff)
+                and (not m["audience"] or agent in m["audience"].split(","))]
 
     if STATIC_DIR.is_dir():
         app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
@@ -458,12 +423,12 @@ def create_app(
 
     def check_work(pid: int, *, final: bool = False) -> None:
         with round_lock:
-            current = active_rounds[pid]
-            if current["cancel_event"].is_set():
+            current = current_job.get()
+            if current.cancel.is_set():
                 raise WorkStopped
             if final:
                 # Approval/gate persistence cannot be interrupted halfway.
-                current["finishing"] = True
+                current.finishing = True
 
     def cancel_coach_calls(project_id: int) -> bool:
         with coach_lock:
@@ -472,7 +437,14 @@ def create_app(
             ev.set()
         return bool(events)
 
-    def execute_coach_turn(
+    def execute_coach_turn(proj, agent, phase, prompt, cancel_event):
+        jobs.acquire(proj, "coach", [agent], "Coach", cancel_event)
+        try:
+            return run_coach_worker(proj, agent, phase, prompt, cancel_event)
+        finally:
+            jobs.release()
+
+    def run_coach_worker(
         proj: dict[str, Any],
         agent: str,
         phase: str,
@@ -574,10 +546,6 @@ def create_app(
             return {"ok": False, "stopped": False, "text": "", "error": res.error or "Coach call failed."}
         return {"ok": True, "stopped": False, "text": res.text, "error": ""}
 
-    def round_event(pid: int) -> threading.Event:
-        with round_lock:
-            return active_rounds[pid]["cancel_event"]
-
     def execute_custom_turn(
         proj: dict[str, Any],
         agent: str,
@@ -595,6 +563,9 @@ def create_app(
     ) -> dict[str, Any]:
         pid = proj["id"]
         state = store.get_agent_state(pid, agent)
+        turn_cancel = jobs.speaker(agent) if phase == "speaker_summary" else current_job.get().cancel
+        if turn_cancel.is_set():
+            raise WorkStopped
         if phase == "speaker_summary" and (reason := quota_error(agent)):
             return {"ok": False, "error": reason, "message": None}
         use_pool_summary = (
@@ -615,40 +586,37 @@ def create_app(
         d_chars = len(prompt) if delta_chars is None else delta_chars
         f_chars = len(prompt) if full_chars is None else full_chars
 
-        store.update_project(pid, active_agent=agent, active_model=model)
+        current_job.get().levels[agent] = effort or decision[0]
         t0 = time.perf_counter()
-        try:
-            if use_pool_summary and persistent_pool is not None:
-                error = check_adapter_guards(prompt=prompt, work_dir=proj["folder"],
-                    extra_dirs=proj["extra_folders"], project_folder=proj["folder"])
-                if error:
-                    raise ValueError(error)
-                result = persistent_pool.summarise(agent, model, prompt, round_event(pid), effort=effort)
-                res = RunResult(ok=result.ok, text=result.text, model=result.model, strength=result.strength,
-                    error=result.error,
-                    input_tokens=result.usage.get("input_tokens", 0),
-                    cache_read_tokens=result.usage.get("cache_read_tokens", 0),
-                    output_tokens=result.usage.get("output_tokens", 0),
-                    rate_limit_info=result.rate_limit_info, is_fake=result.is_fake)
-            else:
-                check_work(pid)
-                token = work_cancel.set(round_event(pid))
-                try:
-                    res = _invoke_runner(
-                        agent=agent,
-                        prompt=prompt,
-                        model=model,
-                        proj=proj,
-                        allow_edits=allow_edits,
-                        session_id=state["cli_session_id"] if advance_cursor else "",
-                        phase=phase,
-                        effort=effort,
-                    )
-                finally:
-                    work_cancel.reset(token)
-                check_work(pid)
-        finally:
-            store.update_project(pid, active_agent="", active_model="")
+        if use_pool_summary and persistent_pool is not None:
+            error = check_adapter_guards(prompt=prompt, work_dir=proj["folder"],
+                extra_dirs=proj["extra_folders"], project_folder=proj["folder"])
+            if error:
+                raise ValueError(error)
+            result = persistent_pool.summarise(agent, model, prompt, turn_cancel, effort=effort)
+            res = RunResult(ok=result.ok, text=result.text, model=result.model, strength=result.strength,
+                error=result.error,
+                input_tokens=result.usage.get("input_tokens", 0),
+                cache_read_tokens=result.usage.get("cache_read_tokens", 0),
+                output_tokens=result.usage.get("output_tokens", 0),
+                rate_limit_info=result.rate_limit_info, is_fake=result.is_fake)
+        else:
+            check_work(pid)
+            token = work_cancel.set(turn_cancel)
+            try:
+                res = _invoke_runner(
+                    agent=agent,
+                    prompt=prompt,
+                    model=model,
+                    proj=proj,
+                    allow_edits=allow_edits,
+                    session_id=state["cli_session_id"] if advance_cursor else "",
+                    phase=phase,
+                    effort=effort,
+                )
+            finally:
+                work_cancel.reset(token)
+            check_work(pid)
         elapsed_ms = max(1, int((time.perf_counter() - t0) * 1000))
         total_ms = res.duration_ms or elapsed_ms
 
@@ -755,9 +723,7 @@ def create_app(
         including its own earlier answers and recent chat so work never forgets what was discussed!
         """
         pid = proj["id"]
-        all_msgs = store.get_messages(pid)
-        if max_msg_id is not None:
-            all_msgs = [m for m in all_msgs if m["id"] <= max_msg_id]
+        all_msgs = history_for(pid, agent, max_msg_id)
         state = store.get_agent_state(pid, agent)
         seen_up_to = max((m["id"] for m in all_msgs), default=state["last_seen_msg_id"])
         if not state["cli_session_id"]:
@@ -790,6 +756,15 @@ def create_app(
             full_chars=full_chars,
         )
 
+    def chat_member(proj, agent, *args, **kwargs):
+        job = current_job.get()
+        try:
+            return execute_chat_turn(proj, agent, *args, cancel_event=job.events[agent], **kwargs)
+        finally:
+            with round_lock:
+                job.waiting_on = [a for a in job.waiting_on if a != agent]
+                job.exited[agent].set()
+
     def execute_chat_turn(
         proj: dict[str, Any],
         agent: str,
@@ -811,9 +786,7 @@ def create_app(
         if reason := quota_error(agent):
             msg = store.add_message(pid, "system", f"{agent.upper()} did not answer (chat): {reason}", kind="error")
             return {"ok": False, "agent": agent, "message": msg, "text": "", "error": reason, "is_fake": False}
-        all_msgs = store.get_messages(pid)
-        if max_msg_id is not None:
-            all_msgs = [m for m in all_msgs if m["id"] <= max_msg_id]
+        all_msgs = history_for(pid, agent, max_msg_id)
         state = store.get_agent_state(pid, agent)
         chat_seen = state["chat_last_seen_msg_id"]
         chat_sess = state["chat_session_id"]
@@ -837,6 +810,7 @@ def create_app(
             is_persistent_chat=can_use_pool, decision=decision,
         )
 
+        current_job.get().levels[agent] = decision[0] if info else effort or model
         if cancel_event and cancel_event.is_set():
             return {"ok": False, "stopped": True, "agent": agent, "message": None, "text": "", "error": "stopped", "is_fake": False}
 
@@ -902,23 +876,19 @@ def create_app(
                     rate_limit_info=fb.rate_limit_info,
                 )
 
-            store.update_project(pid, active_agent=agent, active_model=model)
-            try:
-                cres = persistent_pool.send_chat(
-                    project_id=pid,
-                    agent=agent,
-                    model=model,
-                    effort=effort,
-                    prompt_builder=_build_chat_prompt,
-                    work_dir=proj["folder"],
-                    extra_dirs=proj["extra_folders"],
-                    project_folder=proj["folder"],
-                    on_delta=on_delta,
-                    cancel_event=cancel_event,
-                    fallback_fn=_fallback_one_shot,
-                )
-            finally:
-                store.update_project(pid, active_agent="", active_model="")
+            cres = persistent_pool.send_chat(
+                project_id=pid,
+                agent=agent,
+                model=model,
+                effort=effort,
+                prompt_builder=_build_chat_prompt,
+                work_dir=proj["folder"],
+                extra_dirs=proj["extra_folders"],
+                project_folder=proj["folder"],
+                on_delta=on_delta,
+                cancel_event=cancel_event,
+                fallback_fn=_fallback_one_shot,
+            )
 
             effective_model, effective_strength = _effective_model_and_strength(cres, model, effort, cres.is_fake)
             if cres.stopped or (cancel_event and cancel_event.is_set()):
@@ -1078,15 +1048,11 @@ def create_app(
             delta_chars = len(prompt)
             full_chars = max(full_chars, delta_chars)
 
-        store.update_project(pid, active_agent=agent, active_model=model)
         t0 = time.perf_counter()
-        try:
-            res = run_one_shot(prompt, chat_sess, "web_context" if research or (use_tools and on_delta) else "web" if web else "web_context" if context else "chat_tools" if gpt_tools else "chat")
-            if files:
-                label = f"Shared with {name_label}" if res.ok else f"{name_label} file request failed"
-                store.add_message(pid, "system", label + ": " + ", ".join(files), kind="notice")
-        finally:
-            store.update_project(pid, active_agent="", active_model="")
+        res = run_one_shot(prompt, chat_sess, "web_context" if research or (use_tools and on_delta) else "web" if web else "web_context" if context else "chat_tools" if gpt_tools else "chat")
+        if files:
+            label = f"Shared with {name_label}" if res.ok else f"{name_label} file request failed"
+            store.add_message(pid, "system", label + ": " + ", ".join(files), kind="notice")
         elapsed_ms = max(1, int((time.perf_counter() - t0) * 1000))
         total_ms = res.duration_ms or elapsed_ms
         is_fake = bool(getattr(res, "is_fake", False))
@@ -1205,7 +1171,7 @@ def create_app(
             cutoff_id = max((m["id"] for m in store.get_messages(pid)), default=0)
             with ThreadPoolExecutor(max_workers=len(checkers)) as pool:
                 futs = [
-                    pool.submit(execute_agent_turn, proj, ch, "review_build", False, extra, "", cutoff_id)
+                    submit(pool, execute_agent_turn, proj, ch, "review_build", False, extra, "", cutoff_id)
                     for ch in checkers
                 ]
                 results = [f.result() for f in futs]
@@ -1264,7 +1230,7 @@ def create_app(
             "version": "0.3.0",
             "code_version": server_code_version,
             "pid": os.getpid(),
-            "busy": has_any_active_round(),
+            "busy": bool(jobs.snapshot()),
             "gpt_mode": effective_gpt_mode,
         }
 
@@ -1626,10 +1592,10 @@ def create_app(
     def warm_project_chat(project_id: int) -> dict[str, Any]:
         """Pre-warms ONLY the project's chosen quick-chat AI without sending any message or using tokens."""
         proj = require_project(project_id)
-        if get_active_round(project_id) is not None or persistent_pool is None:
+        if persistent_pool is None:
             return {"ok": True, "warmed": False}
         chosen = (proj.get("last_chat_target") or DEFAULT_CHAT_TARGET).strip().lower()
-        if chosen not in VALID_AGENTS or quota_error(chosen):
+        if chosen not in VALID_AGENTS or quota_error(chosen) or any(chosen in j["agents"] for j in jobs.snapshot()):
             return {"ok": True, "warmed": False}
         model, effort = resolve_model_and_effort(
             chosen,
@@ -1647,25 +1613,12 @@ def create_app(
         return {"ok": True, "warmed": True, "agent": chosen}
 
     @app.post("/api/projects/{project_id}/stop")
-    def stop_project_round(project_id: int) -> dict[str, Any]:
-        """Request cancellation. The round stays locked until its workers exit."""
+    def stop_project_round(project_id: int, agent: str | None = None, job_id: str | None = None):
         require_project(project_id)
-        stopped_coach = cancel_coach_calls(project_id)
-        with round_lock:
-            cur = active_rounds.get(project_id)
-            if cur and cur.get("finishing"):
-                raise HTTPException(status_code=409, detail="Already finishing. This step cannot be stopped safely.")
-            if cur is None:
-                return {"ok": True, "stopped": stopped_coach}
-            cur["cancel_event"].set()
-            cur["stopping"] = True
-        # Wait for this exact round, never the next one or a different project.
-        if not cur["finished"].wait(5):
-            raise HTTPException(status_code=409, detail=(
-                "Shutdown not confirmed after 5 seconds. Project remains locked until all workers exit. "
-                "Some files may already have changed."
-            ))
-        return {"ok": True, "stopped": True}
+        if agent == "all":
+            agent = None
+        stopped = jobs.stop(project_id, agent, job_id)
+        return {"ok": True, "stopped": stopped}
 
     @app.post("/api/projects/{project_id}/coach/stop")
     def stop_project_coach(project_id: int) -> dict[str, Any]:
@@ -1815,7 +1768,9 @@ def create_app(
         }
 
     def web_recap(pid, answers):
-        question = next((m["content"] for m in reversed(store.get_messages(pid)) if m["sender"] == "zilla"), "")
+        qid = current_job.get().question_id
+        question = next((m["content"] for m in reversed(store.get_messages(pid))
+                         if m["sender"] == "zilla" and (not qid or m["id"] == qid)), "")
         # No page text goes to a second tool-enabled agent. Report attribution only.
         msg = store.add_message(pid, "system", web_summary(answers, question), kind="speaker_summary", model="web-recap")
         return {"ok": True, "message": msg, "speaker": "host"}
@@ -1825,7 +1780,7 @@ def create_app(
         """Manual Summarise button: runs a clean standalone speaker summary of the latest chat round."""
         proj = require_project(project_id)
         speaker = (proj.get("speaker") or DEFAULT_SPEAKER).strip().lower()
-        acquire_project_round(project_id, "summarise", [f"{speaker} (speaker)"])
+        jobs.acquire(proj, "summarise", [speaker], "Summary")
 
         def work() -> dict[str, Any]:
             msgs = store.get_messages(project_id)
@@ -1837,6 +1792,10 @@ def create_app(
                     latest_user_idx = idx
                     break
             tail = msgs[latest_user_idx + 1 :] if latest_user_idx >= 0 else msgs[-6:]
+            if latest_user_idx >= 0:
+                question = msgs[latest_user_idx]
+                current_job.get().question_id = question["id"]
+                tail = [m for m in tail if m["question_id"] in (None, question["id"])]
             replies: list[dict[str, Any]] = []
             web_answers = [m for m in tail if m["kind"] == "web"]
             if web_answers:
@@ -1851,7 +1810,7 @@ def create_app(
                             "is_fake": "FAKE GPT" in (m.get("model") or "").upper(),
                         }
                     )
-            if not replies:
+            if not replies and latest_user_idx < 0:
                 # Fall back to the most recent chat reply from each AI
                 seen_agents: set[str] = set()
                 for m in reversed(msgs):
@@ -1884,15 +1843,21 @@ def create_app(
         return finish_round(project_id, work)
 
     def public_history(project_id):
+        questions = {}
         question = ""
         for msg in store.get_messages(project_id):
             if msg["sender"] == "zilla":
-                question = msg["content"]
-            yield public_message(msg, question)
+                question = questions[msg["id"]] = msg["content"]
+            yield public_message(msg, questions.get(msg["question_id"], question))
+
+    @app.get("/api/jobs")
+    def active_jobs():
+        return jobs.snapshot()
 
     @app.get("/api/projects/{project_id}")
     def project_state(project_id: int) -> dict[str, Any]:
         proj = require_project(project_id)
+        active = jobs.snapshot()
         return {
             "project": public_project(proj),
             "messages": list(public_history(project_id)),
@@ -1900,7 +1865,8 @@ def create_app(
             "approvals": store.list_approvals(project_id),
             "stats": store.get_stats(project_id),
             "gpt_mode": effective_gpt_mode,
-            "active_round": get_active_round(project_id),
+            "active_round": next((j for j in active if j["project_id"] == project_id), None),
+            "jobs": active,
         }
 
     def finish_round(project_id: int, work: Callable[[], dict[str, Any]]) -> dict[str, Any]:
@@ -1913,7 +1879,7 @@ def create_app(
                 kind="notice")
             result = {"ok": False, "stopped": True}
         finally:
-            release_project_round(project_id)
+            jobs.release()
         return {**result, "state": project_state(project_id)}
 
     # --- Phase 1 + 2: Planner plans (read-only), independent checker(s) review plan, pauses for Approve ---
@@ -1926,7 +1892,7 @@ def create_app(
         checkers = enabled_checkers(roles)
         plan_checkers = [c for c in checkers if c != planner] or checkers
 
-        acquire_project_round(project_id, "plan", [planner, *plan_checkers])
+        jobs.acquire(proj, "plan", [planner, *plan_checkers])
 
         def work() -> dict[str, Any]:
             store.update_project(project_id, stage="planning")
@@ -1963,7 +1929,7 @@ def create_app(
 
         builder = proj["roles"]["builder"]
         checkers = enabled_checkers(proj["roles"])
-        acquire_project_round(project_id, "approve", [builder, *checkers] if decision == "approved" else ["approval"])
+        jobs.acquire(proj, "approve", [builder, *checkers] if decision == "approved" else ["approval"])
 
         def work() -> dict[str, Any]:
             approvals = {a["id"]: a for a in store.list_approvals(project_id)}
@@ -2023,7 +1989,7 @@ def create_app(
         checkers = enabled_checkers(proj["roles"])
         checker_label = " + ".join(c.capitalize() for c in checkers) or "checker"
 
-        acquire_project_round(project_id, "fix", [builder, *checkers])
+        jobs.acquire(proj, "fix", [builder, *checkers])
 
         def work() -> dict[str, Any]:
             review_summary_parts: list[str] = []
@@ -2072,15 +2038,17 @@ def create_app(
 
         return finish_round(project_id, work)
 
-    def _resolve_and_remember_chat_target(proj: dict[str, Any], text: str, explicit_target: str | None) -> tuple[str, str]:
+    def _resolve_chat_target(proj: dict[str, Any], text: str, explicit_target: str | None) -> tuple[str, str]:
         if contains_secret_material(text):
             raise HTTPException(status_code=400, detail="Chat blocked: remove the secret before sending.")
         fallback = explicit_target if explicit_target is not None else (proj.get("last_chat_target") or DEFAULT_CHAT_TARGET)
         target, clean_text = parse_chat_target(text, explicit_target=fallback)
-        if target in ("claude", "gemini", "gpt", "all") and target != proj.get("last_chat_target"):
+        return target, clean_text
+
+    def remember_target(proj, target):
+        if target in VALID_AGENTS and target != proj.get("last_chat_target"):
             store.update_project(proj["id"], last_chat_target=target)
             proj["last_chat_target"] = target
-        return target, clean_text
 
     def selected_web_answer(pid: int, body: ChatInput) -> str:
         if body.web_answer_id is None:
@@ -2119,7 +2087,7 @@ def create_app(
     @app.post("/api/projects/{project_id}/chat/stream")
     def post_chat_stream(project_id: int, body: ChatInput):
         proj = require_project(project_id)
-        target, clean_text = _resolve_and_remember_chat_target(proj, body.text, body.target)
+        target, clean_text = _resolve_chat_target(proj, body.text, body.target)
         proj.update(_stronger_from=body.stronger_from, _answer_id=body.web_answer_id)
         excerpt = selected_web_answer(project_id, body)
         if excerpt and not has_file_reference(clean_text):
@@ -2239,7 +2207,7 @@ def create_app(
 
             def _make_delta_cb(ag_name: str) -> Callable[[str], None]:
                 def _cb(chunk: str) -> None:
-                    if chunk and not cancel_ev.is_set():
+                    if chunk and not job.events[ag_name].is_set():
                         emit({"type": "agent_delta", "agent": ag_name, "delta": chunk})
                 return _cb
 
@@ -2268,7 +2236,7 @@ def create_app(
                         hint_text=clean_text,
                         use_tools=use_tools, web=web, excerpt=excerpt, research=research,
                         on_delta=_make_delta_cb(ag),
-                        cancel_event=cancel_ev,
+                        cancel_event=cancel_ev, max_msg_id=user_msg["id"],
                     )
                 except Exception as exc:
                     msg = store.add_message(project_id, "system", f"{ag.upper()} did not answer (chat): {exc}", kind="error")
@@ -2279,14 +2247,13 @@ def create_app(
                 cutoff_id = user_msg["id"]
                 with ThreadPoolExecutor(max_workers=len(targets)) as pool:
                     fut_map = {
-                        pool.submit(
-                            execute_chat_turn,
+                        submit(pool,
+                            chat_member,
                             proj,
                             ag,
                             clean_text,
                             use_tools=use_tools, web=web, excerpt=excerpt, research=research,
                             on_delta=_make_delta_cb(ag),
-                            cancel_event=cancel_ev,
                             max_msg_id=cutoff_id,
                         ): ag
                         for ag in targets
@@ -2306,7 +2273,6 @@ def create_app(
                         replies.append(res)
                         if ag in remaining:
                             remaining.remove(ag)
-                            update_project_round(project_id, list(remaining))
                         _emit_turn_result(ag, res)
                         if (web and target == "all" and len(replies) == 2 and remaining
                                 and proj.get("auto_summary", 1) and any(r["ok"] for r in replies)):
@@ -2376,17 +2342,20 @@ def create_app(
             }
 
         def worker() -> None:
+            current_job.set(job)
             try:
                 emit(finish_round(project_id, work))
             finally:
                 ev_queue.put(None)
 
-        cancel_ev = acquire_project_round(project_id, "chat", targets or ["note"])
+        job = jobs.acquire(proj, "chat", targets, clean_text)
+        cancel_ev = job.cancel
         try:
+            remember_target(proj, target)
             user_msg = store.add_message(project_id, "zilla", body.text.strip(), kind="chat", model="web-files" if excerpt or (web and body.use_tools) else "")
             threading.Thread(target=worker, daemon=True).start()
         except BaseException:
-            release_project_round(project_id)
+            jobs.release()
             raise
 
         def event_stream():
@@ -2403,7 +2372,7 @@ def create_app(
     def post_chat(project_id: int, body: ChatInput):
         proj = require_project(project_id)
         proj.update(_stronger_from=body.stronger_from, _answer_id=body.web_answer_id)
-        target, clean_text = _resolve_and_remember_chat_target(proj, body.text, body.target)
+        target, clean_text = _resolve_chat_target(proj, body.text, body.target)
         excerpt = selected_web_answer(project_id, body)
         if excerpt and not has_file_reference(clean_text):
             return JSONResponse(
@@ -2420,9 +2389,11 @@ def create_app(
         web = body.web
         use_tools = body.use_tools and not web
         wait_list = list(VALID_AGENTS) if target == "all" else (["claude", "gemini"] if target == "both" else [target])
-        cancel_ev = acquire_project_round(project_id, "chat", wait_list)
+        job = jobs.acquire(proj, "chat", wait_list, clean_text)
+        cancel_ev = job.cancel
 
         def work() -> dict[str, Any]:
+            remember_target(proj, target)
             user_msg = store.add_message(project_id, "zilla", body.text.strip(), kind="chat", model="web-files" if excerpt else "")
             cutoff_id = user_msg["id"]
 
@@ -2432,8 +2403,8 @@ def create_app(
             if target == "both":
                 # Backwards-compatible v0.1 parallel turn for Claude + Gemini
                 with ThreadPoolExecutor(max_workers=2) as pool:
-                    f_c = pool.submit(execute_chat_turn, proj, "claude", clean_text, use_tools=use_tools, web=web, excerpt=excerpt, cancel_event=cancel_ev, max_msg_id=cutoff_id)
-                    f_g = pool.submit(execute_chat_turn, proj, "gemini", clean_text, use_tools=use_tools, web=web, excerpt=excerpt, cancel_event=cancel_ev, max_msg_id=cutoff_id)
+                    f_c = submit(pool, chat_member, proj, "claude", clean_text, use_tools=use_tools, web=web, excerpt=excerpt, max_msg_id=cutoff_id)
+                    f_g = submit(pool, chat_member, proj, "gemini", clean_text, use_tools=use_tools, web=web, excerpt=excerpt, max_msg_id=cutoff_id)
                     r_c, r_g = f_c.result(), f_g.result()
                 return {"ok": r_c["ok"] and r_g["ok"], "target": "both"}
 
@@ -2442,7 +2413,7 @@ def create_app(
                 replies: list[dict[str, Any]] = []
                 with ThreadPoolExecutor(max_workers=3) as pool:
                     futs = [
-                        (ag, pool.submit(execute_chat_turn, proj, ag, clean_text, use_tools=use_tools, web=web, excerpt=excerpt, cancel_event=cancel_ev, max_msg_id=cutoff_id))
+                        (ag, submit(pool, chat_member, proj, ag, clean_text, use_tools=use_tools, web=web, excerpt=excerpt, max_msg_id=cutoff_id))
                         for ag in VALID_AGENTS
                     ]
                     for ag, fut in futs:
@@ -2491,7 +2462,7 @@ def create_app(
                     "speaker_ok": speaker_ok,
                 }
 
-            res = execute_chat_turn(proj, target, hint_text=clean_text, use_tools=use_tools, web=web, excerpt=excerpt, cancel_event=cancel_ev)
+            res = execute_chat_turn(proj, target, hint_text=clean_text, use_tools=use_tools, web=web, excerpt=excerpt, cancel_event=cancel_ev, max_msg_id=cutoff_id)
             return {"ok": res["ok"], "stopped": bool(res.get("stopped")), "target": target}
 
         return finish_round(project_id, work)

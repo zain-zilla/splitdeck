@@ -163,7 +163,7 @@ def test_project_lock_blocks_chat_plan_approve_fix_and_releases_on_error_and_res
         r = client.request(method, url, json=payload) if payload is not None else client.request(method, url)
         assert r.status_code == 409, f"{url} returned {r.status_code}"
         detail = r.json().get("detail", "").lower()
-        assert "running" in detail or "busy" in detail
+        assert "is still working on 'b1'." in detail
 
     # Project 2 is NOT locked while project 1 is busy
     r_p2 = client.post(f"/api/projects/{pid2}/chat", json={"text": "@note quick note"})

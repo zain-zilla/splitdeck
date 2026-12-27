@@ -90,3 +90,9 @@ The same seven tests failed as in the previous sandbox run.
 - Tests. Full pytest rerun in 370.96 seconds, 272 passed, 1 failed, 2 warnings. All 273 started. Browser rounds, Settings and smart browser passed. Dummy dotenv fixtures and metadata stayed in memory, external connections blocked. No live voice providers.
 - Next. Stop for Claude.
 - Open. Claude to rerun tests/test_code_room.py::test_code_room_browser_laptop. The 1,000-line edit took 295.8 ms against the unchanged 250 ms limit.
+
+## Batch 3B step 1 - Reserve workers per AI and link replies to their questions
+- Done. Added atomic AI and folder reservations, per-job cancellation and status, saved recipients and question IDs, and filtered prompts with fixed message cutoffs. Updated the old conflict wording assertion.
+- Next. Independent send controls.
+- Open. Concurrency scenarios and browser verification in step 5.
+- Tests. 85 passed initially, then 30 passed including all three initial failures after updating the expected 409 wording and correcting the in-memory fixture harness. Fake workers only.
