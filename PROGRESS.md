@@ -114,3 +114,9 @@ The same seven tests failed as in the previous sandbox run.
 - Next. Exercise parallel jobs and run all tests.
 - Open. No Code room application changes.
 - Tests. 51 passed, including the laptop browser test with 500 ms and 100 ms limits.
+
+## Batch 3B step 5 - Verify concurrent jobs, cancellation, restart and folder isolation
+- Done. Added fake-worker tests for three concurrent jobs, a blocked retry during shutdown, atomic group reservations, project-local Stop all, per-member Stop, independent histories, interleaved notes, rename, restart and two builders in one folder. Chrome checked a second browsing context, drafts, view changes, compact tabs, dots and queued host lines. Coach now waits for actual worker ownership and exit in its test.
+- Next. Stop here for Claude or Gemini review.
+- Open. One Starlette TestClient deprecation warning about httpx. No live providers tested. Split it, side view, OK box and Relay remain outside this batch.
+- Tests. First full run 280 passed and 2 failed. Both passed in isolation. After synchronizing Coach checks and creating the shared builder folder explicitly, the final full run passed all 282 in 341.78 s, 1 warning, no skips or startup failures. Timed runs used fake workers, local connections and in-memory dummy dotenv fixtures.
