@@ -158,7 +158,7 @@ def run_coach_call(
     cancel_event: Any,
 ) -> dict[str, Any]:
     """
-    Runs one short isolated Coach turn using the project's speaker AI at the lowest strength,
+    Runs one short isolated Coach turn using the project's speaker AI with project Auto sizing,
     with the same automatic fallback to Gemini when Claude's limit is out.
     Never saves a chat message and never touches agent cursors.
     """

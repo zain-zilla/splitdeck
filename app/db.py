@@ -30,6 +30,7 @@ def utc_now() -> str:
 def _message(row):
     """Separate the file request before display, summary, or speech, including saved turns."""
     msg = dict(row)
+    msg["auto_info"] = json.loads(msg.get("auto_info") or "null")
     if msg["kind"] in ("chat", "web") and msg["sender"] in VALID_AGENTS:
         marker = re.compile(r"(?m)^[ \t]*NEED FILE:[ \t]*([^\r\n]+)(?:\r?\n|$)")
         request = marker.search(msg["content"])
@@ -95,12 +96,12 @@ class Database:
                 "baseline_manifest_json",
                 "last_chat_target",
                 "auto_summary",
-                "model_prefs_json",
+                "strength_mode", "model_prefs_json",
             }
             if not required_cols.issubset(cols):
                 return True
             msg_cols = {row[1] for row in conn.execute("PRAGMA table_info(messages)").fetchall()}
-            if not {"first_word_ms", "total_ms", "strength", "used_auto"}.issubset(msg_cols):
+            if not {"first_word_ms", "total_ms", "strength", "used_auto", "auto_info"}.issubset(msg_cols):
                 return True
             turn_cols = {row[1] for row in conn.execute("PRAGMA table_info(turns)").fetchall()}
             if "strength" not in turn_cols:
@@ -257,6 +258,7 @@ class Database:
                 ("baseline_manifest_json", "TEXT NOT NULL DEFAULT ''"),
                 ("last_chat_target", f"TEXT NOT NULL DEFAULT '{DEFAULT_CHAT_TARGET}'"),
                 ("auto_summary", "INTEGER NOT NULL DEFAULT 1"),
+                ("strength_mode", "TEXT NOT NULL DEFAULT 'balanced'"),
                 ("model_prefs_json", "TEXT NOT NULL DEFAULT '{}'"),
             ]
             for col_name, col_def in legacy_additions:
@@ -269,6 +271,7 @@ class Database:
                 ("total_ms", "INTEGER"),
                 ("strength", "TEXT NOT NULL DEFAULT ''"),
                 ("used_auto", "INTEGER"),
+                ("auto_info", "TEXT"),
             ):
                 if col_name not in msg_cols:
                     conn.execute(f"ALTER TABLE messages ADD COLUMN {col_name} {col_def}")
@@ -396,7 +399,7 @@ class Database:
             "baseline_manifest_json",
             "last_chat_target",
             "auto_summary",
-            "model_prefs_json",
+            "strength_mode", "model_prefs_json",
         }
         cols = [k for k in fields if k in allowed]
         if not cols:
@@ -459,15 +462,16 @@ class Database:
         total_ms: int | None = None,
         strength: str = "",
         used_auto: bool | None = None,
+        auto_info: dict | None = None,
     ) -> dict[str, Any]:
         now = utc_now()
         with self.connect() as conn:
             cur = conn.execute(
                 """
-                INSERT INTO messages (project_id, sender, kind, model, strength, content, first_word_ms, total_ms, created_at, used_auto)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                INSERT INTO messages (project_id, sender, kind, model, strength, content, first_word_ms, total_ms, created_at, used_auto, auto_info)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
-                (project_id, sender, kind, model, strength or "", content, first_word_ms, total_ms, now, used_auto),
+                (project_id, sender, kind, model, strength or "", content, first_word_ms, total_ms, now, used_auto, json.dumps(auto_info)),
             )
             mid = int(cur.lastrowid)
             row = conn.execute("SELECT * FROM messages WHERE id = ?", (mid,)).fetchone()

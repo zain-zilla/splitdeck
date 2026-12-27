@@ -30,3 +30,63 @@ The same seven tests failed as in the previous sandbox run.
 - tests/test_c1.py::test_file_boundary_and_size hit Windows access denied.
 - tests/test_code_room.py::test_code_room_browser_laptop observed zero mock voice calls, expected one.
 - tests/test_usage_panel.py::test_windows_codex_cmd_refresh_reaps_only_its_tree reported six process IDs remaining.
+
+## Batch 3A step 1 - Explain voice fallback and clean up search and List
+- Done. Added playback notices, monthly warning, Voice shortcut, Alien Search colour, newest List position, keyword filtering and session-only Claude default style.
+- Tests. Three Node syntax checks and research_file_budget_and_fallback passed.
+- Next. Smart strength.
+- Open. Browser checks in step 4. Live voice and Claude excluded.
+
+## Batch 3A step 2 - Choose Auto strength from job, project and known usage
+- Done. Saved project mode, level and reason, wired catalog choices and one-step Stronger retries for Auto answers. Kept manual mappings and @opus.
+- Tests. 14 model and catalog tests passed after updating obsolete Auto expectations. Four JS syntax checks passed.
+- Next. Pre-send hints.
+- Open. Full rule matrix and layout checks in step 4.
+
+## Batch 3A step 3 - Show optional usage hints above Send
+- Done. Used known five-hour and weekly balances, explicit switch buttons, hourly suppression and Settings switch.
+- Tests. Both JavaScript syntax checks and two Settings tests passed.
+- Next. Rule matrix and browser checks.
+- Open. Browser interactions pending.
+
+## Batch 3A step 4 - Test strength rules, hints and playback across both themes
+- Done. Added rule, catalog, API and Chrome tests. Fixed small Punk text, direct Voice settings navigation, local-month warning and sensitive coach explanations. Browser verified Play in List, Comic, Focus and coach, 90% warning, settings, hint cooldown and Stronger through High.
+- Tests. 77 passed, 6 deselected and 2 warnings across smart strength, model, web, coach, usage and Settings suites. Fake responses only. Chrome measured new controls at 390, 829 and 1366 px in Punk and Alien. No tests failed to start.
+- Next. Claude or Gemini review. Stop here before 3B.
+- Open. No live provider verification or full suite. Excluded fixture tests involving dotenv files (test_use_with_my_files_requires_file_name_and_lists_12_newest_safe_files, test_host_defaults_to_coach12_my_voice_uses_env_id_and_cache_distinguishes_all_choices, test_only_api_key_needed_for_host_and_coach_and_fallbacks_work, test_settings_sections_and_one_truth_browser, test_settings_without_open_project_and_missing_voice_key) and unrelated test_windows_codex_cmd_refresh_reaps_only_its_tree. Manual model and effort flags preserved. Claude gets the session-only default style option.
+
+## Batch 3A step small round 1 - Narrow High to sensitive requests in chat and work
+- Done. Restricted risky terms, kept merge checks High and restored Low coach starts. Added all eight examples.
+- Tests. 48 matrix and coach cases passed.
+- Next. Point 2.
+- Open. None.
+
+## Batch 3A step small round 2 - Use a quiet outlined Stronger action
+- Done. Removed the filled style. Kept a 44 px target after Files and Read all, including List and Focus.
+- Tests. Node syntax passed. Browser checks in point 6.
+- Next. Point 3.
+- Open. None.
+
+## Batch 3A step small round 3 - Keep Auto visible and show the model on List answers
+- Done. Show the last Auto level separately in List and Settings. List answers include the reported model. Added precise picker and answer assertions.
+- Tests. Syntax passed. Browser rounds found the fixture already ran Plan. Updated both expectations to Medium, rerun in full suite.
+- Next. Point 4.
+- Open. Confirm browser rounds in point 6.
+
+## Batch 3A step small round 4 - Open phone Settings at the section list except for Change limit
+- Done. Added an explicit direct option for the Voice shortcut. Phone tests navigate the list.
+- Tests. Three Node syntax checks passed. Phone checks in full suite.
+- Next. Point 5.
+- Open. None.
+
+## Batch 3A step small round 5 - Pin Claude to Haiku or Sonnet when catalog entries are absent
+- Done. Low selects Haiku, Medium and High select Sonnet. Only pass High effort if supported.
+- Tests. All four targeted catalog and override tests passed.
+- Next. Point 6.
+- Open. None.
+
+## Batch 3A step small round 6 - Apply the supplied robot mouth patch and verify voice motion
+- Done. Applied robot-mouth.patch unchanged, blob 99fac33. Chrome verified Comic, List, Focus and reader in Punk and Alien with simulated paid audio levels and Windows speech boundaries, resting mouth and Calm. The full run also exposed a small Settings checkbox, now 44 px with 16 px text in point 4.
+- Tests. Full pytest rerun in 370.96 seconds, 272 passed, 1 failed, 2 warnings. All 273 started. Browser rounds, Settings and smart browser passed. Dummy dotenv fixtures and metadata stayed in memory, external connections blocked. No live voice providers.
+- Next. Stop for Claude.
+- Open. Claude to rerun tests/test_code_room.py::test_code_room_browser_laptop. The 1,000-line edit took 295.8 ms against the unchanged 250 ms limit.

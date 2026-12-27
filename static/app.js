@@ -187,6 +187,10 @@ function setViewMode(mode, { persist = true } = {}) {
   if (persist) writeStorage("splitdeck.view", viewMode);
   document.body.classList.toggle("view-comic", viewMode === "comic");
   document.body.classList.toggle("view-list", viewMode === "list");
+  if (viewMode === "list") requestAnimationFrame(() => {
+    const feed = el("feed");
+    feed.scrollTop = feed.scrollHeight;
+  });
   const btnC = el("btnViewComic");
   const btnL = el("btnViewList");
   if (btnC) {
@@ -484,6 +488,7 @@ function syncOrbStates() {
   });
 
   syncHostLine();
+  updateUsageHint();
   if (comicView) comicView.syncComposerTarget();
 }
 
@@ -667,8 +672,67 @@ function updateOrbRings(providers) {
   }
 }
 
+const routePrefix = /^\s*@(claude|gemini|gpt|all|both|note)(?:\s+|$)/i;
+
+function usageHintFor(text, target, providers, now) {
+  const route = text.match(routePrefix);
+  if (route) target = route[1].toLowerCase();
+  const question = text.replace(routePrefix, "").trim();
+  if (!question || !providers || target === "note") return null;
+  const limits = {};
+  for (const agent of ["gpt", "claude", "gemini"]) {
+    const windows = (providers[agent]?.windows || []).filter(w =>
+      ["5-hour", "weekly"].includes(w.label) && (!w.reset_epoch || w.reset_epoch * 1000 > now));
+    limits[agent] = tightestLimit({ windows });
+  }
+  const alternative = Object.keys(limits).filter(a => a !== target && limits[a]?.percent_left >= 25)
+    .sort((a, b) => limits[b].percent_left - limits[a].percent_left)[0];
+  if (target === "all" && Object.values(limits).some(Boolean)) {
+    if (alternative && question.length <= 160 && !webOn() && !el("chkUseTools").checked &&
+        !/\b(passwords?|safety|security|money|pay\w*|delet\w*|hard bug|merge|build|fix|plan)\b/i.test(question)) {
+      return { key: "small", text: "This looks like a small question. One AI is enough.", alternative };
+    }
+    return { key: "all", text: "All three: about 3x the usage." };
+  }
+  const low = limits[target];
+  if (!low || low.percent_left >= 25) return null;
+  const period = low.label === "weekly" ? "this week" : "in the 5-hour window";
+  return { key: target + low.label, alternative,
+    text: AGENT_META[target].name + " is low " + period + " (" + low.percent_left + "% left)." };
+}
+
+function updateUsageHint() {
+  const line = el("usageHint");
+  const input = el("chatInput");
+  const now = Date.now();
+  const hint = currentProjectId && !busy && readStorage("splitdeck.usageHints", "on") !== "off" &&
+    usageHintFor(input.value, currentChatTarget(), lastUsageData?.providers, now);
+  const key = hint && "splitdeck.hint." + hint.key;
+  if (!hint || (line.dataset.key !== key && now - Number(readStorage(key, "0")) < 3600000)) {
+    line.hidden = true;
+    delete line.dataset.key;
+    return;
+  }
+  if (line.dataset.key !== key) writeStorage(key, String(now));
+  line.dataset.key = key;
+  line.textContent = hint.text;
+  if (hint.alternative) {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.textContent = "Ask " + AGENT_META[hint.alternative].name + "?";
+    button.onclick = () => {
+      input.value = input.value.replace(routePrefix, "");
+      pickTarget(hint.alternative);
+      input.focus();
+    };
+    line.append(button);
+  }
+  line.hidden = false;
+}
+
 function renderUsagePanel(data) {
   lastUsageData = data;
+  updateUsageHint();
   const panel = el("usagePanel");
   const vials = el("energyVials");
   const providers = (data && data.providers) || {};
@@ -1123,7 +1187,41 @@ async function streamNdjsonMp3(res, media, audio, signal, onAlignment) {
   }
 }
 
-async function speakText(rawText, { manual = false, speaker = "host", style = null, targetEl = null, msgId = null } = {}) {
+function playbackNotice(anchor, reason, used, limit) {
+  const monthly = /monthly .*limit/i.test(reason);
+  const now = new Date();
+  const key = "splitdeck.voice.warning." + now.getFullYear() + "-" + now.getMonth();
+  if (!reason && !(limit > 0 && used >= limit * .9 && !readStorage(key, ""))) return;
+  if (!reason) writeStorage(key, "1");
+  const notice = document.createElement("div");
+  notice.id = "playNotice";
+  notice.popover = "auto";
+  notice.setAttribute("role", "status");
+  notice.textContent = !reason ? "90% of monthly voice limit reached" :
+    monthly ? "Free voice: monthly limit reached" :
+    /no ElevenLabs/i.test(reason) ? "Free voice: paid voice not set up" :
+    /credits|rate limit/i.test(reason) ? "Free voice: provider limit reached" :
+    /network|offline/i.test(reason) ? "Free voice: connection failed" :
+    "Free voice: paid voice unavailable";
+  if (monthly || !reason) {
+    const change = document.createElement("button");
+    change.textContent = "Change limit";
+    change.onclick = () => {
+      notice.remove();
+      window.SplitDeckSettings.init().open({ section: "voice", direct: true, triggerEl: anchor });
+    };
+    notice.append(change);
+  }
+  (document.querySelector("dialog:modal") || document.body).append(notice);
+  notice.showPopover();
+  const box = anchor?.getBoundingClientRect();
+  notice.style.left = Math.max(6, Math.min(box?.left || 8, innerWidth - notice.offsetWidth - 8)) + "px";
+  const below = (box?.bottom || 0) + 6;
+  notice.style.top = Math.max(6, below + notice.offsetHeight < innerHeight ?
+    below : (box?.top || innerHeight) - notice.offsetHeight - 6) + "px";
+}
+
+async function speakText(rawText, { manual = false, playButton = null, speaker = "host", style = null, targetEl = null, msgId = null } = {}) {
   const txt = String(rawText || "").trim();
   if (!txt) return;
   const isCoach = speaker === "coach";
@@ -1136,6 +1234,7 @@ async function speakText(rawText, { manual = false, speaker = "host", style = nu
   const wantTimestamps = Boolean((targetEl || resolvedMsgId) && (!readingController || readingController.isReadAlongEnabled()));
   // Never allow two voices at once!
   stopSpeaking();
+  el("playNotice")?.remove();
   const seq = voicePlaySeq;
   activeVoiceMsgId = resolvedMsgId;
   activeVoiceSpeaker = isCoach ? "coach" : "host";
@@ -1175,6 +1274,7 @@ async function speakText(rawText, { manual = false, speaker = "host", style = nu
       const used = res.headers.get("X-Voice-Chars-Used");
       const limit = res.headers.get("X-Voice-Monthly-Limit");
       if (used != null && limit != null) updateVoiceUsageDisplay(used, limit);
+      playbackNotice(playButton || resolveLiveTarget(), "", Number(used), Number(limit));
       if (spoken && el("voiceWhatRead")) el("voiceWhatRead").textContent = spokenClean;
       setVoiceModeBadge("ElevenLabs", true);
       setVoiceNote("");
@@ -1275,6 +1375,7 @@ async function speakText(rawText, { manual = false, speaker = "host", style = nu
       return;
     }
     if (data.reason) setVoiceNote(data.reason, { once: !manual });
+    playbackNotice(playButton || resolveLiveTarget(), data.reason || "Unavailable");
     await speakWithLocalBrowserVoice(data.spoken_text, seq, { rate: voiceSpeed, targetEl: resolveLiveTarget() });
   } catch (err) {
     if (err && err.name === "AbortError") return;
@@ -1392,21 +1493,27 @@ function formatModelPrefPill(agent, pref) {
   const m = pref.model || "auto";
   const s = pref.strength || "auto";
   let label = shortModelName(agent, m);
-  let strength = s;
-  if (m === "auto") {
+  const strength = s;
+  if (m === "auto" && s === "auto") {
     const last = currentState?.messages?.findLast(msg =>
       msg.sender === agent && msg.used_auto && !["error", "speaker_summary", "speaker_error"].includes(msg.kind) &&
       !/^fake/i.test(msg.model) && !msg.content?.includes("[FAKE GPT]"));
-    const defaults = {claude:"Haiku/Sonnet", gemini:"not reported", gpt:"low"};
-    const reported = last && formatReportedModelLabel(agent, last.model, last.strength);
-    if (reported) label += " · " + reported;
-    else if (s === "auto" || agent !== "gpt") label += " · " + defaults[agent];
-    if (s === "auto" && last?.strength && reported !== "not reported") strength = last.strength;
+    const level = last?.auto_info?.level;
+    return level ? "Auto · last: " + level[0].toUpperCase() + level.slice(1) : "Auto";
   }
   if (agent === "gemini") {
     label = label.replace(/\bGemini(?:-(?:\d+-)?|\s+)(\w)/i, (_, first) => first.toUpperCase());
   }
   return strength === "auto" ? label : `${label} · ${strength}`;
+}
+
+function setModelButtonText(btn, text) {
+  btn.textContent = text;
+  if (text.startsWith("Auto · last: ")) {
+    const last = document.createElement("small");
+    last.textContent = text.slice(4);
+    btn.replaceChildren("Auto", last);
+  }
 }
 
 function syncModelTriggers() {
@@ -1415,7 +1522,7 @@ function syncModelTriggers() {
     const text = formatModelPrefPill(ag, pref);
     const isCustom = pref.model !== "auto" || pref.strength !== "auto";
     document.querySelectorAll(`[data-model-picker="${ag}"]`).forEach((btn) => {
-      btn.textContent = text;
+      setModelButtonText(btn, text);
       btn.classList.toggle("custom", isCustom);
       btn.title = `${AGENT_META[ag].name}: ${text}`;
     });
@@ -1610,7 +1717,7 @@ async function selectProject(id) {
     return;
   }
   setBusy(false);
-  renderState();
+  renderState({ newest: true });
   if (view === selection && currentState && !currentState.active_round) {
     fetch(`/api/projects/${id}/warm`, { method: "POST" }).catch(() => {});
   }
@@ -1673,14 +1780,16 @@ function createMessageElement(m) {
     kindSpan.textContent = m.kind;
     badges.appendChild(kindSpan);
   }
-  if (isAiSender && !isFake) {
+  if (isAiSender && (m.auto_info || !isFake)) {
     const rawModel = String(m.model || "").trim();
     const rawStrength = String(m.strength || "").trim().toLowerCase();
     const modelLabel = formatReportedModelLabel(m.sender, rawModel, rawStrength);
     const metaText = rawStrength ? `${modelLabel} · ${rawStrength}` : modelLabel;
     const modelSpan = document.createElement("span");
     modelSpan.className = "msg-time msg-model-meta";
-    modelSpan.textContent = metaText;
+    modelSpan.textContent = m.auto_info
+      ? [!isFake && modelLabel !== "not reported" && modelLabel, m.auto_info.label].filter(Boolean).join(" · ")
+      : metaText;
     if (rawModel && !PLACEHOLDER_MODELS.has(rawModel.toLowerCase())) {
       modelSpan.title = rawStrength ? `${rawModel} (${rawStrength})` : rawModel;
     }
@@ -1728,7 +1837,7 @@ function createMessageElement(m) {
     playBtn.dataset.playMsg = String(m.id ?? "");
     playBtn.setAttribute("aria-label", `Read ${metaInfo.name} answer aloud`);
     playBtn.textContent = "▶ Play";
-    playBtn.onclick = () => speakText(shownText, { manual: true, targetEl: body });
+    playBtn.onclick = () => speakText(shownText, { manual: true, playButton: playBtn, targetEl: body });
     rightMeta.appendChild(playBtn);
 
     if (typeof m.id === "number" && !["error", "stopped", "thinking"].includes(m.kind || "")) {
@@ -1761,6 +1870,7 @@ function createMessageElement(m) {
 
   article.appendChild(head);
   article.appendChild(body);
+  addStronger(article, m);
 
   if (m.kind === "error") {
     const errMatch = String(m.content || "").match(/^(CLAUDE|GEMINI|GPT)\s+did not answer/i);
@@ -2224,7 +2334,7 @@ function renderState(opts = {}) {
   const feed = el("feed");
   const msgList = el("messagesList");
   const oldTop = feed.scrollTop;
-  const follow = nearBottom(feed);
+  const follow = opts.newest || nearBottom(feed);
   const { project, messages, missing_cards, approvals, stats, active_round } = currentState;
   hostFace.update(currentState);
 
@@ -2471,7 +2581,27 @@ el("btnComicMore").addEventListener("click", () => {
   el("toolsMaster").checked = webOn() || el("chkUseTools").checked;
 });
 
-async function sendLiveChat(txt, target, draft = txt, useTools = false, web = webOn()) {
+function addStronger(parent, message) {
+  const info = message?.auto_info;
+  if (!info?.question || info.level === "high") return;
+  const button = document.createElement("button");
+  button.type = "button";
+  button.className = "stronger";
+  button.textContent = "Stronger";
+  button.onclick = event => {
+    event.stopPropagation();
+    if (busy || currentState?.active_round) return;
+    const pref = getAgentModelPref(message.sender);
+    if (pref.model !== "auto" || pref.strength !== "auto") {
+      showRoundNotice("Switch this AI to Auto to use Stronger.");
+      return;
+    }
+    sendLiveChat(info.question, message.sender, "", info.use_tools, info.web, info);
+  };
+  (parent.querySelector(".web-sources") || parent).append(button);
+}
+
+async function sendLiveChat(txt, target, draft = txt, useTools = false, web = webOn(), retry = null) {
   const view = selection;
   const id = currentProjectId;
   let completed = false;
@@ -2480,8 +2610,8 @@ async function sendLiveChat(txt, target, draft = txt, useTools = false, web = we
   const feed = el("feed");
   const msgList = el("messagesList");
   stoppedAgentsNotice = [];
-  const web_answer_id = useTools && !web && target !== "note" ? selectedAnswerId : null;
-  if (web_answer_id) clearWebAnswer();
+  const web_answer_id = retry ? retry.web_answer_id : useTools && !web && target !== "note" ? selectedAnswerId : null;
+  if (!retry && web_answer_id) clearWebAnswer();
   const progress = el("webProgress");
   const started = performance.now();
   progress.hidden = !web || target === "note";
@@ -2495,7 +2625,7 @@ async function sendLiveChat(txt, target, draft = txt, useTools = false, web = we
     const res = await fetch(`/api/projects/${currentProjectId}/chat/stream`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ text: txt, target, use_tools: useTools, web, web_answer_id, trust_search: localStorage.getItem(trustKey(id)) === "true" }),
+      body: JSON.stringify({ text: txt, target, use_tools: useTools, web, web_answer_id, stronger_from: retry?.level, trust_search: localStorage.getItem(trustKey(id)) === "true" }),
     });
 
     if (res.status === 409) {
@@ -2809,11 +2939,11 @@ if (el("chkCoachAutoSpeak")) {
 }
 if (el("btnTestCoachBigBrother")) {
   el("btnTestCoachBigBrother").onclick = () =>
-    speakText(COACH_TEST_LINES.big_brother.text, { manual: true, speaker: "coach", style: "big_brother" });
+    speakText(COACH_TEST_LINES.big_brother.text, { manual: true, playButton: el("btnTestCoachBigBrother"), speaker: "coach", style: "big_brother" });
 }
 if (el("btnTestCoachDryCalm")) {
   el("btnTestCoachDryCalm").onclick = () =>
-    speakText(COACH_TEST_LINES.dry_calm.text, { manual: true, speaker: "coach", style: "dry_calm" });
+    speakText(COACH_TEST_LINES.dry_calm.text, { manual: true, playButton: el("btnTestCoachDryCalm"), speaker: "coach", style: "dry_calm" });
 }
 if (el("voiceVolume")) {
   el("voiceVolume").oninput = () => {
@@ -2945,6 +3075,9 @@ function hasFileRefInText(message) {
   return false;
 }
 
+el("chatInput").addEventListener("input", updateUsageHint);
+el("chkUseTools").addEventListener("change", updateUsageHint);
+el("btnWeb").addEventListener("click", () => queueMicrotask(updateUsageHint));
 el("chatForm").onsubmit = async (ev) => {
   ev.preventDefault();
   stopSpeaking();
@@ -2981,6 +3114,7 @@ el("chatForm").onsubmit = async (ev) => {
     return;
   }
   el("chatInput").value = "";
+  updateUsageHint();
   await sendLiveChat(txt, target, draft, useTools);
 };
 
@@ -3079,6 +3213,7 @@ if (window.SplitDeckComic && typeof window.SplitDeckComic.createComicController 
         syncQuestionsSlot();
       }
     },
+    addStronger,
     openModelPicker: (ag) => openModelPicker(ag),
     resetToAuto: (ag) => saveAgentModelPref(ag, "auto", "auto"),
     hasModelOverride: (ag) => {
@@ -3086,6 +3221,7 @@ if (window.SplitDeckComic && typeof window.SplitDeckComic.createComicController 
       return pref.model !== "auto" || pref.strength !== "auto";
     },
     getSeatTagMeta: (ag, panel) => {
+      if (panel?.autoInfo) return panel.autoInfo.label;
       if (panel && panel.model && !panel.isFake && !PLACEHOLDER_MODELS.has(String(panel.model).trim().toLowerCase())) {
         const lbl = formatReportedModelLabel(ag, panel.model, panel.strength || "");
         return panel.strength ? `${lbl} · ${panel.strength}` : lbl;
@@ -3130,6 +3266,7 @@ if (window.SplitDeckReadAlong && typeof window.SplitDeckReadAlong.createReadAlon
 }
 if (window.SplitDeckFocus && typeof window.SplitDeckFocus.createFocusController === "function") {
   focusController = window.SplitDeckFocus.createFocusController({
+    addStronger,
     getState: () => currentState,
     isVoiceSpeaking: () => voiceSpeaking,
     speakText: (text, opts) => speakText(text, opts),

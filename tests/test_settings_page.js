@@ -405,6 +405,13 @@ async function checkAccessibilityAndLayoutMatrix() {
   await cmd("Page.navigate", { url });
   await waitFor(() => Boolean(window.SplitDeckSettings?.getController()), "settings controller loaded");
 
+  if (testMode === "smart") {
+    await require("./smart_browser.js")({ evalFn, waitFor, setViewport, realClick });
+    testCompleted = true;
+    chrome.kill();
+    process.exit(0);
+  }
+
   if (testMode === "no_project") {
     await waitFor(() => document.getElementById("projectList")?.textContent.includes("No projects yet"), "empty project list loaded");
 

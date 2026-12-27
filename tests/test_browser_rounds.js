@@ -351,7 +351,7 @@ async function rounds() {
 
   // 11. Model & strength picker under orb: opens, shows warning, saves, updates orb label, Back to Auto works
   const claudePickerBtn = document.querySelector('[data-model-picker="claude"]');
-  check(Boolean(claudePickerBtn) && claudePickerBtn.textContent.startsWith("Auto · "), "Claude orb starts Auto");
+  check(Boolean(claudePickerBtn) && claudePickerBtn.textContent === "Auto · last: Medium", "Claude orb starts Auto");
   claudePickerBtn.click();
   await wait(50);
   check(el("modelPickerPanel").classList.contains("open"), "model picker opens");
@@ -375,28 +375,32 @@ async function rounds() {
   claudePickerBtn.click();
   await wait(40);
   await el("btnPickerResetAuto").onclick();
-  check(claudePickerBtn.textContent.startsWith("Auto · "), "Back to Auto restores Auto");
+  check(claudePickerBtn.textContent === "Auto · last: Medium", "Back to Auto restores Auto");
 
   const auto = {model:"auto", strength:"auto"};
   const savedMessages = currentState.messages;
   currentState.messages = [];
-  check(formatModelPrefPill("claude", auto) === "Auto · Haiku/Sonnet" &&
-        formatModelPrefPill("gemini", auto) === "Auto · not reported" &&
-        formatModelPrefPill("gpt", auto) === "Auto · low", "honest Auto defaults");
+  check(formatModelPrefPill("claude", auto) === "Auto" &&
+        formatModelPrefPill("gemini", auto) === "Auto" &&
+        formatModelPrefPill("gpt", auto) === "Auto", "honest Auto defaults");
   currentState.messages = [
-    {sender:"gpt", model:"gpt-6.3-astra", strength:"low", kind:"chat", used_auto:1},
-    {sender:"gpt", model:"FAKE GPT", kind:"chat", used_auto:1},
-    {sender:"claude", model:"claude-sonnet-5-6", kind:"chat", used_auto:1},
-    {sender:"claude", model:"haiku", kind:"speaker_summary", used_auto:1},
+    {sender:"gpt", model:"gpt-6.3-astra", strength:"low", kind:"chat", used_auto:1, auto_info:{level:"low"}},
+    {sender:"gpt", model:"FAKE GPT", kind:"chat", used_auto:1, auto_info:{level:"high"}},
+    {sender:"claude", model:"claude-sonnet-5-6", kind:"chat", used_auto:1, auto_info:{level:"medium"}},
+    {sender:"claude", model:"haiku", kind:"speaker_summary", used_auto:1, auto_info:{level:"low"}},
     {sender:"claude", model:"opus", strength:"high", used_auto:0},
     {sender:"gemini", model:"gemini-4-neon-high", strength:"high", used_auto:0}
   ];
-  check(formatModelPrefPill("gpt", auto) === "Auto · GPT-6.3 Astra · low", "project Auto report");
+  check(formatModelPrefPill("gpt", auto) === "Auto · last: Low", "project Auto report");
   check(formatReportedModelLabel("claude", "claude-sonnet-5-6") === "Sonnet 5.6" &&
-        formatModelPrefPill("claude", auto) === "Auto · Sonnet 5.6", "Claude version");
-  check(formatModelPrefPill("gemini", auto) === "Auto · not reported", "manual Neon excluded after reset");
-  currentState.messages.push({sender:"gemini", model:"neon", used_auto:1}, {sender:"gemini", model:"", used_auto:1});
-  check(formatModelPrefPill("gemini", auto) === "Auto · not reported", "newest unnamed Auto wins");
+        formatModelPrefPill("claude", auto) === "Auto · last: Medium", "Claude version");
+  check(formatModelPrefPill("gemini", auto) === "Auto", "manual Neon excluded after reset");
+  currentState.messages.push({sender:"gemini", model:"neon", used_auto:1, auto_info:{level:"high"}}, {sender:"gemini", model:"", used_auto:1});
+  check(formatModelPrefPill("gemini", auto) === "Auto", "newest unnamed Auto wins");
+  const answerLabel = createMessageElement({id: 9998, sender:"claude", kind:"chat", content:"Hello",
+    model:"claude-haiku-5-5", used_auto:1, auto_info:{level:"low", label:"Low, short question"}});
+  check(answerLabel.querySelector(".msg-model-meta").textContent === "Haiku 5.5 · Low, short question",
+        "List shows the actual model and Auto reason");
   currentState.messages = savedMessages;
   await sendLiveChat("sk_" + "x".repeat(32), "gpt");
   check(el("roundNotice").textContent === "Chat blocked: remove the secret before sending.", "plain blocked notice");
