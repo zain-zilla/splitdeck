@@ -399,9 +399,11 @@ async function realClick(selector, label) {
   // --- TEST 9: Read along switch in Reading panel turns highlight off & persists across reload ---
   await realClick("#btnComicMore", "Open More menu");
   await waitFor(() => document.getElementById("comicMorePanel").classList.contains("open"), "More menu open");
-  await realClick("#comicMoreReading", "Open Reading panel");
-  await waitFor(() => document.getElementById("readingPanel").classList.contains("open"), "Reading panel open");
-  await realClick("#chkReadAlong", "Toggle Read along OFF");
+  await realClick("#comicMoreSettings", "Open Settings");
+  await waitFor(() => document.body.classList.contains("settings-open"), "Settings open");
+  await realClick('[data-settings-section="read"]', "Open Reading");
+  await waitFor(() => document.getElementById("settingsReadingPreview")?.checkVisibility(), "Reading open");
+  await realClick('[data-mirror-for="chkReadAlong"]', "Toggle Read along OFF");
   const offChecked = await evalFn(() => document.getElementById("chkReadAlong").checked);
   assert.equal(offChecked, false, "Read along switch should be OFF");
 

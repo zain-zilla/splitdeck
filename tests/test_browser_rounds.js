@@ -765,7 +765,7 @@ async function checkViewportRules(width, height) {
     if (width <= 390) {
       el("btnComicMore").click();
       await new Promise(r => requestAnimationFrame(r));
-      for (const id of ["btnComicMore", "comicMoreEnergy", "comicMoreControl", "comicMoreCalm", "comicMoreReading"]) {
+      for (const id of ["btnComicMore", "comicMoreEnergy", "comicMoreControl", "comicMoreCalm", "comicMoreSettings"]) {
         const b = el(id);
         const r = b.getBoundingClientRect();
         if (r.height < 44 || !b.contains(document.elementFromPoint(r.x + r.width/2, r.y + r.height/2))) {

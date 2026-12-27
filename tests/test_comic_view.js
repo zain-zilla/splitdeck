@@ -1077,12 +1077,14 @@ async function main() {
   await evaluate(() => {
     el("btnViewList").click();
     el("btnComicMore").click();
-    const look = el("deckLook");
-    if (!look.checkVisibility() || look.value !== "alien") throw Error("Default look in More");
-    look.value = "punk";
-    look.dispatchEvent(new Event("change"));
+    el("comicMoreSettings").click();
+    document.querySelector('[data-settings-section="look"]').click();
+    const look = document.querySelector('[data-look-choice="alien"]');
+    if (!look.checkVisibility() || !look.classList.contains("on") || el("deckLook").value !== "alien")
+      throw Error("Default look in Settings");
+    document.querySelector('[data-look-choice="punk"]').click();
     if (!document.body.classList.contains("comic-theme-punk")) throw Error("List look");
-    el("btnCloseComicMore").click();
+    el("settingsClose").click();
     el("btnViewComic").click();
   });
   await command("Page.enable");
@@ -1132,20 +1134,21 @@ async function main() {
       el(close).click();
     }
     el("btnComicMore").click();
-    el("comicMoreReading").click();
-    const preview = el("readingExampleBox");
+    el("comicMoreSettings").click();
+    document.querySelector('[data-settings-section="read"]').click();
+    const preview = el("settingsReadingPreview");
     if (!visible(preview)) throw Error("Reading preview");
     for (const [paper, color] of [["cream","rgb(246, 241, 228)"],["white","rgb(255, 255, 255)"],["dark","rgb(21, 10, 32)"]]) {
-      document.querySelector('[data-read-paper="'+paper+'"]').click();
+      document.querySelector('[data-read-mirror-attr="read-paper"][data-read-mirror-val="'+paper+'"]').click();
       if (getComputedStyle(preview).backgroundColor !== color) throw Error("Reading " + paper);
     }
-    document.querySelector('[data-read-font="lexend"]').click();
-    document.querySelector('[data-read-size="xl"]').click();
+    document.querySelector('[data-read-mirror-attr="read-font"][data-read-mirror-val="lexend"]').click();
+    document.querySelector('[data-read-mirror-attr="read-size"][data-read-mirror-val="xl"]').click();
     const style = getComputedStyle(document.querySelector(".comic-say"));
     if (!style.fontFamily.includes("Lexend") || parseFloat(style.fontSize)<=18) throw Error("Reading font override");
-    document.querySelector('[data-read-font="atkinson"]').click();
-    document.querySelector('[data-read-size="md"]').click();
-    el("btnCloseReading").click();
+    document.querySelector('[data-read-mirror-attr="read-font"][data-read-mirror-val="atkinson"]').click();
+    document.querySelector('[data-read-mirror-attr="read-size"][data-read-mirror-val="md"]').click();
+    el("settingsClose").click();
   });
   await evaluate(async () => {
     if (getComputedStyle(el("btnViewComic")).boxShadow === "none" ||

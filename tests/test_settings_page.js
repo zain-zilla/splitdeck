@@ -776,8 +776,8 @@ async function checkAccessibilityAndLayoutMatrix() {
   await realClick('[data-settings-section="web"]', "Select Web and files");
   const webCheck = await evalFn(async () => {
     const tick = () => new Promise((r) => setTimeout(r, 30));
-    const hasToolsMasterWhenMissing = Boolean(document.querySelector('[data-mirror-for="toolsMaster"]'));
-    const hasTrustSearchWhenMissing = Boolean(document.querySelector('[data-mirror-for="trustSearch"]'));
+    const hasToolsMaster = Boolean(document.querySelector('[data-mirror-for="toolsMaster"]'));
+    const hasTrustSearch = Boolean(document.querySelector('[data-mirror-for="trustSearch"]'));
     const bodyText = document.getElementById("settingsSectionBody").textContent;
     const swFiles = document.querySelector('[data-mirror-for="comicMoreUseTools"]');
     const swWeb = document.querySelector('[data-mirror-for="comicMoreWeb"]');
@@ -788,34 +788,31 @@ async function checkAccessibilityAndLayoutMatrix() {
     swWeb.click();
     await tick();
     const webOn2 = document.getElementById("comicMoreWeb").checked;
+    const bothOn = document.getElementById("comicMoreUseTools").checked && swFiles.getAttribute("aria-checked") === "true";
+    swFiles.click();
+    await tick();
     const filesOff2 = !document.getElementById("comicMoreUseTools").checked;
     const uiFilesOff2 = swFiles.getAttribute("aria-checked");
     swWeb.click();
     await tick();
 
-    // Verify #trustSearch inverted behavior when present
-    const fakeTrust = document.createElement("input");
-    fakeTrust.type = "checkbox";
-    fakeTrust.id = "trustSearch";
-    fakeTrust.checked = true;
-    fakeTrust.hidden = true;
-    document.body.append(fakeTrust);
-    window.SplitDeckSettings.getController().selectSection("web");
+    // Verify the inverted switch against the live project control.
+    const trust = document.getElementById("trustSearch");
+    if (!trust.checked) trust.click();
     await tick();
     const swAsk = document.querySelector('[data-mirror-for="trustSearch"]');
     const askWhenTrustOn = swAsk ? swAsk.getAttribute("aria-checked") : null;
     if (swAsk) swAsk.click();
     await tick();
-    const trustAfterAskOn = fakeTrust.checked;
-    fakeTrust.remove();
+    const trustAfterAskOn = trust.checked;
     window.SplitDeckSettings.getController().selectSection("web");
     await tick();
 
     return {
-      hasToolsMasterWhenMissing,
-      hasTrustSearchWhenMissing,
+      hasToolsMaster,
+      hasTrustSearch,
       bodyText,
-      filesOn1,
+      bothOn, filesOn1,
       webOn2,
       filesOff2,
       uiFilesOff2,
@@ -823,9 +820,10 @@ async function checkAccessibilityAndLayoutMatrix() {
       trustAfterAskOn,
     };
   });
-  assert.equal(webCheck.hasToolsMasterWhenMissing, false);
-  assert.equal(webCheck.hasTrustSearchWhenMissing, false);
+  assert.equal(webCheck.hasToolsMaster, true);
+  assert.equal(webCheck.hasTrustSearch, true);
   assert.ok(webCheck.bodyText.includes("No AI ever gets your files and the web at the same time."));
+  assert.equal(webCheck.bothOn, true);
   assert.equal(webCheck.filesOn1, true);
   assert.equal(webCheck.webOn2, true);
   assert.equal(webCheck.filesOff2, true);

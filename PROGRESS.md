@@ -12,3 +12,4 @@
 
 ## Small round
 1. Hide the List header Settings button below 1000px
+2. Exercise Look and Reading through Settings and verify live switches
