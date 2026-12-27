@@ -2,9 +2,10 @@
 
 ## Done
 1. Restore the moving hood backlight
+2. Skip zero-size logos and recover after a failed frame
 
 ## Next
-Point 2
+Point 3
 
 ## Open problems
 None known. Verification pending.

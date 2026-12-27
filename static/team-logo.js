@@ -13,6 +13,7 @@ function teamLogo(cv,imgs){
  const e=[0,1,2].map(()=>({x:0,y:0,rot:0,w:1,lid:0,low:0,g:.4})),s={glow:.35,sp:.25,ang:0};
  let nextBlink=1.5,blinkAt=-9,last=0;
  return function draw(now,o){ /* o: look, mode, style, calm, busy[3], since */
+  if (!cv.clientWidth || !cv.clientHeight) return;
   const dt=Math.min(.05,now-last);last=now;const im=imgs[o.look];if(!im.complete||!im.naturalWidth)return;
   const d=Math.min(2,devicePixelRatio||1),W=cv.clientWidth,H=cv.clientHeight;if(cv.width!==Math.round(W*d)){cv.width=Math.round(W*d);cv.height=Math.round(H*d);sil=null}
   const lw=W*.62,k=lw/662,lh=858*k,small=W<170?1.25:1;
@@ -72,8 +73,12 @@ function teamLogo(cv,imgs){
       last = now;
       state.since = now-changed;
       if (state.mode === "done" && state.since >= 2) setMode(picked ? "pick" : "idle");
-      draw(now,state);
-      active.classList.add("eyes-ready");
+      try {
+        draw(now,state);
+        active.classList.add("eyes-ready");
+      } catch (error) {
+        console.warn("Logo frame skipped", error);
+      }
     }
     timer = setTimeout(paint,42);
   }
