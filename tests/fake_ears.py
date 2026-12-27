@@ -24,8 +24,8 @@ while line := sys.stdin.buffer.readline():
         os._exit(5)
     if sound == b"hang":
         time.sleep(60)
-    if sound == b"nothing":
-        say(status="nothing")
+    if sound in (b"nothing", b"silent"):
+        say(status=sound.decode())
     elif sound == b"env":
         say(status="ok", text=" ".join(k for k in os.environ if "KEY" in k.upper()), ms=1)
     elif sound == b"words":

@@ -73,7 +73,7 @@ async function liveChecks() {
 
   await until(() => typeof liveMode !== "undefined" && currentProjectId);
   const ctx = new AudioContext(), tone = ctx.createOscillator(), out = ctx.createMediaStreamDestination();
-  tone.connect(out); tone.start();
+  const loud = ctx.createGain(); tone.connect(loud); loud.connect(out); tone.start();
   let asked = 0, refuse = false;
   const tracks = [];
   navigator.mediaDevices.getUserMedia = async () => {
@@ -83,6 +83,7 @@ async function liveChecks() {
     tracks.push(...stream.getTracks());
     return stream;
   };
+  navigator.mediaDevices.enumerateDevices = async () => [["a", "Headphones"], ["b", "Laptop microphone"]].map(([deviceId, label]) => ({ kind: "audioinput", deviceId, label }));
   const spoken = [];
   let speaking = 0;
   speakText = async text => {            // a pretend voice, 600 ms long
@@ -122,6 +123,18 @@ async function liveChecks() {
   check(await count() === before + 2, "one question, one answer");
   check(!completionQueue.length, "no 'is done' line");
 
+  // I can see and change the microphone, and the bar moves with the sound
+  check(!el("liveDevice").hidden && el("liveDevice").options.length === 2, "list of microphones");
+  el("liveDevice").value = "b"; el("liveDevice").dispatchEvent(new Event("change"));
+  check(!st().mic && readStorage("splitdeck.live.device", "") === "b", "changing turns the old microphone off");
+  key("keydown", "Space"); await until(() => st().phase === "recording"); await wait(250);
+  check(parseInt(el("liveLevel").firstChild.style.width) > 20, "level bar " + el("liveLevel").firstChild.style.width);
+  loud.gain.value = 0; key("keydown", "Escape"); key("keyup", "Space");
+  key("keydown", "Space"); await until(() => st().phase === "recording");
+  check(await until(() => el("liveLine").textContent.includes("gives no sound"), 3000), "says at once that it is silent");
+  key("keydown", "Escape"); key("keyup", "Space");
+  loud.gain.value = 1;
+
   // cut in while it talks: silence at once
   await say();
   await until(() => voiceSpeaking);
@@ -154,7 +167,7 @@ async function liveChecks() {
   key("keydown", "Space"); await until(() => st().phase === "recording"); await wait(400);
   window.dispatchEvent(new Event("blur"));
   key("keyup", "Space");
-  for (const [status, words] of [["nothing", "heard nothing"], ["full", "graphics card is full"], ["not_set_up", "not set up"], ["failed", "did not work"]]) {
+  for (const [status, words] of [["nothing", "no words"], ["silent", "Pick another one"], ["full", "graphics card is full"], ["not_set_up", "not set up"], ["failed", "did not work"]]) {
     heard = { status };
     await say();
     check(await until(() => el("liveLine").textContent.includes(words)) && st().phase === "idle", "problem: " + status);
@@ -178,14 +191,34 @@ async function liveChecks() {
 
   // the right key, and sizes in both looks
   heard = null;
-  writeStorage("splitdeck.live.key", "ctrl");
+  writeStorage("splitdeck.live.key", "ControlRight");
   key("keydown", "Space"); await wait(60);
   check(!st().pressed, "space is off now");
   key("keyup", "Space");
   key("keydown", "ControlRight"); await until(() => st().phase === "recording");
   check(st().phase === "recording", "right Ctrl");
   key("keydown", "Escape"); key("keyup", "ControlRight");
-  writeStorage("splitdeck.live.key", "space");
+
+  // a key pad: F13 taps, once to start and once to send
+  writeStorage("splitdeck.live.key", "F13"); writeStorage("splitdeck.live.tap", "on");
+  before = await count();
+  key("keydown", "F13"); key("keyup", "F13");
+  check(await until(() => st().phase === "recording"), "tap starts");
+  await wait(450);
+  check(st().phase === "recording", "still listening after the tap");
+  key("keydown", "F13"); key("keyup", "F13");
+  check(await until(() => st().phase === "speaking"), "second tap sends");
+  await until(() => st().phase === "idle");
+  writeStorage("splitdeck.live.key", "Space"); writeStorage("splitdeck.live.tap", "off");
+
+  // typing or Wispr Flow
+  el("liveType").focus(); el("liveType").value = "What is reverb?";
+  el("liveType").dispatchEvent(new KeyboardEvent("keydown", { code: "Space", key: " ", bubbles: true, cancelable: true }));
+  check(!st().pressed, "space in the text field is only a space");
+  el("liveForm").requestSubmit();
+  check(await until(() => st().phase === "speaking") && el("liveWords").textContent === "What is reverb?", "typed words are answered aloud");
+  await until(() => st().phase === "idle");
+  check(await count() === before + 4, "two questions, two answers");
   return failures;
 }
 
@@ -211,6 +244,9 @@ async function closing() {
   const box = el("settingsLiveWords");
   box.value = " Looper \n\nBoss RC-5"; box.dispatchEvent(new Event("change"));
   if (JSON.stringify(liveMode.words()) !== '["Looper","Boss RC-5"]') failures.push("my words " + JSON.stringify(liveMode.words()));
+  el("settingsLiveKey").click();
+  window.dispatchEvent(new KeyboardEvent("keydown", { code: "F14", key: "F14", bubbles: true, cancelable: true }));
+  if (readStorage("splitdeck.live.key", "") !== "F14" || el("settingsLiveKey").textContent !== "F14") failures.push("pick a key");
   const n = (await api("/api/projects/1")).messages.length;
   el("settingsLiveTest").click();
   liveMode.press();

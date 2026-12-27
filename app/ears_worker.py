@@ -54,8 +54,13 @@ def listen(model, data, words):
     start = time.perf_counter()
     sound = read_sound(data)
     # In silence the model makes up sentences like "Thank you." So look at the loudness first.
-    if len(sound) < 16000 * .3 or float(abs(sound).max()) < .01:
+    if len(sound) < 16000 * .3:
         return {"status": "nothing"}
+    peak = float(abs(sound).max())
+    if peak < .003:
+        return {"status": "silent"}
+    if peak < .3:
+        sound = sound * (.3 / peak)     # a quiet microphone
     parts, _ = model.transcribe(sound, language="en", beam_size=5, hotwords=words or None,
                                 condition_on_previous_text=False)
     text = " ".join(p.text.strip() for p in parts if not (p.no_speech_prob > .6 and p.avg_logprob < -.8)).strip()
