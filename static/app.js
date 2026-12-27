@@ -187,6 +187,10 @@ function setViewMode(mode, { persist = true } = {}) {
   if (persist) writeStorage("splitdeck.view", viewMode);
   document.body.classList.toggle("view-comic", viewMode === "comic");
   document.body.classList.toggle("view-list", viewMode === "list");
+  if (viewMode === "list") requestAnimationFrame(() => {
+    const feed = el("feed");
+    feed.scrollTop = feed.scrollHeight;
+  });
   const btnC = el("btnViewComic");
   const btnL = el("btnViewList");
   if (btnC) {
@@ -1123,7 +1127,39 @@ async function streamNdjsonMp3(res, media, audio, signal, onAlignment) {
   }
 }
 
-async function speakText(rawText, { manual = false, speaker = "host", style = null, targetEl = null, msgId = null } = {}) {
+function playbackNotice(anchor, reason, used, limit) {
+  const monthly = /monthly .*limit/i.test(reason);
+  const key = "splitdeck.voice.warning." + new Date().toISOString().slice(0, 7);
+  if (!reason && !(limit > 0 && used >= limit * .9 && !readStorage(key, ""))) return;
+  if (!reason) writeStorage(key, "1");
+  const notice = document.createElement("div");
+  notice.id = "playNotice";
+  notice.popover = "auto";
+  notice.setAttribute("role", "status");
+  notice.textContent = !reason ? "90% of monthly voice limit reached" :
+    monthly ? "Free voice: monthly limit reached" :
+    /no ElevenLabs/i.test(reason) ? "Free voice: paid voice not set up" :
+    /credits|rate limit/i.test(reason) ? "Free voice: provider limit reached" :
+    "Free voice: paid voice unavailable";
+  if (monthly || !reason) {
+    const change = document.createElement("button");
+    change.textContent = "Change limit";
+    change.onclick = () => {
+      notice.remove();
+      window.SplitDeckSettings.init().open({ section: "voice", triggerEl: anchor });
+    };
+    notice.append(change);
+  }
+  (document.querySelector("dialog:modal") || document.body).append(notice);
+  notice.showPopover();
+  const box = anchor?.getBoundingClientRect();
+  notice.style.left = Math.max(6, Math.min(box?.left || 8, innerWidth - notice.offsetWidth - 8)) + "px";
+  const below = (box?.bottom || 0) + 6;
+  notice.style.top = Math.max(6, below + notice.offsetHeight < innerHeight ?
+    below : (box?.top || innerHeight) - notice.offsetHeight - 6) + "px";
+}
+
+async function speakText(rawText, { manual = false, playButton = null, speaker = "host", style = null, targetEl = null, msgId = null } = {}) {
   const txt = String(rawText || "").trim();
   if (!txt) return;
   const isCoach = speaker === "coach";
@@ -1136,6 +1172,7 @@ async function speakText(rawText, { manual = false, speaker = "host", style = nu
   const wantTimestamps = Boolean((targetEl || resolvedMsgId) && (!readingController || readingController.isReadAlongEnabled()));
   // Never allow two voices at once!
   stopSpeaking();
+  el("playNotice")?.remove();
   const seq = voicePlaySeq;
   activeVoiceMsgId = resolvedMsgId;
   activeVoiceSpeaker = isCoach ? "coach" : "host";
@@ -1175,6 +1212,7 @@ async function speakText(rawText, { manual = false, speaker = "host", style = nu
       const used = res.headers.get("X-Voice-Chars-Used");
       const limit = res.headers.get("X-Voice-Monthly-Limit");
       if (used != null && limit != null) updateVoiceUsageDisplay(used, limit);
+      playbackNotice(playButton || resolveLiveTarget(), "", Number(used), Number(limit));
       if (spoken && el("voiceWhatRead")) el("voiceWhatRead").textContent = spokenClean;
       setVoiceModeBadge("ElevenLabs", true);
       setVoiceNote("");
@@ -1275,6 +1313,7 @@ async function speakText(rawText, { manual = false, speaker = "host", style = nu
       return;
     }
     if (data.reason) setVoiceNote(data.reason, { once: !manual });
+    playbackNotice(playButton || resolveLiveTarget(), data.reason || "Unavailable");
     await speakWithLocalBrowserVoice(data.spoken_text, seq, { rate: voiceSpeed, targetEl: resolveLiveTarget() });
   } catch (err) {
     if (err && err.name === "AbortError") return;
@@ -1610,7 +1649,7 @@ async function selectProject(id) {
     return;
   }
   setBusy(false);
-  renderState();
+  renderState({ newest: true });
   if (view === selection && currentState && !currentState.active_round) {
     fetch(`/api/projects/${id}/warm`, { method: "POST" }).catch(() => {});
   }
@@ -1728,7 +1767,7 @@ function createMessageElement(m) {
     playBtn.dataset.playMsg = String(m.id ?? "");
     playBtn.setAttribute("aria-label", `Read ${metaInfo.name} answer aloud`);
     playBtn.textContent = "▶ Play";
-    playBtn.onclick = () => speakText(shownText, { manual: true, targetEl: body });
+    playBtn.onclick = () => speakText(shownText, { manual: true, playButton: playBtn, targetEl: body });
     rightMeta.appendChild(playBtn);
 
     if (typeof m.id === "number" && !["error", "stopped", "thinking"].includes(m.kind || "")) {
@@ -2224,7 +2263,7 @@ function renderState(opts = {}) {
   const feed = el("feed");
   const msgList = el("messagesList");
   const oldTop = feed.scrollTop;
-  const follow = nearBottom(feed);
+  const follow = opts.newest || nearBottom(feed);
   const { project, messages, missing_cards, approvals, stats, active_round } = currentState;
   hostFace.update(currentState);
 

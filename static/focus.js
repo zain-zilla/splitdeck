@@ -466,7 +466,7 @@
           const cur = items[selectedIndex];
           if (!cur || !cur.fullText || cur.kind === "welcome") return;
           if (ctx.speakText) {
-            ctx.speakText(cur.fullText, { manual: true, targetEl: $("focusBody") });
+            ctx.speakText(cur.fullText, { manual: true, playButton: btnPlay, targetEl: $("focusBody") });
           }
         };
       }

@@ -299,6 +299,7 @@ class ClaudeAdapter:
             "--output-format",
             "stream-json",
             "--verbose",
+            "--settings", '{"outputStyle":"default"}',
             "--permission-mode",
             perm,
             "--disable-slash-commands",

@@ -158,6 +158,7 @@ class ClaudeChatWorker:
             "--output-format",
             "stream-json",
             "--verbose",
+            "--settings", '{"outputStyle":"default"}',
             "--include-partial-messages",
             "--permission-mode",
             "plan",

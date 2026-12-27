@@ -30,3 +30,9 @@ The same seven tests failed as in the previous sandbox run.
 - tests/test_c1.py::test_file_boundary_and_size hit Windows access denied.
 - tests/test_code_room.py::test_code_room_browser_laptop observed zero mock voice calls, expected one.
 - tests/test_usage_panel.py::test_windows_codex_cmd_refresh_reaps_only_its_tree reported six process IDs remaining.
+
+## Batch 3A step 1 - Explain voice fallback and clean up search and List
+- Done. Added playback notices, monthly warning, Voice shortcut, Alien Search colour, newest List position, keyword filtering and session-only Claude default style.
+- Tests. Three Node syntax checks and research_file_budget_and_fallback passed.
+- Next. Smart strength.
+- Open. Browser checks in step 4. Live voice and Claude excluded.
