@@ -18,7 +18,7 @@ function teamLogo(cv,imgs){
   const lw=W*.62,k=lw/662,lh=858*k,small=W<170?1.25:1;
   if(!sil||silOf!==o.look){silOf=o.look;sil=[.035,.10].map(b=>{const c=document.createElement("canvas");c.width=cv.width;c.height=cv.height;const q=c.getContext("2d");q.scale(d,d);q.filter=`blur(${W*b*d}px)`;for(let i=0;i<2;i++)q.drawImage(im,(W-lw)/2,(H-lh)/2,lw,lh);return c});A.width=cv.width;A.height=cv.height}
   const work=o.mode==="work",T=o.calm?{glow:work?.8:o.mode==="pick"?.65:.4,sp:0}:{idle:{glow:.38,sp:.35},pick:{glow:.75,sp:.7},work:{glow:.95,sp:2.4},done:{glow:1.15,sp:.6}}[o.mode];
-  const q=o.calm?1:1-Math.exp(-dt*4);s.glow+=(T.glow-s.glow)*q;s.sp+=(T.sp-s.sp)*q;/* Stationary backlight. Only the eyes move. */
+  const q=o.calm?1:1-Math.exp(-dt*4);s.glow+=(T.glow-s.glow)*q;s.sp+=(T.sp-s.sp)*q;s.ang+=s.sp*dt;
   const hov=o.calm?0:Math.sin(now*1.1)*H*.008,sc=1+(o.calm?0:(work?.012*Math.sin(now*3.2):.007*Math.sin(now*1.3)));
   X.setTransform(d,0,0,d,0,0);X.clearRect(0,0,W,H);
   /* 1. the highlight: light runs around the edge, behind the logo */
