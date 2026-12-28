@@ -123,6 +123,46 @@ function showCard() {
 }
 
 const pause = ms => new Promise(resolve => setTimeout(resolve, ms));
+
+// The free voice of this computer. Only voices that work offline, and only after a click.
+let voice = null, speech = null;
+const offlineVoice = () => window.speechSynthesis?.getVoices().find(v => v.localService && /^en/i.test(v.lang));
+function say(name, text) {
+  if (!voice) return null;
+  speechSynthesis.cancel();
+  return new Promise(resolve => {
+    const words = text.replaceAll("−1", "minus one").replace("countdown.py", "countdown dot pie");
+    const mine = speech = new SpeechSynthesisUtterance(words);
+    const done = () => {
+      clearTimeout(limit);
+      if (speech === mine) { speech = null; hostFace.speak(""); }
+      resolve();
+    };
+    const limit = setTimeout(done, 4000 + words.length * 120);   // some browsers forget to say that it ended
+    mine.voice = voice;
+    mine.pitch = hostChoice === "hood" ? .8 : .55;
+    mine.onend = mine.onerror = done;
+    mine.onboundary = event => hostFace.boundary(event);
+    hostFace.speak(name.split(" ")[0].toLowerCase());
+    hostFace.say(words);
+    speechSynthesis.speak(mine);
+  });
+}
+function setVoice(next) {
+  voice = next;
+  byId("voice").textContent = voice ? "Voice on" : "Voice off";
+  byId("voice").setAttribute("aria-pressed", Boolean(voice));
+  if (!voice) window.speechSynthesis?.cancel();
+}
+byId("voice").onclick = async () => {
+  if (voice) return setVoice(null);
+  for (let i = 0; i < 20 && !offlineVoice(); i++) await pause(100);   // the list of voices can come late
+  if (!offlineVoice()) return hint("This browser has no offline voice. The demo works without it.");
+  hint("");
+  setVoice(offlineVoice());
+  const last = messages.at(-1);
+  if (!busy) say(last?.name || "Host", last?.text || "Hi. What are we working on?");
+};
 async function display(animate) {
   const {stage, branch} = state;
   const start = stage === "start";
@@ -152,11 +192,19 @@ async function display(animate) {
       if (stream) {
         showAnswers();
         hostFace.busy(true);
+        const spoken = say(name, text);
+        if (!spoken) {                               // without a voice he moves along with the words on the page
+          hostFace.speak(name.split(" ")[0].toLowerCase());
+          hostFace.say(text);
+        }
         for (const word of text.match(/\S+\s*/g)) {
           msg.text += word;
           msg.node.textContent = msg.text;
-          await pause(65);
+          if (!spoken) hostFace.boundary({charIndex: msg.text.length});
+          await pause(spoken ? 65 : 110);
         }
+        await spoken;
+        if (!spoken) hostFace.speak("");
         await pause(380);
       }
     }

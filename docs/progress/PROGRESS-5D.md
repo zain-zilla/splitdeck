@@ -56,3 +56,4 @@
 - Changed by Claude: another port when 8766 is taken, no worried host after "Start again", and everything fits in a 720p video.
 - "Calm mode moves" on Windows was the test, not the host: he may change his face once, for example when a mood ends. The test waits for that now and still finds real movement.
 - The progress notes moved to `docs/progress`.
+- After my first try: the host was tiny in a narrow window, now he takes the room that is left. The demo also has a Voice button. It is off at first and uses only the free offline voice of the computer.

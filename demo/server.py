@@ -65,7 +65,7 @@ def advance(action: str, request: Request):
 def asset(name: str):
     if name in ("demo.js", "demo.css"):
         return FileResponse(HERE / name)
-    if name in ("comic.css", "violet.css", "robots.js", "host-face.js", "favicon-32.png"):
+    if name in ("comic.css", "violet.css", "robots.js", "host-face.js", "read-along.js", "favicon-32.png"):
         return FileResponse(STATIC / name)
     raise HTTPException(404)
 

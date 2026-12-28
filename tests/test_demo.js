@@ -84,7 +84,10 @@ async function main() {
     if (index) await send("Emulation.setEmulatedMedia",{features:[{name:"prefers-reduced-motion",value:"reduce"}]});
     if (index<3) await click(".choices button:nth-child("+(index+1)+")");
     else await submit("Build a countdown timer");
-    if (!index) await wait("busy && byId('answers').textContent.includes('Claude')");
+    if (!index) {
+      await wait("busy && byId('answers').textContent.includes('Claude')");
+      await wait("document.querySelector('.living-face').dataset.face==='speak' && document.querySelector('.living-face').dataset.pose==='talk'"); // mouth and hands
+    }
     await stage("plan");
     assert.ok(await run("byId('card').innerText.includes('Job card')"));
     if (index>=3) assert.ok(await run("byId('question').textContent.includes('Build a countdown timer')"));
@@ -120,6 +123,27 @@ async function main() {
     await stage("start");
     assert.equal(await run("document.querySelector('.living-face').dataset.face"),"rest"); // no sad host on the first page
     if (!index) {
+      // The voice: off at first, only an offline voice, and the story waits until he has finished.
+      assert.equal(await run("byId('voice').textContent"),"Voice off");
+      await run(`window.said = []; window.voices = [{name:"Cloud",lang:"en-US",localService:false}];
+        window.SpeechSynthesisUtterance = class { constructor(text) { this.text = text; } };
+        Object.defineProperty(window,"speechSynthesis",{configurable:true,value:{getVoices:()=>voices,cancel(){},
+          speak(u) { said.push([u.voice.name,u.text,document.querySelector(".living-face").dataset.face]); setTimeout(()=>u.onend(),300); }}}); 0`);
+      await click("#voice");
+      await wait("byId('hint').textContent.includes('no offline voice')");
+      assert.equal(await run("said.length"),0);
+      await run("voices.push({name:'David',lang:'en-US',localService:true}); 0");
+      await click("#voice"); await wait("said.length===1");
+      assert.equal(await run("byId('voice').textContent"),"Voice on");
+      await click(".choices button"); await stage("plan");
+      assert.deepEqual(await run("said.map(s=>s[0]+' '+s[2])"),["David speak","David speak"]);
+      assert.ok(await run("said[1][1].startsWith('I’ll make a job card')"));
+      await click("#voice"); await click("[data-action=build]"); await stage("built");
+      assert.equal(await run("said.length"),2,"off is off");
+      await click("#reset"); await stage("start");
+      // Half a laptop screen: the host is big, and nothing is cut off at the side.
+      await size(665,968);
+      assert.ok(await run("document.querySelector('.comic-host-img').getBoundingClientRect().height > 280"));
       await size(1280,720);
       await click(".choices button"); await stage("plan");
       await click("[data-action=build]"); await stage("built");

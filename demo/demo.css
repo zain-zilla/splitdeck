@@ -119,9 +119,10 @@ small { display:block; text-align:center; margin-top:12px }
   .options button { padding:7px 9px; font-size:15px }
   .project { display:none }
   #desk, [data-view="list"]:has(#welcome[hidden]) #desk { display:flex; flex-direction:column; justify-content:center; padding:5px 0 12px; gap:16px }
-  #comicGrid { width:200px; padding-top:18px }
-  #comicGrid .comic-host-img { width:128px }
-  #desk:has(#welcome[hidden]) .comic-host-img { width:86px }
+  /* The host takes the room that is left: big on the first page, smaller next to an answer, never tiny. */
+  #comicGrid { width:min(100%,340px); padding-top:8px }
+  #comicGrid .comic-host-img { width:clamp(150px,(100dvh - 550px)*.84,300px) }
+  #desk:has(#welcome[hidden]) .comic-host-img { width:clamp(128px,(100dvh - 730px)*.84,230px) }
   #comicGrid #hostName, [data-view="comic"] :is(#welcome,article)::before { display:none }
   #welcome, article, #card { padding:16px }
   h1 { margin:12px 0; font-size:31px }
@@ -131,4 +132,15 @@ small { display:block; text-align:center; margin-top:12px }
   #chatInput { padding:6px; font-size:16px }
   #send { padding:10px }
   footer { margin-top:auto }
+}
+@media(max-width:539px) {
+  #comicGrid .comic-host-img { width:clamp(150px,(100dvh - 650px)*.84,260px) }
+  .mast button { white-space:nowrap; padding:7px 9px }
+  .sign { line-height:1.2 }
+}
+@media(min-width:540px) and (max-width:700px) {     /* half a laptop screen: the card stays flat, so the host can stay big */
+  #card { display:grid; padding:14px 18px }
+  #card button { margin-top:0 }
+  #card .player { display:grid }
+  nav { padding:8px 0 }
 }
