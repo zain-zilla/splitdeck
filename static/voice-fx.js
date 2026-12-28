@@ -79,3 +79,9 @@ const HOST_VOICE = { me: 40, pitch: -1, shadow: 16, trio: 1, metal: 5, mask: 25,
 // The more effect, the quieter it gets. This lifts it back to the plain voice level
 // (measured: 1.48 at me 65, 1.84 at me 40).
 const hostVoiceGain = (p) => Math.min(2, 1 + (0.84 * (100 - p.me)) / 60);
+
+// The robots have their own voices: speech through an old metal speaker. No echo.
+const ROBOT_VOICES = {
+  roadie: { me: 16, pitch: -4, shadow: 34, trio: 0, metal: 46, mask: 55, space: 0, gain: 1 },  // deep, inside a helmet
+  tape: { me: 0, pitch: 1, shadow: 0, trio: 9, metal: 14, mask: 100, space: 0, gain: .6 },      // higher, an old radio
+};

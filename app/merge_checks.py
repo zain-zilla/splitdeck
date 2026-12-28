@@ -12,7 +12,7 @@ from app import ok_window
 from app.merge_git import Stop, git, run
 from app.models_catalog import resolve_model_and_effort
 from app.protocol import contains_secret_material
-from okbox.ok_box import hide_code_values, hide_secrets
+from okbox.ok_box import hide_code_line, hide_secrets
 
 Agent = Literal["claude", "gpt", "gemini"]
 
@@ -159,13 +159,15 @@ def evidence(copy, state):
         *([asset_notice(omitted)] if omitted else []),
         "=== TESTS", f"{tests['passed']} passed, {tests['failures']} failed" if tests else "Not run yet.",
         "=== DIFF", diff, *parts, "=== END OF THE FILES"])
-    hidden = 0
+    hidden, left_open = 0, None
     lines = body.split("\n")
     for i, text in enumerate(lines):
+        if re.match(r"(?:=== |@@ |diff --git )", text):
+            left_open = None                    # another file or another place
         if re.search(r"-----BEGIN [^-]*PRIVATE KEY-----", text):
             raise Stop("Cannot safely show all changed lines. Remove the private key before review.")
         try:
-            masked = hide_code_values(text)
+            masked, left_open = hide_code_line(text, left_open)
         except ValueError as exc:
             raise Stop(str(exc)) from exc
         if masked != text:

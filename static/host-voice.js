@@ -27,13 +27,15 @@ function createHostVoice(volume) {
   toggle.checked = readStorage("splitdeck.hostVoice.myVoiceEnabled", "0") === "1";
 
   let ctx, fx, gain, source, audio, room, impulse;
+  let character = null; // a robot is speaking: his own sound, always on, whatever the switch for my voice says
+  const active = () => character || settings, wanted = () => Boolean(character || toggle.checked);
   let drainingUntil = 0;
   let effected = false;
   let rerouteTimer;
 
   function setVolume(value) {
     volume = value;
-    if (source) gain.gain.value = volume * (effected ? hostVoiceGain(settings) : 1);
+    if (source) gain.gain.value = volume * (effected ? character?.gain || hostVoiceGain(settings) : 1);
     else if (audio) audio.volume = volume;
   }
 
@@ -43,7 +45,7 @@ function createHostVoice(volume) {
       gain = ctx.createGain();
       gain.connect(ctx.destination);
     }
-    if (!fx && settings && typeof makeVoiceFx === "function") {
+    if (!fx && active() && typeof makeVoiceFx === "function") {
       // Keep a handle to the lab's room so Stop can discard the impulse history.
       const context = new Proxy(ctx, {
         get(target, key) {
@@ -52,7 +54,7 @@ function createHostVoice(volume) {
           return typeof value === "function" ? value.bind(target) : value;
         }
       });
-      fx = makeVoiceFx(context, settings);
+      fx = makeVoiceFx(context, active());
       impulse = room?.buffer;
     }
   }
@@ -69,7 +71,7 @@ function createHostVoice(volume) {
   function route() {
     clearTimeout(rerouteTimer);
     source.disconnect();
-    if (toggle.checked && fx && ctx.currentTime >= drainingUntil) {
+    if (wanted() && fx && ctx.currentTime >= drainingUntil) {
       if (room && !room.buffer) room.buffer = impulse;
       source.connect(fx.input);
       fx.output.connect(gain);
@@ -78,23 +80,25 @@ function createHostVoice(volume) {
       disconnectEffect();
       fx?.output.disconnect();
       source.connect(gain);
-      if (toggle.checked && fx) {
+      if (wanted() && fx) {
         rerouteTimer = setTimeout(route, 15 + 1000 * (drainingUntil - ctx.currentTime));
       }
     }
     setVolume(volume);
   }
 
-  async function start(element, signal) {
+  async function start(element, signal, robot = null) {
     audio = element;
+    character = robot;
     audio.volume = volume;
     try {
       prepare();
+      if (active()) fx?.set(active());
       if (ctx.state !== "running") {
         await Promise.race([ctx.resume(), new Promise(resolve => setTimeout(resolve, 200))]);
         if (ctx.state !== "running") return;
       }
-      if (toggle.checked && drainingUntil > ctx.currentTime) {
+      if (wanted() && drainingUntil > ctx.currentTime) {
         await new Promise(resolve => setTimeout(resolve, 15 + 1000 * (drainingUntil - ctx.currentTime)));
       }
       if (signal.aborted || audio !== element) return;
@@ -123,7 +127,7 @@ function createHostVoice(volume) {
 
   toggle.onchange = () => {
     writeStorage("splitdeck.hostVoice.myVoiceEnabled", toggle.checked ? "1" : "0");
-    if (source) route();
+    if (source && !character) route();
   };
   box.oninput = () => {
     const next = parseHostVoice(box.value);
@@ -133,9 +137,10 @@ function createHostVoice(volume) {
     if (!next) return;
     settings = next;
     writeStorage("splitdeck.hostVoice.settings", box.value.trim());
+    if (character) return;
     fx?.set(settings);
     setVolume(volume);
   };
 
-  return { start, stop, setVolume, get output() { return source ? gain : null; }, get tailMs() { return effected ? 2050 : 0; } };
+  return { start, stop, setVolume, get output() { return source ? gain : null; }, get tailMs() { return !effected ? 0 : character ? 180 : 2050; } };
 }

@@ -92,6 +92,7 @@ from app.voice import (
     fetch_elevenlabs_stream_with_timestamps,
     merge_alignments,
     read_dotenv_voice_config,
+    robot_speech,
 )
 
 APP_ROOT = Path(__file__).resolve().parent.parent
@@ -189,7 +190,7 @@ class VoiceSpeakInput(BaseModel):
     tone: Literal["professional", "friendly"] = "professional"
     speaker: Literal["host", "coach"] = "host"
     style: Literal["big_brother", "dry_calm"] | None = None
-    voice: Literal["coach12", "my_voice"] = "coach12"
+    voice: Literal["coach12", "my_voice", "robot"] = "coach12"
     with_timestamps: bool = False
     fast: bool = False      # live mode: the quick sister of the same voice model
 
@@ -1324,6 +1325,7 @@ def create_app(
             "my_voice_configured": cfg.my_voice_configured,
             "has_key": bool(cfg.api_key),
             "has_voice_id": bool(cfg.voice_id),
+            "has_robot_voice_id": bool(cfg.robot_voice_id),
             "model_id": cfg.model_id,
             "chars_used_month": store.get_voice_chars_month(month),
             "monthly_limit": store.get_voice_monthly_limit(DEFAULT_MONTHLY_CHAR_LIMIT),
@@ -1345,6 +1347,7 @@ def create_app(
         # Coach always uses Coach 12; host defaults to Coach 12 and optionally uses "My voice" (.env).
         effective_voice = "coach12" if is_coach else body.voice
         use_my_voice = (not is_coach) and (effective_voice == "my_voice")
+        is_robot = effective_voice == "robot"
 
         if is_coach:
             eff_style = body.style or COACH_DEFAULT_STYLE
@@ -1353,7 +1356,7 @@ def create_app(
             eff_style = body.tone
             cleaned, blocked, block_reason = clean_text_for_speech(body.text, tone=body.tone)
             display_text = cleaned
-            tts_text = cleaned
+            tts_text = robot_speech(cleaned) if is_robot else cleaned
 
         if blocked:
             return JSONResponse(
@@ -1393,7 +1396,7 @@ def create_app(
                 }
             )
 
-        target_voice_id = cfg.voice_id if use_my_voice else cfg.coach_voice_id
+        target_voice_id = cfg.voice_id if use_my_voice else (is_robot and cfg.robot_voice_id) or cfg.coach_voice_id
         target_stability = ELEVENLABS_STABILITY_ROBUST if use_my_voice else ELEVENLABS_STABILITY_COACH
         tag_prefix_len = (len(tts_text) - len(display_text)) if is_coach else extract_leading_tag_length(tts_text)
         cache_key = (body.speaker, effective_voice, target_voice_id, cfg.model_id, eff_style, display_text)

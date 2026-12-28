@@ -1,5 +1,7 @@
 param(
-    [switch]$NoRun
+    [switch]$NoRun,
+    [switch]$Quiet,     # started by the shortcut: no black window
+    [switch]$Shortcut   # only makes the shortcut
 )
 
 $ErrorActionPreference = "Stop"
@@ -120,7 +122,8 @@ function Show-UserError {
     Write-Host $Message -ForegroundColor Red
     try {
         Add-Type -AssemblyName PresentationFramework -ErrorAction SilentlyContinue
-        [System.Windows.MessageBox]::Show($Message, "SplitDeck", "OK", "Warning") | Out-Null
+        # DefaultDesktopOnly: in front of all other windows, or nobody sees it.
+        [System.Windows.MessageBox]::Show($Message, "SplitDeck", "OK", "Warning", "OK", "DefaultDesktopOnly") | Out-Null
     } catch {
         # Console fallback only
     }
@@ -207,8 +210,90 @@ function Open-SplitDeckWindow {
     Start-Process $BaseUrl
 }
 
+# Windows does not let a program in the background put a window in front. A short press on Alt allows it.
+function Show-SplitDeckWindow {
+    if (-not ("SplitDeckWindow" -as [type])) {
+        Add-Type -TypeDefinition @"
+using System;
+using System.Text;
+using System.Runtime.InteropServices;
+public static class SplitDeckWindow {
+    delegate bool Each(IntPtr window, IntPtr extra);
+    [DllImport("user32.dll")] static extern bool EnumWindows(Each each, IntPtr extra);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetWindowText(IntPtr window, StringBuilder text, int size);
+    [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr window);
+    [DllImport("user32.dll")] static extern bool IsIconic(IntPtr window);
+    [DllImport("user32.dll")] static extern bool ShowWindow(IntPtr window, int how);
+    [DllImport("user32.dll")] static extern bool SetForegroundWindow(IntPtr window);
+    [DllImport("user32.dll")] static extern void keybd_event(byte key, byte scan, uint flags, UIntPtr extra);
+    public static bool Show(string title) {
+        IntPtr found = IntPtr.Zero;
+        EnumWindows(delegate(IntPtr window, IntPtr extra) {
+            StringBuilder text = new StringBuilder(200);
+            GetWindowText(window, text, 200);
+            if (!IsWindowVisible(window) || text.ToString().IndexOf(title, StringComparison.Ordinal) < 0) return true;
+            found = window;
+            return false;
+        }, IntPtr.Zero);
+        if (found == IntPtr.Zero) return false;
+        if (IsIconic(found)) ShowWindow(found, 9);
+        keybd_event(18, 0, 0, UIntPtr.Zero);
+        keybd_event(18, 0, 2, UIntPtr.Zero);
+        SetForegroundWindow(found);
+        return true;
+    }
+}
+"@
+    }
+    # The dot in the title is written as a number, so this file stays plain ASCII.
+    return [SplitDeckWindow]::Show("SplitDeck " + [char]0x00B7 + " Claude + Gemini")
+}
+
+# One window only: show the one that is there, or open one and bring it to the front.
+function Show-SplitDeck {
+    try {
+        if (Show-SplitDeckWindow) { return }
+        Open-SplitDeckWindow
+        for ($i = 0; $i -lt 25; $i++) {
+            Start-Sleep -Milliseconds 300
+            if (Show-SplitDeckWindow) { return }
+        }
+    } catch {
+        Open-SplitDeckWindow
+    }
+}
+
+function New-SplitDeckShortcut {
+    param([string[]]$Folders = @([Environment]::GetFolderPath("Desktop"), [Environment]::GetFolderPath("Programs")))
+    $shell = New-Object -ComObject WScript.Shell
+    foreach ($folder in $Folders) {
+        $link = $shell.CreateShortcut((Join-Path $folder "SplitDeck.lnk"))
+        $link.TargetPath = "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe"
+        $link.Arguments = "-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File `"$(Join-Path $RootDir 'Start SplitDeck.ps1')`" -Quiet"
+        $link.WorkingDirectory = $RootDir
+        $link.IconLocation = (Join-Path $RootDir "static\splitdeck.ico")
+        $link.WindowStyle = 7
+        $link.Description = "Starts SplitDeck, or shows it when it is already open"
+        $link.Save()
+    }
+    Write-Host "Done. SplitDeck is on your desktop and in the Start menu." -ForegroundColor Green
+}
+
 if ($NoRun) {
     return
+}
+
+if ($Shortcut) {
+    New-SplitDeckShortcut
+    exit 0
+}
+
+# Two quick double-clicks must not start two servers.
+$startLock = New-Object System.Threading.Mutex($false, "Local\SplitDeckStart")
+try { $mine = $startLock.WaitOne(0) } catch [System.Threading.AbandonedMutexException] { $mine = $true }
+if (-not $mine) {
+    try { Show-SplitDeckWindow | Out-Null } catch { }
+    exit 0
 }
 
 if (-not (Test-Path $PythonExe)) {
@@ -238,14 +323,14 @@ if (Test-PortOpen -TargetPort $Port) {
     $action = Resolve-RunningSplitDeckAction -Health $health -ExpectedCodeVersion $ExpectedCodeVersion
     if ($action -eq "reuse") {
         Write-Host "SplitDeck (version $ExpectedCodeVersion) is already running on $BaseUrl. Opening app window..."
-        Open-SplitDeckWindow
+        Show-SplitDeck
         exit 0
     }
 
     if ($action -eq "ask_legacy") {
         if (-not (Confirm-StopLegacyServer)) {
             Write-Host "Keeping the existing SplitDeck server running. Opening app window..."
-            Open-SplitDeckWindow
+            Show-SplitDeck
             exit 0
         }
         $stopped = Stop-OnlySplitDeckServer -TargetPid 0 -TargetPort $Port
@@ -253,6 +338,10 @@ if (Test-PortOpen -TargetPort $Port) {
             Show-UserError "Could not cleanly stop the old SplitDeck server on port $Port. Please close it manually and retry."
             exit 1
         }
+    } elseif ($action -eq "wait_busy" -and $Quiet) {
+        # An AI is working on the old version. Show that window; the next start brings the new version.
+        Show-SplitDeck
+        exit 0
     } elseif ($action -eq "wait_busy") {
         Write-Host "An older SplitDeck server is running, and an AI round is currently in progress. Waiting for the round to finish..." -ForegroundColor Yellow
         while ($true) {
@@ -291,7 +380,7 @@ Write-Host "Starting SplitDeck server on $BaseUrl (GPT_MODE=$resolvedGpt)..."
 Start-Process -FilePath $PythonExe `
     -ArgumentList @("-m", "uvicorn", "app.main:app", "--host", "127.0.0.1", "--port", "$Port") `
     -WorkingDirectory $RootDir `
-    -WindowStyle Minimized
+    -WindowStyle $(if ($Quiet) { "Hidden" } else { "Minimized" })
 
 $ready = $false
 for ($i = 0; $i -lt 30; $i++) {
@@ -307,4 +396,4 @@ if (-not $ready) {
     exit 1
 }
 
-Open-SplitDeckWindow
+Show-SplitDeck

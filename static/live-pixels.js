@@ -1,5 +1,6 @@
 // The dots behind the host in live mode, like the dots of a printed comic. They show who is talking:
 // my voice flows in, thinking goes round, the answer goes out in the colour of the AI.
+// Every turn picks another pattern, so no two turns look the same. The direction always means the same.
 const livePixels = (() => {
   "use strict";
   const CELL = 11, FRAME = 40, BANDS = 6;
@@ -11,6 +12,36 @@ const livePixels = (() => {
   const quiet = () => calmPref || matchMedia("(prefers-reduced-motion: reduce)").matches;
   const rgb = hex => [1, 3, 5].map(i => parseInt(hex.slice(i, i + 2), 16));
   const far = () => document.body.classList.contains("comic-theme-punk") ? [146, 62, 255] : [58, 110, 235];
+  const { sin, abs, max, hypot, floor } = Math, half = v => .5 + .5 * v;
+  // Each pattern gives 0 to 1 for one dot. x and y: place around the host (1 = his height), r: distance, a: angle, t: seconds, d: 1 flows in, -1 flows out.
+  const FLOW = {
+    rings: (x, y, r, a, t, d) => half(sin(r * 25 + d * t * 6.5 + sin(a * 3) * .35)) ** 3,
+    spiral: (x, y, r, a, t, d) => half(sin(a * 3 + r * 15 + d * t * 6)) ** 3,
+    flower: (x, y, r, a, t, d) => half(sin((r + .09 * sin(a * 6 + t * .7)) * 23 + d * t * 6)) ** 3,
+    diamonds: (x, y, r, a, t, d) => half(sin((abs(x) + abs(y)) * 19 + d * t * 6.2)) ** 3,
+    rays: (x, y, r, a, t, d) => half(sin(a * 14 + sin(t * .8) * 2)) ** 2 * half(sin(r * 14 + d * t * 7)) ** 2,
+    stairs: (x, y, r, a, t, d) => half(sin(floor(max(abs(x), abs(y)) * 13) * .95 + d * t * 5.5)) ** 3,
+  };
+  const TURN = {
+    arms: (x, y, r, a, t) => half(sin(a * 2 + r * 8 - t * 3)) ** 4,
+    radar: (x, y, r, a, t) => (1 - ((((t * .38 - a / 6.2832) % 1) + 1) % 1)) ** 5,
+    moons: (x, y, r, a, t) => [.42, .6, .78].reduce((v, ring, i) => { const w = t * (1.7 - i * .5) + i * 2.1; return max(v, 1 - hypot(x - ring * Math.cos(w), y - ring * sin(w)) * 5.5); }, 0),
+    gears: (x, y, r, a, t) => half(sin(a * 8 + (floor(r * 6) % 2 ? 1 : -1) * t * 2.4)) ** 3,
+  };
+  const REST = {
+    breath: (x, y, r, a, t) => half(sin(r * 9 - t * .9 + sin(a * 2 + t * .3) * 1.4)) ** 2,
+    drift: (x, y, r, a, t) => half(sin(x * 7 + y * 4 - t * .8 + sin(y * 5 + t * .4))) ** 2,
+    clouds: (x, y, r, a, t) => half(sin(x * 5 + t * .5) * sin(y * 6 - t * .4) * 1.5 + sin((x + y) * 3 + t * .3) * .4) ** 2,
+  };
+  const KINDS = { idle: REST, in: FLOW, round: TURN, out: FLOW };
+  const pattern = { idle: "breath", in: "rings", round: "arms", out: "spiral" };
+  let was = "";
+  // Never the same one twice in a row, and the answer looks different from my own voice before it.
+  function another(kind) {
+    const names = Object.keys(KINDS[kind]).filter(n => n !== pattern[kind] && !(kind === "out" && n === pattern.in));
+    pattern[kind] = names[floor(Math.random() * names.length)];
+  }
+
   let read = null, timer = 0, cells = [], middle = null, size = "", drawn = "";
   let color = [160, 160, 160], loud = 0, mix = { idle: 1, in: 0, round: 0, out: 0 }, clock = 0, last = 0;
 
@@ -33,7 +64,7 @@ const livePixels = (() => {
       const fade = Math.max(0, 1 - Math.max(0, r - .22) / (dy > 0 ? .5 : .78));
       if (fade <= .02) continue;
       const dice = Math.abs(Math.sin(x * 12.71 + y * 31.17) * 43758.5453) % 1;
-      cells.push([x, y, r, Math.atan2(dy, dx), fade, dice, Math.min(BANDS - 1, Math.floor(r / .95 * BANDS))]);
+      cells.push([x, y, r, Math.atan2(dy, dx), fade, dice, Math.min(BANDS - 1, Math.floor(r / .95 * BANDS)), dx / reach, dy / reach]);
     }
   }
 
@@ -42,6 +73,7 @@ const livePixels = (() => {
     last = now;
     const { phase, level, ink } = read();
     const want = { recording: "in", hearing: "round", asking: "round", speaking: "out" }[phase] || "idle";
+    if (want !== was) { if (!still) another(want); was = want; }
     if (still && drawn === phase + ink + size) return;
     measure();
     if (!middle) return;
@@ -64,11 +96,14 @@ const livePixels = (() => {
     ctx.fillRect(0, 0, middle.width, middle.height);
 
     const paths = Array.from({ length: BANDS }, () => new Path2D());
-    for (const [x, y, r, angle, fade, dice, band] of cells) {
-      const breath = (.5 + .5 * Math.sin(r * 9 - t * .9 + Math.sin(angle * 2 + t * .3) * 1.4)) ** 2 * .34;
-      const wave = (.5 + .5 * Math.sin(r * 25 + (mix.in > mix.out ? 1 : -1) * t * 6.5 + Math.sin(angle * 3) * .35)) ** 3;
-      const spin = (.5 + .5 * Math.sin(angle * 2 + r * 8 - t * 3)) ** 4 * .6;
-      const v = fade * (mix.idle * breath + (mix.in + mix.out) * wave * (.2 + power * 1.1) + mix.round * spin) * (.86 + dice * .14);
+    const idle = REST[pattern.idle], into = FLOW[pattern.in], round = TURN[pattern.round], out = FLOW[pattern.out];
+    for (const [x, y, r, angle, fade, dice, band, px, py] of cells) {
+      let v = 0;
+      if (mix.idle > .01) v += mix.idle * .34 * idle(px, py, r, angle, t);
+      if (mix.in > .01) v += mix.in * (.2 + power * 1.1) * into(px, py, r, angle, t, 1);
+      if (mix.out > .01) v += mix.out * (.2 + power * 1.1) * out(px, py, r, angle, t, -1);
+      if (mix.round > .01) v += mix.round * .6 * round(px, py, r, angle, t);
+      v *= fade * (.86 + dice * .14);
       const radius = Math.min(CELL * .47, Math.sqrt(v) * CELL * .5);
       if (radius < .7) continue;
       paths[band].moveTo(x + radius, y);
@@ -87,7 +122,7 @@ const livePixels = (() => {
     if (!on()) return;
     parent.prepend(canvas);
     read = reader;
-    size = drawn = "";
+    size = drawn = was = "";
     loud = 0;
     last = performance.now();
     timer = setInterval(draw, FRAME);
@@ -96,5 +131,5 @@ const livePixels = (() => {
     clearInterval(timer);
     timer = 0;
   }
-  return { start, stop, on, running: () => Boolean(timer), mix: () => ({ ...mix }), loud: () => loud };
+  return { start, stop, on, running: () => Boolean(timer), mix: () => ({ ...mix }), loud: () => loud, pattern: () => ({ ...pattern }), KINDS };
 })();

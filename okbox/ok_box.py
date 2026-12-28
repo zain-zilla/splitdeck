@@ -17,9 +17,12 @@ VALUE = rf"""({QUOTED}|[^\s,;]+)"""
 FIELD = r"""(?i:\b[\w-]*(?:key|api[_-]?key[_-]?id|password|passphrase|[_-]pass|token|secret|pwd|passwd|authorization)["']?)"""
 ASSIGN = rf"""{FIELD}(?:\s*:\s*[\w.]+)?[ \t]*(?:=(?!=)|:)[ \t]*"""
 COMPARE = r"""(?i:\b[\w-]*(?:password|passwd|pwd|passphrase|secret|token|api_key))\s*[!=]==?\s*"""
-DEFAULT = rf"""(?:os\.)?getenv\(\s*["']{FIELD}\s*,\s*"""
+DEFAULT = rf"""(?:os\.)?(?:getenv|environ\.get)\(\s*["']{FIELD}\s*,\s*"""
 PREFIX = rf"(?:{ASSIGN}|{COMPARE}|{DEFAULT})"
-LITERAL = re.compile(rf"""({PREFIX})([rbufRBUF]*)({QUOTED}|["'])""")
+# In code also: config["password"] = , password: str | None = , password := and password +=
+ANNOTATION = r"""(?:\s*:\s*[\w.|\[\] ]+?)?"""
+CODE_FIELD = FIELD.replace("""["']?)""", r"""(?:\\?["'])?)""")   # also \"password\": in a text
+CODE_PREFIX = re.compile(rf"""(?:{DEFAULT}|{COMPARE}|{CODE_FIELD}\]?{ANNOTATION}[ \t]*(?:(?::|\+|\|\||\?\?)?=(?![=>])|:)[ \t]*)""")
 COMMAND = re.compile(rf"({PREFIX}(?:(?i:basic|bearer)[ \t]+)?)" + VALUE)
 ENV_VALUE = re.compile(
     rf"^([+ -]?\s*(?:export\s+)?(?:(?=[A-Z_][A-Z_0-9]*=){FIELD}=|(?i:api[_-]?key[_-]?id):\s*))"
@@ -45,32 +48,166 @@ def hide_common(text):
     return text
 
 
-def hide_code_values(text):
-    """Mask literal credentials without concealing executable expressions."""
-    problem = "Cannot separate a secret from code. Move the value out of the source before review."
+UNCLEAR = "Cannot separate a secret from code. Move the value out of the source before review."
+JOINING = "and or not if else in is return await yield assert case typeof new".split()
+SEVERAL = re.compile(rf"[+-]?\s*(?=[^=]*,)(?=[^=]*{FIELD}\s*[,=])[\w., ]+\s=(?![=>])")   # user, password = "a", "b"
+WRAPPER = re.compile(r"(?:str|bytes|join|\w*Secret\w*|(?:.*\.)?(?:\w*decode|fromhex))$")    # str("...") is still the value itself
+NUMBER_FORMAT = re.compile(r"[<>=^]?[+ -]?#?0?\d{0,3}[,_]?(?:\.\d{1,2})?[bcdeEfFgGnosxX%]?")
+OPENING = re.compile(r"""(?:(?<!\w)(\w+)|)(\"{3}|'{3}|"|')""")
+SPACE = re.compile(r"\s*")
+TOKEN = re.compile(r"[^\W\d][\w.]*|=>|[=!<>]=+|\S")
 
-    def literal(match):
-        prefix, modifier, value = match.groups()
-        quote = value[0]
-        if len(value) == 1 and text.count(quote, 0, match.start(3)) % 2:
-            return match.group()                # it closes a text such as "secret:", so there is no value here
-        if len(value) == 1 or text.startswith(quote, match.end()):
-            raise ValueError(problem)
-        if "f" not in modifier.lower():
-            return prefix + modifier + "[hidden]"
-        # An f-string is mostly code: hide the fixed words, show what is computed.
-        parts = re.split(r"(\{[^{}]*\})", value[1:-1])
-        if any("{" in p or "}" in p for p in parts[::2]) or any("'" in p or '"' in p for p in parts[1::2]):
-            raise ValueError(problem)
-        parts[::2] = ["[hidden]" if p else "" for p in parts[::2]]
-        return prefix + modifier + quote + "".join(parts) + quote
 
-    text = LITERAL.sub(literal, text)
+def find_texts(line):
+    """Every quoted text in one line of code: (start, first letter, end of the words, end, letters before the quote)."""
+    found, i = [], 0
+    while match := OPENING.search(line, i):
+        word, quote = match[1] or "", match[2]
+        i = match.end()
+        letters = word if re.fullmatch(r"(?i)[rbuft]{1,2}", word) else ""
+        if quote == "'" and word and not letters and word not in JOINING:
+            continue                                            # don't, the players' room
+        while i < len(line) and not line.startswith(quote, i):
+            i += 2 if line[i] == "\\" else 1
+        stop, i = min(i, len(line)), i + len(quote)
+        found.append((match.start(2) - len(letters), match.end(), stop, i if stop < len(line) else None, letters))
+    return found
+
+
+def show_computed(words, hole=r"\{"):
+    """f"abc{call()}" is mostly code: hide the fixed words, show what is computed."""
+    parts = re.split(rf"({hole}[^{{}}]*\}})", words)
+    if any("{" in p or "}" in p for p in parts[::2]) or any("'" in p or '"' in p for p in parts[1::2]):
+        raise ValueError(UNCLEAR)
+    parts[::2] = ["[hidden]" if p else "" for p in parts[::2]]
+    for n in range(1, len(parts), 2 if hole == r"\{" else len(parts)):
+        depth = 0
+        for i, letter in enumerate(parts[n]):                   # {day:words} prints the words after the colon
+            depth += (letter in "([") - (letter in ")]")
+            if letter == ":" and not depth and not NUMBER_FORMAT.fullmatch(parts[n][i + 1:-1]):
+                parts[n] = parts[n][:i + 1] + "[hidden]}"
+                break
+    return "".join(parts)
+
+
+def hide_code_line(line, before=None):
+    """Mask literal credentials without concealing executable expressions.
+
+    `before` is what the line above left open. A value can stand on the next line, in brackets.
+    Returns the line and what it leaves open itself.
+    """
+    texts = find_texts(line)
+    starts = {t[0]: t for t in texts}
+    broken = any(t[3] is None for t in texts)
+    hide, left_open = {}, None                                  # (from, to) -> shown instead
+    read = set()                                                # places that already belong to a value
+
+    def mask(text):
+        start, first, stop, end, letters = text
+        if end is None:
+            raise ValueError(UNCLEAR)
+        shown = show_computed(line[first:stop]) if "f" in letters.lower() or "t" in letters.lower() else None
+        hide[start, end] = letters + ("[hidden]" if shown is None else line[start + len(letters):first] + shown + line[stop:end])
+
+    def value(i, stack, whole, joined=False):
+        """Read the value that starts at i. Texts in a call or an index are code, the others are the value.
+
+        whole: up to the end of the statement (a or "b"). Otherwise only the first part of it.
+        joined: the line above ended with a text, so only a text directly here belongs to it.
+        """
+        last, compared = "", False
+        while True:
+            i = SPACE.match(line, i).end()
+            if whole and not any(stack):
+                read.add(i)
+            if i >= len(line):
+                if stack or not last or last in ("text", "\\", "+", "%", "or", "else", "?"):
+                    return stack, whole, last == "text" and not stack
+                return None
+            if i in starts:
+                if not compared and not any(stack):
+                    mask(starts[i])
+                elif starts[i][3] is None:
+                    raise ValueError(UNCLEAR)
+                i, last, compared, joined = starts[i][3], "text", False, False
+                continue
+            if joined or line[i] in "#;" or line[i] == "," and not stack:
+                return None
+            if line[i] == "`" and not compared and not any(stack):
+                stop = line.find("`", i + 1)
+                if stop < 0:
+                    return None                                 # known limit: a long JavaScript text over several lines
+                try:
+                    hide[i, stop + 1] = "`" + show_computed(line[i + 1:stop], r"\$\{") + "`"
+                except ValueError:
+                    return None                                 # known limit: a JavaScript text inside another one
+                i, last = stop + 1, "text"
+                continue
+            token = TOKEN.match(line, i).group()
+            if token in "([{":
+                call = last in (")", "]", "text") or bool(re.match(r"\w", last)) and last not in JOINING and not WRAPPER.match(last)
+                stack = stack + [call or any(stack)]
+                last = ""
+            elif token in ")]}":
+                if not stack:
+                    return None
+                stack, last = stack[:-1], ")"
+            elif token in ("lambda", "=>") or not whole and not stack and token not in ("+", "%") and not WRAPPER.match(token):
+                return None
+            else:
+                compared = token in ("in", "is", "<", ">") or token[0] in "=!<>" and len(token) > 1
+                last = token
+            i += len(token)
+
+    if before:
+        left_open = value(re.match(r"[+-]?", line).end(), *before)
+    for match in CODE_PREFIX.finditer(line):
+        at = match.end()
+        around = next((t for t in texts if t[1] <= at <= t[2]), None)
+        if not around:
+            if SPACE.match(line, at).end() not in read:
+                left_open = value(at, [], match.group().rstrip()[-1] in "=," and not re.search(r"[=!]==?\s*$", match.group()))
+        elif at == around[2]:                                   # the quote here closes a text such as "secret:"
+            if broken and around[3]:
+                raise ValueError(UNCLEAR)
+            after = around[3] and re.compile(r"\s*\+?\s*").match(line, around[3]).end()
+            if after in starts:                                 # "secret:" + "the value"
+                mask(starts[after])
+        elif quote := re.match(r"""\\?["']""", line[at:around[2]]):   # "login --password='...'"
+            inner = line[around[1]:around[2]]
+            inner = find_texts(re.sub(r"""\\(["'])""", r" \1", inner))
+            here = at + quote.end() - 1 - around[1]
+            if any(t[2] == here for t in inner):
+                continue                                        # it closes a text inside a text
+            stop = next((t[3] for t in inner if t[1] == here + 1 and t[3]), around[2] - around[1]) + around[1]
+            words = "[hidden]"
+            if "f" in around[4].lower():
+                try:
+                    words = show_computed(line[at:stop])
+                except ValueError:
+                    pass
+            hide[at, stop] = words
+    if several := SEVERAL.match(line):
+        value(several.end(), [False], True)
+    done, shown = 0, ""
+    for (start, end), words in sorted(hide.items()):
+        if start >= done:
+            shown, done = shown + line[done:start] + words, end
+    line = shown + line[done:]
     # An unfinished call could instead be a bare password containing '('.
-    if re.search(ASSIGN + r"[\w.]+\([^)\s]+$", text):
-        raise ValueError(problem)
-    text = ENV_VALUE.sub(r"\1[hidden]", text)
-    return hide_common(text)
+    if re.search(ASSIGN + r"[\w.]+\([^)\s]+$", line):
+        raise ValueError(UNCLEAR)
+    return hide_common(ENV_VALUE.sub(r"\1[hidden]", line)), left_open
+
+
+def hide_code_values(text):
+    lines, left_open = [], None
+    for line in text.split("\n"):
+        if re.match(r"(?:=== |@@ |diff --git )", line):
+            left_open = None
+        line, left_open = hide_code_line(line, left_open)
+        lines.append(line)
+    return "\n".join(lines)
 
 
 def hide_secrets(text):

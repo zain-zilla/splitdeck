@@ -616,3 +616,37 @@ def test_long_speech_keeps_late_warning():
     warning = "Get emergency help right away."
     spoken, blocked, _ = clean_text_for_speech("Background details. " * 60 + warning)
     assert not blocked and warning in spoken and len(spoken) <= 900
+
+
+def test_the_robots_have_their_own_voice(tmp_path: Path) -> None:
+    calls: list[dict[str, Any]] = []
+
+    def fake_opener(req, timeout=25.0):
+        calls.append({"url": req.full_url, "body": json.loads(req.data.decode("utf-8"))})
+        return FakeAudioResponse([b"MP3"])
+
+    env_file = tmp_path / ".env"
+    env_file.write_text("ELEVENLABS_API_KEY=sk_fake_coach_key_1234567890\n", encoding="utf-8")
+    client = TestClient(create_app(db=Database(tmp_path / "splitdeck.db"), env_path=env_file, voice_opener=fake_opener))
+    say = {"text": "The tests passed.", "voice": "robot"}
+
+    # Without an own voice ID: the coach voice, but he talks in his own way. The text on screen has no style tag.
+    answer = client.post("/api/voice/speak", json=say)
+    assert f"/{DEFAULT_COACH_VOICE_ID}/stream" in calls[0]["url"]
+    assert calls[0]["body"]["text"] == "[gravelly, playful, deadpan] The tests passed."
+    assert "gravelly" not in _decode_spoken_header(answer)
+    # The hood saying the same words is another recording.
+    client.post("/api/voice/speak", json={**say, "voice": "coach12"})
+    assert len(calls) == 2 and "gravelly" not in calls[1]["body"]["text"]
+    # A warning stays serious, and the coach can not be turned into a robot.
+    client.post("/api/voice/speak", json={**say, "text": "[serious] Not safe. Do not merge this."})
+    assert calls[2]["body"]["text"].startswith("[serious] ")
+    client.post("/api/voice/speak", json={**say, "speaker": "coach"})
+    assert "gravelly" not in calls[3]["body"]["text"]
+
+    # With an own voice ID in .env, only the robots use it.
+    with env_file.open("a", encoding="utf-8") as f:
+        f.write("ELEVENLABS_ROBOT_VOICE_ID=robot_voice_1\n")
+    client.post("/api/voice/speak", json=say)
+    client.post("/api/voice/speak", json={**say, "text": "Another line.", "voice": "coach12"})
+    assert "/robot_voice_1/stream" in calls[4]["url"] and f"/{DEFAULT_COACH_VOICE_ID}/stream" in calls[5]["url"]

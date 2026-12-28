@@ -169,3 +169,17 @@ def test_launcher_stop_only_verifies_splitdeck_uvicorn_process():
     assert "Stop-OnlySplitDeckServer" in ps1
     assert "app.main:app" in ps1
     assert "login" in ps1 and "status" in ps1
+
+
+def test_the_shortcut_and_the_window_in_front():
+    root = Path(__file__).resolve().parent.parent
+    raw = (root / "Start SplitDeck.ps1").read_bytes()
+    raw.decode("ascii")  # Windows PowerShell 5 reads other letters wrong
+    ps1 = raw.decode("ascii")
+    assert "[switch]$Shortcut" in ps1 and "[switch]$Quiet" in ps1
+    assert '"Desktop"' in ps1 and '"Programs"' in ps1 and "SplitDeck.lnk" in ps1
+    assert "SetForegroundWindow" in ps1 and "IsIconic" in ps1
+    assert (root / "static" / "splitdeck.ico").read_bytes()[:4] == b"\x00\x00\x01\x00"
+    # The title the launcher looks for is the title of the page.
+    title = (root / "static" / "index.html").read_text(encoding="utf-8").split("<title>")[1].split("</title>")[0]
+    assert "SplitDeck \u00b7 Claude + Gemini" in title and '"SplitDeck " + [char]0x00B7 + " Claude + Gemini"' in ps1

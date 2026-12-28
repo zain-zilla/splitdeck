@@ -936,6 +936,8 @@ function syncVoiceUI() {
     const dryChars = COACH_TEST_LINES.dry_calm.text.length + COACH_TEST_LINES.dry_calm.tagLen;
     btnDry.textContent = `Test Dry and calm (${dryChars} chars)`;
   }
+  const robotBox = el("robotVoice");
+  if (robotBox) robotBox.checked = robotVoiceOn;
   const hc = el("hostCharacter");
   if (hc) hc.disabled = voiceChoice !== "my_voice";
   const hcHint = el("hostCharacterHint");
@@ -1079,7 +1081,7 @@ function withoutVoiceTags(text) {
   return String(text || "").replace(/\[\s*[A-Za-z][^\[\]\r\n]*\]/g, " ").replace(/\s+/g, " ").trim();
 }
 
-async function speakWithLocalBrowserVoice(cleanedText, seq, { rate = 1.0, targetEl = null } = {}) {
+async function speakWithLocalBrowserVoice(cleanedText, seq, { rate = 1.0, pitch = 1, targetEl = null } = {}) {
   cleanedText = withoutVoiceTags(cleanedText);
   if (!cleanedText) return stopSpeaking();
   if (seq !== voicePlaySeq) return;
@@ -1124,10 +1126,12 @@ async function speakWithLocalBrowserVoice(cleanedText, seq, { rate = 1.0, target
     utt.voice = localVoice;
     utt.volume = voiceVolume;
     utt.rate = Math.max(0.5, Math.min(2.0, Number(rate) || 1.0));
+    utt.pitch = pitch;
     if (readAlongController && targetEl) {
       readAlongController.start({ container: targetEl, spoken: cleanedText });
       readAlongController.attachUtterance(utt, utt.rate);
     }
+    hostFace.say(cleanedText);
     utt.addEventListener?.("boundary",hostFace.boundary);
     utt.onstart = () => { setAnswerGlow(targetEl || document.body, seq); hostFace.boundary(); };
     utt.onend = () => {
@@ -1279,13 +1283,18 @@ function playbackNotice(anchor, reason, used, limit) {
     below : (box?.top || innerHeight) - notice.offsetHeight - 6) + "px";
 }
 
-async function speakText(rawText, { manual = false, playButton = null, speaker = "host", style = null, targetEl = null, msgId = null, fast = false } = {}) {
+// The hood speaks with the chosen voice. The robots have their own one, if it is switched on.
+let robotVoiceOn = readStorage("splitdeck.voice.robot", "1") === "1";
+const robotSpeaking = () => robotVoiceOn && ROBOT_VOICES[hostChoice] || null;
+
+async function speakText(rawText, { manual = false, playButton = null, speaker = "host", style = null, targetEl = null, msgId = null, fast = false, robot = robotSpeaking() } = {}) {
   const txt = String(rawText || "").trim();
   if (!txt) return;
   const isCoach = speaker === "coach";
-  // Coach always uses Coach 12. Host uses Coach 12 by default, or My voice if selected.
-  const effectiveVoice = isCoach ? "coach12" : voiceChoice;
-  const useHostFx = !isCoach && effectiveVoice === "my_voice";
+  // Coach always uses Coach 12. The hood uses Coach 12 by default, or My voice if selected. A robot uses his own voice.
+  if (isCoach) robot = null;
+  const effectiveVoice = isCoach ? "coach12" : robot ? "robot" : voiceChoice;
+  const useHostFx = effectiveVoice !== "coach12";
   const resolvedMsgId = msgId != null
     ? String(msgId)
     : (targetEl && targetEl.closest ? (targetEl.closest("[data-msg-id]")?.dataset.msgId || null) : null);
@@ -1370,7 +1379,7 @@ async function speakText(rawText, { manual = false, playButton = null, speaker =
       const audio = new Audio();
       activeVoiceAudio = audio;
       if (useHostFx) {
-        await hostVoice.start(audio, ctrl.signal);
+        await hostVoice.start(audio, ctrl.signal, robot);
         if (seq !== voicePlaySeq) return;
         applyVoicePlaybackRate(audio, { setDirectVolume: false });
       } else {
@@ -1378,6 +1387,7 @@ async function speakText(rawText, { manual = false, playButton = null, speaker =
         applyVoicePlaybackRate(audio, { setDirectVolume: true });
       }
       hostFace.meter(audio, useHostFx ? hostVoice.output : null);
+      hostFace.say(spokenClean);
       audio.addEventListener("loadedmetadata", () => {
         if (seq === voicePlaySeq && activeVoiceAudio === audio) {
           applyVoicePlaybackRate(audio, { setDirectVolume: !useHostFx });
@@ -1434,7 +1444,7 @@ async function speakText(rawText, { manual = false, playButton = null, speaker =
     }
     if (data.reason) setVoiceNote(data.reason, { once: !manual });
     playbackNotice(playButton || resolveLiveTarget(), data.reason || "Unavailable");
-    await speakWithLocalBrowserVoice(data.spoken_text, seq, { rate: voiceSpeed, targetEl: resolveLiveTarget() });
+    await speakWithLocalBrowserVoice(data.spoken_text, seq, { rate: voiceSpeed, pitch: robot ? .55 : 1, targetEl: resolveLiveTarget() });
   } catch (err) {
     if (err && err.name === "AbortError") return;
     if (seq === voicePlaySeq) {
@@ -3010,6 +3020,12 @@ if (el("chkVoiceEnabled")) {
 }
 el("voiceTone").value = readStorage("splitdeck.voice.tone", "professional") === "friendly" ? "friendly" : "professional";
 el("voiceTone").onchange = () => writeStorage("splitdeck.voice.tone", el("voiceTone").value);
+const ROBOT_TEST = "Check, check. One, two. I used to carry the amps. Now I carry the code.";
+el("robotVoice").onchange = () => {
+  robotVoiceOn = el("robotVoice").checked;
+  writeStorage("splitdeck.voice.robot", robotVoiceOn ? "1" : "0");
+};
+el("btnTestRobotVoice").onclick = event => speakText(ROBOT_TEST, { manual: true, playButton: event.currentTarget, robot: ROBOT_VOICES[hostChoice] || ROBOT_VOICES.roadie });
 if (el("voiceChoice")) {
   el("voiceChoice").value = voiceChoice;
   el("voiceChoice").onchange = () => {
@@ -3136,6 +3152,22 @@ if (window.visualViewport) {
   window.visualViewport.addEventListener("resize", syncLayoutMode);
 }
 document.addEventListener("visibilitychange", syncMediaMotion);
+
+// The shortcut shows this same window again. After an update it has to load the new files, but never while something runs or is being written.
+let pageVersion = null;
+async function checkForUpdate() {
+  let version;
+  try { version = (await (await fetch("/api/health", { cache: "no-store" })).json()).code_version; } catch { return; } // the server is starting
+  pageVersion ??= version;
+  if (!version || version === pageVersion) return;
+  const busy = hasRequests() || jobsNow().length || voiceSpeaking || liveMode.state().open || document.querySelector("dialog[open]")
+    || el("chatInput").value.trim() || [...drafts.values()].some(text => text.trim()) || shareFiles.list().length;
+  if (busy) showRoundNotice("SplitDeck has an update. Press F5 when you are ready.");
+  else reloadPage();
+}
+let reloadPage = () => location.reload();
+checkForUpdate();
+window.addEventListener("focus", checkForUpdate);
 if (reducedMotionQuery && typeof reducedMotionQuery.addEventListener === "function") {
   reducedMotionQuery.addEventListener("change", syncMediaMotion);
 }

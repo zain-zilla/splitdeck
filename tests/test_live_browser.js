@@ -86,6 +86,7 @@ async function liveChecks() {
   navigator.mediaDevices.enumerateDevices = async () => [["a", "Headphones"], ["b", "Laptop microphone"]].map(([deviceId, label]) => ({ kind: "audioinput", deviceId, label }));
   const spoken = [];
   let speaking = 0;
+  window.realSpeak = speakText;
   speakText = async text => {            // a pretend voice, 600 ms long
     stopSpeaking();
     const seq = voicePlaySeq;
@@ -342,6 +343,15 @@ async function pixelCheck() {
   check(out, "the answer goes out");
   liveMode.setOpen(false);
   check(!livePixels.running(), "stops when closed");
+  const seen = [livePixels.pattern()];
+  check(seen[0].in !== seen[0].out, "the answer moves in another way than my voice");
+  for (let i = 0; i < 2; i++) {
+    liveMode.setOpen(true); await wait(150);
+    await liveMode.press(); await wait(500); await liveMode.release();
+    for (let j = 0, out = false; j < 100 && !out; j++) { await wait(60); out = livePixels.mix().out > .5; }
+    liveMode.setOpen(false); seen.push(livePixels.pattern());
+  }
+  for (let i = 1; i < seen.length; i++) for (const kind of ["in", "out"]) check(seen[i][kind] !== seen[i - 1][kind], "another pattern each time: " + JSON.stringify(seen));
   calmPref = true;
   liveMode.setOpen(true); await wait(300);
   const b = shot(); await wait(400); check(b === shot() && lit() > 20, "calm mode stands still");
@@ -447,6 +457,65 @@ async function shareCheck() {
   return failures;
 }
 
+async function voiceCheck() {
+  const failures = [];
+  const check = (ok, name) => { if (!ok) failures.push("hands and voice: " + name); };
+  const wait = ms => new Promise(r => setTimeout(r, ms));
+  const real = window.fetch, host = hostChoice, pretend = speakText;
+  speakText = window.realSpeak;
+  const poses = text => hostFace.gestures(text).map(c => c.pose).join(" ");
+
+  check(poses("Hello Zilla. The tests passed.") === "wave thumb", "hello, passed: " + poses("Hello Zilla. The tests passed."));
+  check(!poses("The tests did not pass, so this is not ready.").includes("thumb"), "no thumb for bad news");
+  check(poses("Sorry, that was my mistake.") === "palm", "a mistake");
+  check(poses("The drums are too loud in the second song.") === "rock", "music");
+  const text = "Hello there, this first sentence is long enough. The tests passed.";
+  const thumb = hostFace.gestures(text).find(c => c.pose === "thumb"), word = text.indexOf("passed");
+  check(thumb.from <= word && word < thumb.to, "the thumb is up while he says the word");
+  check(hostFace.gestures(text).every((c, i, all) => !i || all[i - 1].to <= c.from), "one hand pose at a time");
+
+  // The dots: another pattern every time, and the answer does not copy my voice.
+  for (const [kind, set] of Object.entries(livePixels.KINDS)) check(Object.keys(set).length >= 3, kind + " has several patterns");
+
+  // The voices: hood = the chosen voice, robot = his own, coach = always the coach voice.
+  const asked = [];
+  window.fetch = (path, opts) => {
+    if (path !== "/api/voice/speak") return real(path, opts);
+    asked.push(JSON.parse(opts.body));
+    return Promise.resolve(new Response(JSON.stringify({ mode: "empty", reason: "" }), { headers: { "Content-Type": "application/json" } }));
+  };
+  const box = el("robotVoice"), was = robotVoiceOn;
+  const ask = async (who, on, extra = {}) => {
+    hostChoice = who; box.checked = on; box.onchange();
+    await speakText("Hello.", { manual: true, ...extra });
+    return asked.at(-1);
+  };
+  check((await ask("hood", true)).voice === voiceChoice, "the hood keeps the chosen voice");
+  for (const robot of ["roadie", "tape"]) check((await ask(robot, true)).voice === "robot", robot + " has his own voice");
+  check((await ask("roadie", false)).voice === voiceChoice, "it can be switched off");
+  const coach = await ask("roadie", true, { speaker: "coach" });
+  check(coach.speaker === "coach" && coach.voice !== "robot", "the coach stays the coach");
+  el("btnTestRobotVoice").click(); await wait(50);
+  check(asked.at(-1).voice === "robot" && asked.at(-1).text.length < 120, "the test button");
+  hostChoice = host; box.checked = was; box.onchange();
+
+  // After an update the same window loads the new files, but never while I write.
+  let loads = 0;
+  const reload = reloadPage;
+  reloadPage = () => { loads++; };
+  await checkForUpdate();
+  check(loads === 0, "same version, nothing happens");
+  window.fetch = (path, opts) => path === "/api/health" ? Promise.resolve(new Response('{"code_version":"newer"}')) : real(path, opts);
+  el("chatInput").value = "half a thought"; await checkForUpdate();
+  check(loads === 0 && el("roundNotice").textContent.includes("update"), "my draft is safe");
+  el("chatInput").value = ""; drafts.clear(); await checkForUpdate();
+  check(loads === 1, "loads the new files");
+  window.fetch = () => Promise.reject(new TypeError("off")); await checkForUpdate();
+  check(loads === 1, "server off, nothing happens");
+  window.fetch = real; reloadPage = reload; speakText = pretend; showRoundNotice("");
+  return failures;
+}
+
 async function main() {
   const { targetId } = await command("Target.createTarget", { url: "about:blank" });
   sessionId = (await command("Target.attachToTarget", { targetId, flatten: true })).sessionId;
@@ -468,6 +537,7 @@ async function main() {
   await size(390, 844);
   failures.push(...await evaluate(pixelCheck));
   failures.push(...await evaluate(shareCheck));
+  failures.push(...await evaluate(voiceCheck));
   if (failures.length) throw Error(failures.join("\n"));
 }
 

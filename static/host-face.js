@@ -152,6 +152,8 @@ const F={
   function meter(element, source) {
     audio = element;
     timings = [];
+    heardText = "";
+    heardTimes = [];
     analyser = null;
     try {
       if (!source) {
@@ -190,14 +192,58 @@ const F={
     return {turn:turn*wave,side:side*wave};
   }
 
-  // Hands while talking: a new one about every 3 seconds, with a pause in between.
-  const TALK = ["talk","","shrug","","talk","","thumb"];
-  let talkStart = 0;
+  // Hands while talking follow the words: a thumb at "it works", a shrug at a question, rock at "drums".
+  // Only plain words, no AI. When nothing fits, he talks with open hands in every second sentence.
+  const NO = /\b(?:not|never|no|nothing|cannot|without|fail(?:s|ed|ing)?|errors?|broken|wrong|problems?|unfortunately|but)\b|n['\u2019]t\b/i;
+  const CUES = [
+    ["wave",/^(?:hi|hello|hey|welcome|good (?:morning|afternoon|evening|night)|bye|goodbye|see you|talk (?:to you )?soon)\b/i],
+    ["palm",/\b(?:my mistake|my bad|i was wrong|sorry|oops|the same (?:error|mistake|bug))\b/i],
+    ["shrug",/\b(?:not sure|maybe|perhaps|it depends|(?:don['\u2019]t|do not) know|no idea|hard to say|unclear|either way|who knows)\b/i],
+    ["rock",/\b(?:music|songs?|drums?|bass ?lines?|bass|beats?|guitars?|riffs?|live loop\w*|looping|loop pedal|synths?|punk|metal band|festivals?|gigs?|crowd|on stage|encore)\b/i],
+    ["thumb",/\b(?:done|finished|works|passed|ready|fixed|good news|great|perfect|well done|congratulations|yes|success\w*|good (?:idea|job|choice)|nice (?:work|one)|all green|safe to merge)\b/i],
+  ];
+  // In letters: about one second before the word, until almost three seconds after it. A next word takes over earlier.
+  const LEAD = 14, HOLD = 40, LEAST = 18;
+  function gestures(text) {
+    const hits = [];
+    let quiet = 0;
+    for (const {text:sentence,start,end} of SplitDeckReadAlong.splitSentences(text)) {
+      const had = hits.length;
+      for (const [pose,words] of CUES) {
+        const hit = words.exec(sentence);
+        if (hit && !(pose === "thumb" && NO.test(sentence))) hits.push({pose,at:start+hit.index,to:start+hit.index+HOLD});
+      }
+      if (sentence.endsWith("?")) hits.push({pose:"shrug",at:Math.max(start+LEAD,end-16),to:end+12});
+      if (hits.length === had && sentence.length > 40 && quiet++%2 === 0) hits.push({pose:"talk",at:start+LEAD,to:Math.min(end,start+55)});
+    }
+    hits.sort((a,b) => a.at-b.at);
+    const cues = [];
+    for (const {pose,at,to} of hits) {
+      const last = cues.at(-1);
+      if (last?.pose === pose && at-LEAD <= last.to) { last.to = to; continue; }
+      const from = Math.max(0,at-LEAD,last ? Math.min(last.from+LEAST,last.to) : 0);
+      if (to-from < LEAST) continue;
+      if (last) last.to = Math.min(last.to,from);
+      cues.push({pose,from,to});
+    }
+    return cues;
+  }
+
+  // Where his voice is now. ElevenLabs sends the time of every letter, the Windows voice says each word, and otherwise it is a share of the time.
+  let script = "", scriptCues = null, letterAt = 0, heardText = "", heardTimes = [];
   function talkHand(now) {
-    const step = Math.floor((now-talkStart+900)/1600);
-    const hand = TALK[step%TALK.length];
+    if (!script && !heardText) return ["talk",""][Math.floor((now-talkStart)/2600)%2]; // no text known
+    const time = audio?.currentTime || 0;
+    let text = script, at = letterAt;
+    if (heardText) {
+      text = heardText;
+      at = heardTimes.findLastIndex(start => start <= time);
+    } else if (audio) at = script.length*(Number.isFinite(audio.duration) && audio.duration ? time/audio.duration : Math.min(1,time*15/script.length));
+    if (scriptCues?.text !== text) scriptCues = {text,cues:gestures(text)};
+    const hand = scriptCues.cues.find(c => c.from <= at && at < c.to)?.pose || "";
     return blocked && hand === "thumb" ? "" : hand; // no thumbs up while something waits for me
   }
+  let talkStart = 0;
 
   function drawHood(f,t,still,L) {
     const colors = COL[look()];
@@ -379,7 +425,8 @@ const F={
     clearTimeout(timer);
     if (canvas.hidden || !visible || document.hidden || !portrait?.isConnected || !portrait.naturalWidth) return;
     const now = performance.now(), still = calm(), key = face(), f = F[key];
-    if (!still && now-last < 34) { timer = setTimeout(frame,35-(now-last)); return; }
+    const least = isRobot() ? 22 : 34;
+    if (!still && now-last < least) { timer = setTimeout(frame,least+1-(now-last)); return; }
     last = now;
     const t = still ? 0 : now/1000;
     if (t > blinkAt+.17) blinkAt = t+2.4+Math.random()*3.6;
@@ -397,8 +444,10 @@ const F={
     if (!isRobot()) drawHood(f,t,still,volume);
     ctx.restore();
     if (!still) {
-      const interval = blending || speaking || t>blinkAt-.2 ? 42 : key==="rest" || key==="sleep" ? 80 : 50;
-      timer = setTimeout(frame,interval);
+      const busy = blending || speaking || t>blinkAt-.2, quiet = key==="rest" || key==="sleep";
+      // A robot with moving light needs more pictures per second, or his shine jumps. The graphics card does that work.
+      if (isRobot() && hostRobots.light() === "moving") timer = setTimeout(() => requestAnimationFrame(frame),busy ? 16 : 24);
+      else timer = setTimeout(frame,busy ? 42 : quiet ? 80 : 50);
     }
   }
 
@@ -517,11 +566,17 @@ const F={
       if (!seat && (!audio || audio.ended || !voiceSpeaking)) {
         try { if (analyser) meterSource?.disconnect(analyser); } catch { /* already detached */ }
         audio = meterSource = analyser = null;
+        script = heardText = "";
+        heardTimes = [];
       }
       refresh();
     },
-    boundary() { boundary = performance.now(); },
+    boundary(e) { boundary = performance.now(); if (e?.charIndex >= 0) letterAt = e.charIndex; },
+    say(text) { script = String(text || ""); letterAt = 0; },
+    gestures,
     alignment(a) {
+      // Words in [square brackets] tell the voice how to sound. He does not say them.
+      a.characters?.forEach((letter,i) => { heardText += letter; heardTimes.push(a.character_start_times_seconds?.[i] ?? 0); });
       a.character_start_times_seconds?.forEach((start,i) => {
         if (a.characters?.[i]?.trim()) timings.push([start,a.character_end_times_seconds[i]]);
       });

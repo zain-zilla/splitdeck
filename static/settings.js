@@ -797,6 +797,8 @@
     }
 
     function renderVoiceSection(main) {
+      const hear = makeNode("button", { id: "settingsHearRobot", type: "button", "data-mirror-for": "btnTestRobotVoice" }, "Play");
+      hear.addEventListener("click", () => $("btnTestRobotVoice").click());
       const rows = [
         buildCheckboxSwitchRow({
           realId: "chkVoiceEnabled",
@@ -807,6 +809,12 @@
           realId: "voiceChoice",
           title: "Voice",
         }),
+        buildCheckboxSwitchRow({
+          realId: "robotVoice",
+          title: "Robot voice",
+          desc: "Roadie and the Tape machine have their own voice",
+        }),
+        makeRow("Hear the robot", "Uses about 100 letters of the voice limit", hear),
         buildSelectRow({
           realId: "voiceTone",
           title: "Tone",

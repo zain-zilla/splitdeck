@@ -1,4 +1,5 @@
 """Second-round merge regressions. All credentials and repositories are disposable."""
+import time
 from pathlib import Path
 
 import pytest
@@ -75,6 +76,50 @@ def test_f_string_shows_its_code_and_hides_its_words(tmp_path, monkeypatch):
 def test_a_closing_quote_is_not_a_secret(tmp_path, monkeypatch, line):
     body, hidden = review_text(tmp_path, monkeypatch, line)
     assert body.count(line) == 2 and hidden == 0
+
+
+@pytest.mark.parametrize("line, shown", [
+    # The five cases from the review of 28 December.
+    ('if value.startswith("secret:") or token == "DUMMY-42!": run()', 'if value.startswith("secret:") or token == [hidden]: run()'),
+    ('if value.startswith("secret:") and allowed("admin"): run()', 'if value.startswith("secret:") and allowed("admin"): run()'),
+    ('password = f"{date.today():DUMMY-42!}"', 'password = f"{date.today():[hidden]}"'),
+    ('password = ("DUMMY-42!")', "password = ([hidden])"),
+    ('api_key = f"{prefix}" "DUMMY-42!"', 'api_key = f"{prefix}" [hidden]'),
+    # The same mistakes in other shapes.
+    ('password = os.environ.get("PASSWORD", "DUMMY") or "DUMMY"', 'password = os.environ.get("PASSWORD", [hidden]) or [hidden]'),
+    ('config["password"] = "DUMMY"', 'config["password"] = [hidden]'),
+    ('password: str | None = "DUMMY"', "password: str | None = [hidden]"),
+    ('if (password := "DUMMY"): run("now")', 'if (password := [hidden]): run("now")'),
+    ('user, password = "bob", "DUMMY"', "user, password = [hidden], [hidden]"),
+    ('password = str("DUMMY") + load("name")', 'password = str([hidden]) + load("name")'),
+    ('key = f"{n:04d}{x!r:>10}"', 'key = f"{n:04d}{x!r:>10}"'),
+    ('key = data["a"] if mode == "b" else "DUMMY"', 'key = data["a"] if mode == "b" else [hidden]'),
+    ("x = \"it's password='DUMMY'\"", "x = \"it's password=[hidden]\""),
+    ('x = "{\\"password\\": \\"DUMMY\\"}"', 'x = "{\\"password\\": [hidden]}"'),
+    ("don't use password='DUMMY' because it isn't safe", "don't use password=[hidden] because it isn't safe"),
+    ('write("API_KEY=" + "DUMMY", "name")', 'write("API_KEY=" + [hidden], "name")'),
+    ("token = `${id}-DUMMY`", "token = `${id}[hidden]`"),
+])
+def test_only_the_value_is_hidden(tmp_path, monkeypatch, line, shown):
+    body, _ = review_text(tmp_path, monkeypatch, line)
+    assert "DUMMY" not in body and body.count(shown) == 2
+
+
+def test_a_value_on_the_next_lines_is_hidden(tmp_path, monkeypatch):
+    code = 'password = (\n    "DUMMY"\n    "DUMMY"\n)\nname = "bob"\nlogin(api_key="DUMMY"\n      "DUMMY", name="eve")\nrun("now")'
+    body, _ = review_text(tmp_path, monkeypatch, code)
+    assert "DUMMY" not in body
+    assert all(body.count(text) == 2 for text in ('name = "bob"', 'name="eve")', 'run("now")'))
+
+
+def test_long_lines_do_not_hang_the_review():
+    start = time.monotonic()
+    for piece in ('password = "a" + ', "token: a.b|", "x" * 20, "key, ", "\"'"):
+        try:
+            ok_box.hide_code_values(piece * (60_000 // len(piece)))
+        except ValueError:
+            pass
+    assert time.monotonic() - start < 10
 
 
 def test_real_splitdeck_code_can_be_reviewed():

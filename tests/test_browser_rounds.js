@@ -570,6 +570,7 @@ async function rounds() {
     });
     const playBtn = el("messagesList").querySelector(".msg-play-btn");
     check(Boolean(playBtn), "Play button rendered on AI answers");
+    hostChoice = "hood"; // the robots have their own voice, see test_live_browser.js
     await speakText("Hello [calm] [badtag] world! Check https://example.com", { manual: true });
     check(synthSpoken.length === 1 && synthSpoken[0].local === true, "fallback uses localService Windows voice only");
     check(synthSpoken.length === 1 && !synthSpoken[0].text.includes("badtag") && !synthSpoken[0].text.includes("https://"), "voice text cleaned before speaking");

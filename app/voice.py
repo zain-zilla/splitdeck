@@ -25,6 +25,8 @@ ELEVENLABS_STABILITY_ROBUST = 1.0
 ELEVENLABS_STABILITY_COACH = 0.5
 ELEVENLABS_SIMILARITY_BOOST = 0.75
 
+# How the robots talk. Their radio sound is made in the browser, see ROBOT_VOICES in static/voice-fx.js.
+ROBOT_STYLE_TAG = "[gravelly, playful, deadpan]"
 ALLOWED_SPEECH_TAGS = {"calm", "serious", "upbeat"}
 COACH_DEFAULT_STYLE = "dry_calm"
 COACH_STYLE_TAGS: dict[str, str] = {
@@ -51,6 +53,7 @@ class VoiceConfig:
     voice_id: str = ""
     model_id: str = DEFAULT_ELEVENLABS_MODEL_ID
     coach_voice_id: str = DEFAULT_COACH_VOICE_ID
+    robot_voice_id: str = ""      # empty: the robots use the coach voice, with their own way of talking
 
     @property
     def configured(self) -> bool:
@@ -87,6 +90,7 @@ def read_dotenv_voice_config(env_path: Path) -> VoiceConfig:
                 "ELEVENLABS_API_KEY",
                 "ELEVENLABS_VOICE_ID",
                 "ELEVENLABS_COACH_VOICE_ID",
+                "ELEVENLABS_ROBOT_VOICE_ID",
                 "ELEVENLABS_MODEL_ID",
             ):
                 continue
@@ -100,6 +104,7 @@ def read_dotenv_voice_config(env_path: Path) -> VoiceConfig:
         voice_id=values.get("ELEVENLABS_VOICE_ID", ""),
         model_id=values.get("ELEVENLABS_MODEL_ID", "") or DEFAULT_ELEVENLABS_MODEL_ID,
         coach_voice_id=values.get("ELEVENLABS_COACH_VOICE_ID", "") or DEFAULT_COACH_VOICE_ID,
+        robot_voice_id=values.get("ELEVENLABS_ROBOT_VOICE_ID", ""),
     )
 
 
@@ -224,6 +229,13 @@ def clean_text_for_speech(text: str, *, max_chars: int = MAX_SPEECH_CHARS,
         return "", True, "Voice blocked: text appears to contain a secret, token, or API key."
 
     return _cap_speech_text(s, max_chars), False, ""
+
+
+def robot_speech(cleaned: str) -> str:
+    """The same words with the robot's own style in front. A serious text (a warning, NOT SAFE) stays serious."""
+    if not cleaned or "[serious]" in cleaned:
+        return cleaned
+    return f"{ROBOT_STYLE_TAG} {cleaned[extract_leading_tag_length(cleaned):]}"
 
 
 def clean_text_for_coach(

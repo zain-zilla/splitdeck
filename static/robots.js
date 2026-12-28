@@ -52,8 +52,8 @@ void main(){
  c+=tint*glow*metal*(.10+lum)*max(dot(N,normalize(vec3(away.x,-away.y,.16))),0.)*1.5/(1.+dot(away,away)*26.);
  gl_FragColor=vec4(min(c,1.)*t.a,t.a);}`;
   const W = 800, H = 960, sheet = document.createElement("canvas"), textures = {}, uniforms = {}, baked = {};
-  sheet.width = W;
-  sheet.height = H;
+  sheet.width = 1800; // the body on the left, all arm parts on the right
+  sheet.height = 1300;
   let gl = null, program = null, quality = "";
   function startLight() {
     quality = "still";
@@ -79,7 +79,7 @@ void main(){
     for (const name of ["colour","map","lamp","home","tint","face","yaw","glow","depth","tall"]) uniforms[name] = gl.getUniformLocation(program,name);
     gl.uniform1i(uniforms.colour,0);
     gl.uniform1i(uniforms.map,1);
-    gl.enable(gl.SCISSOR_TEST);
+    gl.clearColor(0,0,0,0);
     sheet.addEventListener("webglcontextlost",() => { gl = null; quality = "still"; });
     // Without a graphics card the browser works the light out on the processor. That is too slow to do all the time.
     const info = gl.getExtension("WEBGL_debug_renderer_info");
@@ -104,16 +104,13 @@ void main(){
   }
   let ctx, lamp = LAMP, detail = 1;
   const NEUTRAL = [1,1,1];
-  function light(part,w,h,{yaw=0,roll=0,home=PAINTED,glow=0,tint=NEUTRAL,face=[.5,.35],depth=.05}) {
+  function light(part,left,top,w,h,{yaw=0,roll=0,home=PAINTED,glow=0,tint=NEUTRAL,face=[.5,.35],depth=.05}) {
     const map = mapOf(part);
     gl.activeTexture(gl.TEXTURE0);
     gl.bindTexture(gl.TEXTURE_2D,texture(part));
     gl.activeTexture(gl.TEXTURE1);
     gl.bindTexture(gl.TEXTURE_2D,texture(map));
-    gl.viewport(0,0,w,h);
-    gl.scissor(0,0,w,h);
-    gl.clearColor(0,0,0,0);
-    gl.clear(gl.COLOR_BUFFER_BIT);
+    gl.viewport(left,sheet.height-top-h,w,h);
     gl.uniform3fv(uniforms.lamp,seen(lamp,yaw,roll));
     gl.uniform3fv(uniforms.home,home);
     gl.uniform3fv(uniforms.tint,tint);
@@ -134,15 +131,41 @@ void main(){
         const c = baked[key] = document.createElement("canvas");
         c.width = picture.naturalWidth;
         c.height = picture.naturalHeight;
-        light(part,c.width,c.height,{home:options.home});
-        c.getContext("2d").drawImage(sheet,0,H-c.height,c.width,c.height,0,0,c.width,c.height);
+        gl.clear(gl.COLOR_BUFFER_BIT);
+        light(part,0,0,c.width,c.height,{home:options.home});
+        c.getContext("2d").drawImage(sheet,0,0,c.width,c.height,0,0,c.width,c.height);
       }
       ctx.drawImage(baked[key],x,y,w,h);
       return;
     }
-    const pw = Math.min(W,Math.ceil(picture.naturalWidth*detail)), ph = Math.min(H,Math.ceil(picture.naturalHeight*detail));
-    light(part,pw,ph,options);
-    ctx.drawImage(sheet,0,H-ph,pw,ph,x,y,w,h);
+    if (lighting) { // first round: only the light, side by side on the sheet
+      const pw = Math.ceil(picture.naturalWidth*detail), ph = Math.ceil(picture.naturalHeight*detail);
+      if (shelf.x+pw > sheet.width) { shelf.x = shelf.left; shelf.y += shelf.high+2; shelf.high = 0; }
+      const fits = shelf.y+ph <= sheet.height;
+      places.push(fits ? [shelf.x,shelf.y,pw,ph] : null);
+      if (!fits) return;
+      light(part,shelf.x,shelf.y,pw,ph,options);
+      shelf.x += pw+2;
+      shelf.high = Math.max(shelf.high,ph);
+      return;
+    }
+    const place = places.shift(); // second round: the same parts in the same order
+    if (place) ctx.drawImage(sheet,...place,x,y,w,h);
+    else ctx.drawImage(picture,x,y,w,h);
+  }
+  // The graphics card hands over one finished sheet per picture, not one piece after the other. That is what makes him smooth.
+  const nowhere = document.createElement("canvas").getContext("2d"), shelf = {}, places = [];
+  let lighting = false;
+  function lightAll(draw) {
+    const page = ctx;
+    ctx = nowhere;
+    lighting = true;
+    places.length = 0;
+    Object.assign(shelf,{left:0,x:0,y:0,high:0});
+    gl.clear(gl.COLOR_BUFFER_BIT);
+    draw();
+    lighting = false;
+    ctx = page;
   }
 
   // ---- arms. All numbers are for his right arm (our left), in the 944 by 1120 space. side 1 is the mirrored arm.
@@ -198,10 +221,10 @@ void main(){
       const down2 = Math.atan2(ey-wy,ex-wx)-Math.PI/2, wrist = WRIST[hand], fist = hand === "fist";
       const roll = fist ? a*RAD : down2+(a+wrist[2]*(flip ? -1 : 1))*RAD;
       ctx.shadowColor = "#000b";
-      ctx.shadowBlur = 20;
+      ctx.shadowBlur = 16;
       ctx.shadowOffsetY = 8;
       bone("arm_fore",wx,wy,ex,ey,150,350,.03,.96,{tint,glow:glow*.5});
-      ctx.shadowBlur = 10;
+      ctx.shadowColor = "transparent"; // a blurred shadow is slow, so only the big parts have one
       put("arm_elbow",{home:FLAT,yaw,depth:0},ex-52,ey-52,104,104);
       if (fist) { // his thumbs up has the cuff on the arm, so the wrist stays straight
         const z = size*.96;
@@ -211,7 +234,7 @@ void main(){
         put("hand_cuff",{yaw,roll:down2,glow:glow*.9,tint,depth:0},-CUFF[0]*z,-CUFF[1]*z+size*.17,z,z);
         ctx.restore();
       }
-      ctx.shadowBlur = 16;
+      ctx.shadowColor = "#000b";
       ctx.translate(wx,wy);
       ctx.rotate(roll);
       if (flip) { ctx.scale(-1,1); lamp = [-lamp[0],lamp[1],lamp[2]]; }
@@ -288,13 +311,22 @@ void main(){
     changePose(pose,t);
     ctx.save();
     ctx.translate(0,28); // his chest ends below the edge, so he stands and does not float
+    const whole = () => put(who,{home:FLAT,yaw:s.yaw,roll,glow:s.glow,tint:s.tint,face:body.glowAt},0,0,W,H);
+    if (quality === "moving" && gl) lightAll(() => {
+      whole();
+      Object.assign(shelf,{left:shelf.x,y:0,high:0});
+      const own = places.pop();
+      if (body.arms) arms(s,true);
+      places.push(own); // the body comes after the arms behind it
+      if (body.arms) arms(s,false);
+    });
     if (body.arms) arms(s,true);
     ctx.save();
     ctx.translate(472+(still ? 0 : move.side*.7),1090+breath+nod-hop-(f.up||0));
     ctx.rotate(roll);
     ctx.scale(.84,.84);
     ctx.translate(-400,-930);
-    put(who,{home:FLAT,yaw:s.yaw,roll,glow:s.glow,tint:s.tint,face:body.glowAt},0,0,W,H);
+    whole();
     if (body.reels) {
       const speed = still ? 0 : s.speaking ? 1.1+L : f.beat ? 1.9 : f.m.dots ? .7 : .22;
       turned += speed*Math.min(.12,Math.max(0,t-before));
@@ -330,6 +362,6 @@ void main(){
     names:Object.keys(BODIES), load, ready, draw,
     still:who => FOLDER+who+"_still.webp",
     pose:() => shown,
-    light(value) { if (!quality) startLight(); if (value && gl) quality = value; return quality; },
+    light(value) { if (!quality) startLight(); if (value && gl) { quality = value; slow = 0; } return quality; },
   };
 })();

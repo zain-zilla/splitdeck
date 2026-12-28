@@ -17,3 +17,20 @@
 - Done. In Focus the host stands next to the answer and says it.
 - Done. Live has a loop pedal instead of a plain button. The ring fills while I speak (full after one minute), the red light follows my voice, the switch goes down.
 - The pedal is made from the metal in Roadie's hand picture. His arms use the same, cleaner metal now.
+
+# SplitDeck · Start, hands and robot voice
+
+- Done. A shortcut on the desktop and in the Start menu (`"Start SplitDeck.ps1" -Shortcut` makes it). It starts SplitDeck, or shows the window that is already open. The window always comes to the front.
+- Done. After an update the open window loads the new files when it comes to the front. Not while an AI works or a message is half written: then it only says so.
+- Done. The hands follow the words he says: hello, done, sorry, not sure, music. No thumbs up in a sentence with "not" or "failed".
+- Done. The robots move smoother: all parts are lit in one go on the graphics card.
+- Done. Live has 13 dot patterns. Each turn gets a new one. Still the same meaning: in = I speak, round = thinking, out = the answer.
+- Done. The robots have their own voice: the same speaker in another mood, through an old metal speaker. Roadie is deep, the Tape machine sounds like an old radio. Switch and test button in Settings, Voice and sound. The hood and the coach sound as before.
+- Optional: `ELEVENLABS_ROBOT_VOICE_ID` in `.env` gives the robots a completely different voice.
+
+# SplitDeck · Secrets in the merge review
+
+- Codex reviewed how passwords in code are hidden before another AI reads it. Five of its ten checks failed. All five are fixed.
+- Done. A small reader follows where each text really starts and ends, instead of a rule that guessed. It hides the value and shows the code around it.
+- Done. Also hidden now: a password on the next line after an open bracket, after `or`, `:=` and `+=`, in `config["password"]`, and in most JavaScript backtick texts.
+- Known limits: a password inside an unknown call, such as `make("...")`, and a JavaScript backtick text over several lines or inside another one.
