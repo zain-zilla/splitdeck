@@ -150,6 +150,19 @@ async function main() {
       await click("[data-action=test]"); await stage("bug");
       assert.ok(await run("document.documentElement.scrollHeight <= innerHeight+1"),"fits in a 720p video");
       await click("#reset"); await stage("start");
+      // A second tab goes on or starts again: this one catches up and never gets stuck.
+      const elsewhere = action => run("fetch('/story').then(r=>r.json()).then(s=>fetch('/story/"+action+"',{method:'POST',headers:{'X-Story':s.revision}})).then(r=>r.ok)");
+      assert.ok(await elsewhere("plan")); assert.ok(await elsewhere("build"));
+      await click(".choices button"); await stage("built");
+      assert.ok(await run("byId('hint').textContent.includes('another tab') && byId('card').innerText.includes('countdown.py')"));
+      await click("[data-action=test]"); await stage("bug");
+      assert.ok(await elsewhere("reset"));
+      await click("[data-action=fix]"); await stage("start");
+      assert.ok(await run("!byId('welcome').hidden"));
+      await click(".choices button"); await stage("plan");
+      assert.ok(await elsewhere("build"));
+      await click("#reset"); await stage("start");
+      assert.equal(await run("byId('hint').textContent"),"","start again always works");
     }
     index++;
   }

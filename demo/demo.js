@@ -219,8 +219,22 @@ async function act(action) {
   const buttons = document.querySelectorAll("#reset, #send, [data-action], #prev, #next");
   buttons.forEach(b => b.disabled = true);
   try {
-    const response = await fetch(action ? "/story/" + action : "/story",
+    const ask = () => fetch(action ? "/story/" + action : "/story",
       action ? {method: "POST", headers: {"X-Story": state.revision}} : {});
+    let response = await ask();
+    if (response.status === 409) {
+      // The demo is open in a second tab, or it was started again. Catch up in place of asking for a refresh.
+      const latest = await (await fetch("/story")).json();
+      const moved = latest.revision !== state.revision;
+      if (moved) state = latest;
+      if (moved && action === "reset") response = await ask();
+      else if (moved) {
+        await display(false);
+        if (state.stage === "start") hostFace.pulse("rest");
+        hint("The demo went on in another tab. This is where it is now.");
+        return;
+      }
+    }
     const data = await response.json();
     if (!response.ok) {
       hint(data.detail);

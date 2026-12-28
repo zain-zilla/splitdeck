@@ -145,6 +145,21 @@ def test_claude_and_gemini_adapters_strip_api_keys(tmp_path: Path, monkeypatch):
     assert "GEMINI_API_KEY" not in m2.call_args[1]["env"]
 
 
+def test_gemini_blocked_command_is_said_in_plain_words(tmp_path: Path):
+    raw = ('agy: no output produced — a tool required the "command" permission that headless mode cannot prompt for, so it was '
+           "auto-denied. Add an allow-rule under permissions.allow in settings.json. Alternatively, re-run with "
+           "--dangerously-skip-permissions to auto-approve all tools.")
+    with patch("app.adapters.shutil.which", return_value="agy"), \
+         patch("app.adapters.subprocess.run", return_value=MagicMock(returncode=0, stdout="", stderr=raw)) as run:
+        res = GeminiAdapter().send("Build this", "build", "write", work_dir=str(tmp_path))
+    assert not res.ok and "run a command" in res.error and "blocked" in res.error
+    assert "dangerously" not in res.error and "settings.json" not in res.error
+    assert not any("dangerously" in part for part in run.call_args[0][0])
+    with patch("app.adapters.shutil.which", return_value="agy"), \
+         patch("app.adapters.subprocess.run", return_value=MagicMock(returncode=1, stdout="", stderr="quota is used up")):
+        assert "quota is used up" in GeminiAdapter().send("Build this", "build", "write", work_dir=str(tmp_path)).error
+
+
 def test_guards_apply_to_every_adapter(tmp_path: Path):
     proj = tmp_path / "proj"
     proj.mkdir()

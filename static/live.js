@@ -154,7 +154,10 @@ const liveMode = (() => {
     clearTimeout(micTimer);
     micTimer = setTimeout(micOff, MIC_IDLE_MS);
     if (!stream) {
-      line("Please allow the microphone.");
+      line("Starting the microphone. One moment.");
+      navigator.permissions?.query({ name: "microphone" }).then(p => {
+        if (p.state === "prompt" && pressed && !stream && mine === turn) line("Please allow the microphone.");
+      }).catch(() => {});
       try {
         const got = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true,
           ...(readStorage("splitdeck.live.device", "") && { deviceId: { ideal: readStorage("splitdeck.live.device", "") } }) } });
@@ -210,7 +213,7 @@ const liveMode = (() => {
     let heard;
     const slow = setTimeout(() => { if (mine === turn) line("Waking up the ears. The first time takes a few seconds."); }, 1500);
     try {
-      const res = await post("hear", new Blob(chunks), { "X-Live-Words": encodeURIComponent(words().join(", ")).slice(0, 2000).replace(/%.?$/, "") });
+      const res = await post("hear", new Blob(chunks), { "X-Live-Words": encodeURIComponent([...new Set(["Roadie", ...words()])].join(", ")).slice(0, 2000).replace(/%.?$/, "") });
       heard = res.ok ? await res.json() : { status: "failed" };
     } catch { heard = { status: "failed" }; }
     clearTimeout(slow);

@@ -57,3 +57,10 @@
 - "Calm mode moves" on Windows was the test, not the host: he may change his face once, for example when a mood ends. The test waits for that now and still finds real movement.
 - The progress notes moved to `docs/progress`.
 - After my first try: the host was tiny in a narrow window, now he takes the room that is left. The demo also has a Voice button. It is off at first and uses only the free offline voice of the computer.
+
+# SplitDeck · Found while filming the 1.0 video
+
+- Done. Gemini stopped in the middle of a build, because it wanted to run a command and that is blocked. It is now told before the work to use only its file tools. If it still happens, the message says so in plain words. The tip to switch the permission checks off is never shown.
+- Done. Live said "Please allow the microphone" for a second, although it was allowed. Now it says that the microphone is starting, and asks only when there is no permission yet.
+- Done. The speech model knows the name "Roadie". It heard "Rodi".
+- Done. The demo got stuck when it was open in two tabs. Now it catches up with the other tab, and "Start again" always works.

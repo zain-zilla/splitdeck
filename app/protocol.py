@@ -406,6 +406,12 @@ def _build_role_rules(
             "PHASE: FIX (triggered by Zilla pressing F).\n"
             "Fix ONLY the issues listed in the latest reviews, inside the project folder. Summarize what you fixed.\n"
         )
+    if agent == "gemini" and phase in ("build", "fix"):
+        role_rules += (
+            "Commands are blocked for you here, and one blocked command ends your turn. "
+            "Read, create and edit files only with your file tools, and never start a terminal command. "
+            "Say which checks were not run.\n"
+        )
 
     if extra_instruction:
         role_rules += f"\nEXTRA CONTEXT:\n{extra_instruction.strip()}\n"

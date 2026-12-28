@@ -125,6 +125,9 @@ def test_point1_strip_missing_prefix_and_prompts():
     assert "MISSING:" not in _build_role_rules("claude", "chat_tools", proj, quick_chat_no_tools=False)
     for work_phase in ("plan", "review_plan", "build", "review_build", "fix"):
         assert "MISSING:" in _build_role_rules("claude", work_phase, proj)
+    for work_phase in ("build", "fix"):  # agy ends the whole turn when a command is blocked
+        assert "never start a terminal command" in _build_role_rules("gemini", work_phase, proj)
+        assert "terminal command" not in _build_role_rules("claude", work_phase, proj)
 
 
 def test_point1_3_5_backend_chat_vs_work_and_dismiss(tmp_path: Path):

@@ -552,8 +552,13 @@ class GeminiAdapter:
         ms = int((time.perf_counter() - started) * 1000)
         out = proc.stdout.strip()
         if proc.returncode != 0 or not out:
-            err = cli_failure(out, proc.stderr)
-            return AdapterResult(ok=False, text=out, model=reported_model, strength=reported_strength, duration_ms=ms, error=f"agy exit {proc.returncode}: {err}")
+            err = f"agy exit {proc.returncode}: {cli_failure(out, proc.stderr)}"
+            # agy's own text suggests switching all permission checks off. Never show that as a tip.
+            if "auto-denied" in err or "--dangerously-skip-permissions" in err:
+                tool = re.search(r'required the "(\w+)" permission', err)
+                wanted = "run a command" if tool and tool[1] == "command" else "use a tool"
+                err = f"Gemini wanted to {wanted} that is not allowed here, so it was blocked. Try again, or let Claude or GPT do this step."
+            return AdapterResult(ok=False, text=out, model=reported_model, strength=reported_strength, duration_ms=ms, error=err)
         # Gemini has no end event. Exit 0 and nonempty stdout are all we get.
         # The merge gate additionally requires the exact verdict line.
         return AdapterResult(ok=True, complete=True, text=out, model=reported_model, strength=reported_strength, session_id=session_id, duration_ms=ms)

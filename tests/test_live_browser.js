@@ -74,10 +74,11 @@ async function liveChecks() {
   await until(() => typeof liveMode !== "undefined" && currentProjectId);
   const ctx = new AudioContext(), tone = ctx.createOscillator(), out = ctx.createMediaStreamDestination();
   const loud = ctx.createGain(); tone.connect(loud); loud.connect(out); tone.start();
-  let asked = 0, refuse = false;
+  let asked = 0, refuse = false, slowMic = 0, sentWords = "";
   const tracks = [];
   navigator.mediaDevices.getUserMedia = async () => {
     asked++;
+    await wait(slowMic);
     if (refuse) throw new DOMException("no", "NotAllowedError");
     const stream = out.stream.clone();
     tracks.push(...stream.getTracks());
@@ -97,7 +98,10 @@ async function liveChecks() {
   };
   const realFetch = window.fetch;
   let heard = null;
-  window.fetch = (path, options) => heard && path === "/api/live/hear" ? Promise.resolve(Response.json(heard)) : realFetch(path, options);
+  window.fetch = (path, options) => {
+    if (path === "/api/live/hear") sentWords = decodeURIComponent(options.headers["X-Live-Words"]);
+    return heard && path === "/api/live/hear" ? Promise.resolve(Response.json(heard)) : realFetch(path, options);
+  };
 
   // names count only when I really speak to them
   for (const [text, want] of [["Claude, what is next?", "claude"], ["Ask Gemini to search", "gemini"], ["Hey ChatGPT, hello", "gpt"], ["Tell Codex to stop", "gpt"],
@@ -109,6 +113,17 @@ async function liveChecks() {
   check(el("layout").inert && document.activeElement.id === "liveHold", "page below is closed");
   const pedal = el("liveHold").getBoundingClientRect();
   check(el("liveHold").innerText === "Hold to talk" && pedal.width > 250 && Math.abs(pedal.width / pedal.height - 4) < .1, "the pedal keeps its shape");
+
+  // A microphone needs a moment. Only ask for permission when there is none yet.
+  const permission = navigator.permissions.query;
+  refuse = true; slowMic = 250;
+  for (const [state, want] of [["granted", "Starting the microphone"], ["prompt", "Please allow"]]) {
+    navigator.permissions.query = async () => ({ state });
+    key("keydown", "Space"); await wait(120);
+    check(el("liveLine").textContent.startsWith(want), "slow microphone, " + state + ": " + el("liveLine").textContent);
+    key("keyup", "Space"); await wait(250);
+  }
+  navigator.permissions.query = permission; slowMic = 0;
 
   refuse = true;
   key("keydown", "Space"); await wait(80); key("keyup", "Space");
@@ -124,6 +139,7 @@ async function liveChecks() {
   check(await until(() => st().phase === "idle"), "gets quiet again");
   check(spoken.length === 2 && spoken[0].trim() === "A looper repeats what you play." && spoken[1].trim().startsWith("You press once"), "first sentence first, nothing twice: " + JSON.stringify(spoken));
   check(await count() === before + 2, "one question, one answer");
+  check(sentWords.startsWith("Roadie, "), "the host's name is a known word: " + sentWords);
   check(!completionQueue.length, "no 'is done' line");
 
   // I can see and change the microphone, and the bar moves with the sound
