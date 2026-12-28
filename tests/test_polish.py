@@ -28,3 +28,10 @@ def test_the_pedal_is_small_and_still_a_button():
     assert '<button type="button" id="liveHold">' in live
     for name in ("pedal.webp", "pedal_switch.webp"):
         assert Path("static/look", name).stat().st_size < 60_000 and name in Path("static/live.css").read_text(encoding="utf8")
+
+
+def test_the_licences_are_there():
+    assert Path("LICENSE").read_text(encoding="utf8").startswith("MIT License\n\nCopyright (c) 2026 ZAINSHAZ\n")
+    assert "Roadie" in Path("LICENSE-ARTWORK.md").read_text(encoding="utf8") and "LICENSE-ARTWORK.md" in Path("README.md").read_text(encoding="utf8")
+    for font in Path("static/look").glob("*.woff2"):    # every font brings its own licence
+        assert Path(str(font).split("-latin")[0].removesuffix(".woff2") + "-LICENSE.txt").is_file(), font

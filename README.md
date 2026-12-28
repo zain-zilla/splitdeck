@@ -71,7 +71,7 @@ powershell -ExecutionPolicy Bypass -File ".\Start SplitDeck.ps1" -Shortcut
 
 **Live mode** needs a speech model, about 2 GB, once: run `Set up live mode.ps1`.
 
-**Voice** works with the free Windows voice. For better ones, copy `.env.example` to `.env` and add an ElevenLabs key. There is a monthly limit in Settings, Voice and sound.
+**Voice** works with the free Windows voice. For better ones, copy `.env.example` to `.env` and add an ElevenLabs key and the IDs of your voices. There is a monthly limit in Settings, Voice and sound.
 
 **Your own sounds:** put any of these in `static/sounds`: `sent.wav`, `reply_claude.wav`, `reply_gemini.wav`, `reply_gpt.wav`, `all_done.wav`, `approve.wav`, `error.wav`.
 
@@ -89,6 +89,10 @@ powershell -ExecutionPolicy Bypass -File ".\Start SplitDeck.ps1" -Shortcut
 - The OK box cannot stop a program that already controls the whole computer.
 - Hiding secrets works by rules, so a very unusual one can slip through.
 - The temporary copy for tests is not a security sandbox. Only test branches you trust.
+
+## Licence
+
+The code is under the [MIT License](LICENSE). The hosts, the logo, the pictures and the name are not, see [LICENSE-ARTWORK.md](LICENSE-ARTWORK.md). The fonts have their own licences.
 
 ## Credit
 

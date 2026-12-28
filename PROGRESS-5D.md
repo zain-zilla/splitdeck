@@ -44,3 +44,8 @@
 - Gemini wrote the first version, Claude checked every sentence against the code. Corrected: how undo works, a panel that is gone, the missing install step, and what it can not do.
 - Done. A logo for GitHub (`docs/logo.svg`) that can be read on white and on dark pages. The normal wordmark is almost invisible on white.
 - Done. `SPLITDECK_NOTES` chooses the notes folder for Sources, so somebody else can use it too.
+
+# SplitDeck · Licence
+
+- Done. MIT for the code (`LICENSE`). The hosts, the logo, the pictures and the name stay mine (`LICENSE-ARTWORK.md`). Every font has its own licence file, a test checks it.
+- Done. `.env.example` also has a place for the voice of the hood and the coach, so somebody else can use their own.
