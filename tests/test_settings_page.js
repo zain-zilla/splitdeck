@@ -508,12 +508,15 @@ async function checkAccessibilityAndLayoutMatrix() {
     await tick();
     const uiAlienOn = document.querySelector('[data-look-choice="alien"]').classList.contains("on");
 
-    document.querySelector('[data-host-choice="mask"]').click();
+    document.querySelector('[data-host-choice="roadie"]').click();
     await tick();
     const host1 = localStorage.getItem("splitdeck.host");
     document.getElementById("comicMoreSwapHost").click();
     await tick();
-    const uiHoodOn = document.querySelector('[data-host-choice="hood"]').classList.contains("on");
+    const uiTapeOn = document.querySelector('[data-host-choice="tape"]').classList.contains("on");
+    document.querySelector('[data-host-choice="hood"]').click();
+    await tick();
+    const uiHoodOn = uiTapeOn && localStorage.getItem("splitdeck.host") === "hood" && document.querySelector('[data-host-choice="hood"]').classList.contains("on");
 
     document.querySelector('[data-view-choice="comic"]').click();
     await tick();
@@ -535,7 +538,7 @@ async function checkAccessibilityAndLayoutMatrix() {
   assert.equal(lookSync.realLook1, "punk");
   assert.equal(lookSync.isPunkNow, true);
   assert.equal(lookSync.uiAlienOn, true);
-  assert.equal(lookSync.host1, "mask");
+  assert.equal(lookSync.host1, "roadie");
   assert.equal(lookSync.uiHoodOn, true);
   assert.equal(lookSync.isComic1, true);
   assert.equal(lookSync.uiListOn, true);

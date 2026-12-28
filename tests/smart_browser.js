@@ -182,18 +182,15 @@ module.exports = async function ({ evalFn, waitFor, setViewport, realClick }) {
     // A solo answer deliberately has no host panel in Comic.
     currentState.messages.push({ id: 5000, sender: "claude", kind: "chat", content: "Second answer" });
     renderState();
-    if (hostChoice !== "mask") swapHost();
+    while (hostChoice !== "roadie") swapHost();
+    for (let i = 0; i < 100 && !hostRobots.ready("roadie"); i++) await wait(50);
     const canvas = document.querySelector(".living-face");
-    const ctx = canvas.getContext("2d");
-    let bars = 0, drop = 0;
-    const rect = ctx.roundRect.bind(ctx), translate = ctx.translate.bind(ctx);
-    ctx.roundRect = (...args) => {
-      if (args[2] === 6 && args[3] > 6) bars++;
-      return rect(...args);
-    };
-    ctx.translate = (x, y) => {
-      if (x === 0 && y > 0 && y <= 44) drop = y;
-      return translate(x, y);
+    // The highest bar of his mouth says how far it is open.
+    let open = 0;
+    const rect = CanvasRenderingContext2D.prototype.roundRect;
+    CanvasRenderingContext2D.prototype.roundRect = function(...args) {
+      open = Math.max(open, args[3]);
+      return rect.apply(this, args);
     };
     for (const theme of ["punk", "alien"]) {
       el("deckLook").value = theme;
@@ -208,22 +205,22 @@ module.exports = async function ({ evalFn, waitFor, setViewport, realClick }) {
         const selector = {comic:".comic-host-img",list:"#hostMask",focus:"#focusHost",reader:".comic-reader-host-img"}[view];
         const check = (ok, why) => { if (!ok) throw Error(theme + " " + view + " " + why); };
         check(canvas.previousElementSibling?.matches(selector) && canvas.offsetWidth, "missing robot");
-        bars = drop = 0;
+        open = 0;
         hostFace.meter({ currentTime: 0 }, {
           connect() {}, disconnect() {},
           context: { createAnalyser: () => ({ getByteTimeDomainData: samples => samples.fill(152) }) }
         });
         hostFace.speak("gpt");
         await wait(300);
-        check(bars >= 9 && drop > 20, "audio meter");
+        check(open > 30, "audio meter");
         hostFace.speak("");
         await wait(550);
-        bars = 0;
+        open = 0;
         await wait(150);
-        check(!bars, "mouth stayed open");
+        check(open < 22, "mouth stayed open");
         hostFace.speak("gemini");
         for (let i = 0; i < 5; i++) { hostFace.boundary(); await wait(55); }
-        check(bars >= 9, "speech boundaries");
+        check(open > 22, "speech boundaries");
         calmPref = true;
         syncMediaMotion();
         await wait(140);

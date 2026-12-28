@@ -24,7 +24,8 @@ const F={
   const canvas = document.createElement("canvas");
   canvas.setAttribute("aria-hidden", "true");
   canvas.className = "living-face";
-  const ctx = canvas.getContext("2d");
+  const page = canvas.getContext("2d");
+  let ctx = page;
   const eyes = [[420,631,1,"claude"], [523,631,-1,"gpt"], [471.6,566,0,"gemini"]];
   // Painted irises, the same ones as in the logo. Until they are loaded the eye is one flat colour.
   const iris = {};
@@ -33,12 +34,36 @@ const F={
     iris[name].onload = () => { last = 0; if (visible) frame(); };
     iris[name].src = "/static/look/iris_"+name+".webp";
   }
-  function paintEye(name,w,u,l,p,px,py) {
+  // The robots have old, warm colours, like lit radio tubes. The hood keeps his own.
+  const TUBES = {claude:"#dc6f22",gpt:"#83a648",gemini:"#5f8fae",host:"#c0708c",lid:["#5d3d26","#c79a62"]};
+  const isRobot = () => hostChoice !== "hood";
+  const palette = () => isRobot() ? TUBES : COL[look()];
+  const irisReady = name => iris[name].complete && iris[name].naturalWidth;
+  const warm = {};
+  function warmIris(name) {
+    if (warm[name]) return warm[name];
+    const picture = iris[name], c = document.createElement("canvas");
+    c.width = picture.naturalWidth;
+    c.height = picture.naturalHeight;
+    const x = c.getContext("2d");
+    x.drawImage(picture,0,0);
+    const data = x.getImageData(0,0,c.width,c.height), p = data.data, tone = [1.19,.97,.73];
+    for (let i=0;i<p.length;i+=4) {
+      const grey = (p[i]+p[i+1]+p[i+2])/3;
+      for (let k=0;k<3;k++) p[i+k] = 255*Math.max(0,(grey+(p[i+k]-grey)*.66)/255)**1.4*tone[k];
+    }
+    x.putImageData(data,0,0);
+    return warm[name] = c;
+  }
+  // A colour, half way to warm white.
+  const hot = (hex,k) => "rgb("+[255,228,186].map((v,i) => Math.round(parseInt(hex.slice(i*2+1,i*2+3),16)*(1-k)+v*k)).join(",")+")";
+
+  function paintEye(name,w,u,l,p,px,py,lamp) {
     const top = -u, low = l;
     ctx.shadowBlur = 0;
     // The iris is a little bigger than the eye and moves with the look.
     const r = w*1.12;
-    ctx.drawImage(iris[name],px*.55-r,py*.7+(low+top)*.12-r,r*2,r*2);
+    ctx.drawImage(lamp ? warmIris(name) : iris[name],px*.55-r,py*.7+(low+top)*.12-r,r*2,r*2);
     // The lid throws a shadow on the glass.
     const shade = ctx.createLinearGradient(0,top,0,low);
     shade.addColorStop(0,"rgba(4,1,8,.72)");
@@ -54,9 +79,9 @@ const F={
       ctx.fillStyle = "#040107";
       ctx.fill(slit);
     }
-    ctx.fillStyle = "rgba(255,255,255,.92)";
+    ctx.fillStyle = lamp ? "rgba(255,226,180,.8)" : "rgba(255,255,255,.92)";
     ctx.beginPath();
-    ctx.ellipse(px*.3-w*.27,top*.35+low*.02,w*.075,w*.10,-.5,0,7);
+    ctx.ellipse(px*.3+w*(lamp ? lamp[0]*.5 : -.27),top*.35+low*.02,w*.075,w*.10,-.5,0,7);
     ctx.fill();
   }
   const heart = new Path2D("M0 25C-13 13 -31 3 -30 -10C-29 -25 -8 -27 0 -11C8 -27 29 -25 30 -10C31 3 13 13 0 25Z");
@@ -166,7 +191,7 @@ const F={
   }
 
   // Hands while talking: a new one about every 3 seconds, with a pause in between.
-  const TALK = ["","wave","","shrug","","thumb"];
+  const TALK = ["talk","","shrug","","talk","","thumb"];
   let talkStart = 0;
   function talkHand(now) {
     const step = Math.floor((now-talkStart+900)/1600);
@@ -197,6 +222,12 @@ const F={
       ctx.fillRect(x-78,538,156,156);
     }
     ctx.globalAlpha = 1;
+    drawFace(f,t,still,L,color);
+  }
+
+  // Eyes and mouth. With a lamp they belong to a robot: painted glass, bronze lids and a shine that follows the lamp.
+  function drawFace(f,t,still,L,color,lamp) {
+    const colors = palette(), sin = Math.sin, beat = .5+.5*Math.cos(t*Math.PI*4);
     const blink = !still && t>blinkAt ? Math.max(.06,Math.abs((t-blinkAt)/.085-1)) : 1;
     for (const [x,y,side,name] of eyes) {
       const shut = f.talk && speaking !== "host" && speaking !== name;
@@ -210,14 +241,39 @@ const F={
       const scale = 1.2*(f.heart && side && !still ? 1+.07*sin(t*4) : speaking===name ? 1.08+L*.05 : 1);
       ctx.scale(scale,scale);
       const path = f.heart && side ? heart : new Path2D('M'+(-w)+' 0Q0 '+(-2*u)+' '+w+' 0Q0 '+(2*l)+' '+(-w)+' 0Z');
+      const painted = lamp && irisReady(name);
+      if (lamp) {
+        // The eye lights the dark glass around it a little.
+        const halo = ctx.createRadialGradient(0,0,4,0,0,w*1.9);
+        halo.addColorStop(0,colors[name]+"26");
+        halo.addColorStop(1,colors[name]+"00");
+        ctx.fillStyle = halo;
+        ctx.fillRect(-w*2,-w*2,w*4,w*4);
+      }
       ctx.fillStyle = ctx.shadowColor = colors[name];
-      ctx.shadowBlur = 5;
+      ctx.shadowBlur = lamp ? 7 : 5;
       ctx.fill(path);
+      if (painted && (shut || !eye.p)) {
+        // Closed or smiling: the same painted glass, not one flat colour.
+        ctx.save();
+        ctx.clip(path);
+        ctx.shadowBlur = 0;
+        ctx.globalAlpha = .8;
+        ctx.drawImage(warmIris(name),-w*1.5,-w*1.5-u*.55,w*3,w*3);
+        const top = -Math.max(u,-l,6)*1.05, glass = ctx.createLinearGradient(0,top,0,top+30);
+        glass.addColorStop(0,hot(colors[name],.5));
+        glass.addColorStop(.3,colors[name]+"70");
+        glass.addColorStop(1,"rgba(12,4,8,.72)");
+        ctx.globalAlpha = .72;
+        ctx.fillStyle = glass;
+        ctx.fillRect(-w*1.2,-70,w*2.4,140);
+        ctx.restore();
+      }
       if (!shut && eye.p) {
         const px = gx*(!side && f.look?-.8:.85), py = gy*.5+(l-u)*.3;
         ctx.save();
         ctx.clip(path);
-        if (iris[name].naturalWidth) paintEye(name,w,u,l,eye.p,px,py);
+        if (irisReady(name)) paintEye(name,w,u,l,eye.p,px,py,lamp);
         else {
           ctx.shadowBlur = 0;
           ctx.fillStyle = "#050208";
@@ -228,17 +284,24 @@ const F={
         ctx.restore();
         // A fine metal lid, heavier on top.
         ctx.shadowBlur = 0;
-        ctx.strokeStyle = "rgba(206,198,220,.55)";
+        ctx.strokeStyle = lamp ? TUBES.lid[0] : "rgba(206,198,220,.55)";
         ctx.lineWidth = 1.1;
         ctx.stroke(path);
         ctx.strokeStyle = "rgba(214,206,228,.9)";
+        if (lamp) {
+          const bronze = ctx.createLinearGradient(-w,0,w,0);
+          bronze.addColorStop(0,TUBES.lid[0]);
+          bronze.addColorStop(Math.max(.12,Math.min(.88,.5+lamp[0]*.55)),TUBES.lid[1]);
+          bronze.addColorStop(1,TUBES.lid[0]);
+          ctx.strokeStyle = bronze;
+        }
         ctx.lineWidth = 2;
         ctx.stroke(new Path2D('M'+(-w)+' 0Q0 '+(-2*u)+' '+w+' 0'));
       }
       ctx.restore();
     }
     ctx.fillStyle = ctx.shadowColor = color;
-    ctx.shadowBlur = 2;
+    ctx.shadowBlur = lamp ? 7 : 2;
     for (let i=0;i<17;i++) {
       const z=(i-8)/8, env=Math.exp(-z*z*2.2);
       let h=5+f.m.a*34*env*(still?.8:.8+.2*sin(t*1.6+i));
@@ -251,6 +314,19 @@ const F={
       ctx.beginPath();
       ctx.roundRect(x-2.3,y-h/2,4.6,h,2.3);
       ctx.fill();
+      if (lamp) {
+        // A hot thread in the middle of each bar, like a lit tube.
+        const thread = ctx.createLinearGradient(x-2.3,0,x+2.3,0);
+        thread.addColorStop(0,"rgba(12,4,8,.45)");
+        thread.addColorStop(.5,hot(color,.55));
+        thread.addColorStop(1,"rgba(12,4,8,.45)");
+        ctx.save();
+        ctx.shadowBlur = 0;
+        ctx.globalAlpha = .75;
+        ctx.fillStyle = thread;
+        ctx.fill();
+        ctx.restore();
+      }
     }
     if (f.tear) {
       ctx.fillStyle="#bfe0ff";
@@ -260,105 +336,43 @@ const F={
     }
   }
 
-  const poses = new Map();
-  let currentPose = "rest", oldPose = "rest", changed = 0;
+  // A robot's face is painted on its own sheet. Then a thin coat of his dark brown goes over the paint only.
+  const paint = document.createElement("canvas").getContext("2d");
+  function drawTubes(f,t,still,L,color,lamp,scale) {
+    const w = 330, h = 290, wide = Math.ceil(w*scale), high = Math.ceil(h*scale);
+    if (paint.canvas.width !== wide || paint.canvas.height !== high) { paint.canvas.width = wide; paint.canvas.height = high; }
+    paint.setTransform(1,0,0,1,0,0);
+    paint.clearRect(0,0,wide,high);
+    paint.setTransform(scale,0,0,scale,-(471.6-w/2)*scale,-(634-h/2)*scale);
+    ctx = paint;
+    drawFace(f,t,still,L,color,lamp);
+    ctx = page;
+    paint.setTransform(1,0,0,1,0,0);
+    paint.globalCompositeOperation = "source-atop";
+    paint.globalAlpha = .16;
+    paint.shadowBlur = 0;
+    paint.fillStyle = "#1d0f0a";
+    paint.fillRect(0,0,wide,high);
+    paint.globalAlpha = 1;
+    paint.globalCompositeOperation = "source-over";
+    page.drawImage(paint.canvas,471.6-w/2,634-h/2,w,h);
+  }
+
   const opening = performance.now();
-  function loadPoses() {
-    if (poses.size) return;
-    const rest = new Image();
-    poses.set("rest",rest);
-    rest.onload = () => {
-      for (const key of ["wave","thumb","palm","shrug","rock","shut","only_c","only_g","only_p"]) {
-        const image = new Image();
-        poses.set(key,image);
-        image.onload = () => { if (hostChoice === "mask" && visible) frame(); };
-        image.src = "/static/look/robot/"+key+".webp";
-      }
-      frame();
-    };
-    rest.src = "/static/look/robot/rest.webp";
-  }
-
-  // The chin plate and the dark space behind it, in the 944 by 1120 space of the robot pictures.
-  const chin = new Path2D("M412 629L420 624L463 643L503 626L509 622L515 632L513 645L505 693L502 697L471 716L463 716L432 699L428 692L413 645Z");
-  const throat = new Path2D("M418 628L463 640L508 626L509 668L471 702L440 692L424 662Z");
-  let jaw = 0;
-  function drawJaw(image,t,still,color) {
-    const drop = jaw*44;
-    ctx.save();
-    ctx.globalCompositeOperation = "destination-out";
-    ctx.fill(chin);
-    ctx.globalCompositeOperation = "source-over";
-    ctx.fillStyle = "#0b080d";
-    ctx.fill(throat);
-    ctx.fillStyle = ctx.shadowColor = color;
-    ctx.shadowBlur = 6;
-    for (let i=0;i<9;i++) {
-      const z = (i-4)/4, h = 6+jaw*(58-30*Math.abs(z))*(still ? .8 : .6+.4*Math.abs(Math.sin(t*(7+i%4)+i*1.9)));
-      ctx.beginPath();
-      ctx.roundRect(463+z*36-3,630+drop*.55-11*Math.abs(z)-h/2,6,h,3);
-      ctx.fill();
+  function drawRobot(key,f,t,still,L,now,scale) {
+    if (!hostRobots.ready(hostChoice)) { // the plain picture, until his parts are loaded
+      const w = 944/GROW, h = 1120/GROW;
+      ctx.drawImage(portrait,472-w/2,1120-h,w,h);
+      return false;
     }
-    ctx.shadowBlur = 0;
-    ctx.translate(0,drop);
-    ctx.clip(chin);
-    ctx.drawImage(image,0,0);
-    ctx.restore();
-  }
-
-  function drawRobot(key,t,still,L,now) {
-    const voice = {claude:"only_c",gemini:"only_g",gpt:"only_p"}[speaking];
     const gesture = {happy:"thumb",roll:"palm",conf:"shrug",music:"rock",love:"rock"}[key];
     const greeting = !still && now-opening < 4000 && !blocked && key==="rest";
-    const blink = !still && t>blinkAt && t<blinkAt+.17;
-    const hand = speaking && !still && !serious ? talkHand(now) : "";
-    const pose = hand || voice || gesture || (greeting ? "wave" : blink ? "shut" : "rest");
-    if (pose !== currentPose && poses.get(pose)?.naturalWidth) {
-      oldPose = currentPose;
-      currentPose = pose;
-      changed = now;
-    }
-    canvas.dataset.pose = currentPose;
-    const mix = still ? 1 : Math.min(1,(now-changed)/150);
-    const breath = still ? 1 : 1+.009*Math.sin(t*1.25);
-    const f = F[key], move = sway(key,t);
-    const hop = !still && key==="happy" ? Math.abs(Math.sin(t*3.6))*16 : 0;
-    ctx.translate(472+(still?0:move.side),1110+(still?0:5*Math.sin(t*1.25))-hop);
-    ctx.rotate(((f.tilt||0)*.7+(still?0:move.turn))*Math.PI/180);
-    ctx.scale(1,breath);
-    ctx.translate(-472,-1120);
-    if (mix<1) {
-      ctx.globalAlpha = 1-mix;
-      ctx.drawImage(poses.get(oldPose),0,0);
-      ctx.globalCompositeOperation = "lighter";
-    }
-    ctx.globalAlpha = mix;
-    ctx.drawImage(poses.get(currentPose)?.naturalWidth ? poses.get(currentPose) : portrait,0,0);
-    ctx.globalCompositeOperation = "source-over";
-    ctx.globalAlpha = 1;
-    // The hands come from the gesture picture, the eyes still show which AI is talking.
-    if (hand && voice && currentPose === hand && poses.get(voice)?.naturalWidth) {
-      ctx.save();
-      ctx.beginPath();
-      ctx.ellipse(463,425,150,128,0,0,7);
-      ctx.clip();
-      ctx.drawImage(poses.get(voice),0,0);
-      ctx.restore();
-    }
-    // The chin follows the voice down fast and up a little slower.
-    jaw += ((speaking ? L : 0)-jaw)*(still ? 1 : L>jaw ? .75 : .4);
-    if (jaw > .02) drawJaw(poses.get(currentPose)?.naturalWidth ? poses.get(currentPose) : portrait,t,still,COL[look()][speaking] || COL[look()].host);
-    if (speaking) {
-      ctx.globalAlpha = .25+L*.7;
-      for (const x of [213,750]) {
-        const glow = ctx.createRadialGradient(x,442,0,x,442,125);
-        glow.addColorStop(0,COL[look()][speaking] || COL[look()].host);
-        glow.addColorStop(1,"transparent");
-        ctx.fillStyle = glow;
-        ctx.fillRect(x-125,317,250,250);
-      }
-    }
-    return mix<1 || jaw>.02;
+    const pose = speaking ? still || serious ? "" : talkHand(now) : gesture || (greeting ? "wave" : "");
+    const color = TUBES[speaking] || TUBES.host;
+    const busy = hostRobots.draw(ctx,{who:hostChoice,f,t,still,L,speaking,color,pose,scale,gx,move:sway(key,t),
+      face:lamp => drawTubes(f,t,still,L,color,lamp,Math.min(2,scale))});
+    canvas.dataset.pose = hostRobots.pose() || "rest";
+    return busy;
   }
 
   function frame() {
@@ -379,9 +393,8 @@ const F={
     ctx.translate((canvas.width-944*scale)/2,canvas.height-1120*scale);
     ctx.scale(scale,scale);
     const volume = still ? .6 : speaking ? loudness() : 0;
-    const robot = hostChoice === "mask";
-    const blending = robot && drawRobot(key,t,still,volume,now);
-    if (!robot) drawHood(f,t,still,volume);
+    const blending = isRobot() && drawRobot(key,f,t,still,volume,now,scale);
+    if (!isRobot()) drawHood(f,t,still,volume);
     ctx.restore();
     if (!still) {
       const interval = blending || speaking || t>blinkAt-.2 ? 42 : key==="rest" || key==="sleep" ? 80 : 50;
@@ -420,7 +433,7 @@ const F={
     // In the narrow List the chat covers his lower half. Stay in the part one can see.
     const sheet = home.closest(".stage") && document.querySelector(".panel-wrap")?.getBoundingClientRect();
     const floor = sheet && sheet.left < face.right && sheet.top < face.bottom ? sheet.top : box.bottom+60;
-    let x = middle+w*.34;
+    let x = middle+w*(isRobot() ? .47 : .34); // the robots have wide shoulders
     // No room on his right: left of him in List. In Comic his bubble is there, so over his shoulder.
     if (x > box.right-50) x = sheet ? middle-w*.34-44 : box.right-50;
     const y = Math.min(face.bottom-Math.max(50,face.height*.26),floor-56);
@@ -428,17 +441,19 @@ const F={
     swap.style.top = Math.round(y-base.top+(swap.offsetParent?.scrollTop || 0))+"px";
   }
 
+  // A robot needs room for his arms, so his canvas is bigger than the picture. He stands on the same floor.
+  const GROW = 1.28;
   function resize() {
     if (!portrait || !portrait.offsetWidth) return;
-    const w = portrait.offsetWidth, h = portrait.offsetHeight;
-    const width = Math.min(w > 300 ? 780 : 420,Math.round(w*Math.max(1.5,Math.min(2,window.devicePixelRatio || 1)))), height = Math.round(width*h/w);
+    const grow = isRobot() ? GROW : 1, w = portrait.offsetWidth*grow, h = portrait.offsetHeight*grow;
+    const width = Math.min((portrait.offsetWidth > 300 ? 780 : 420)*grow,Math.round(w*Math.max(1.5,Math.min(2,window.devicePixelRatio || 1)))), height = Math.round(width*h/w);
     if (canvas.width !== width || canvas.height !== height) {
       canvas.width = width;
       canvas.height = height;
       last = 0;
     }
     placeSwap();
-    Object.assign(canvas.style,{left:portrait.offsetLeft+"px",top:portrait.offsetTop+"px",width:w+"px",height:h+"px"});
+    Object.assign(canvas.style,{left:portrait.offsetLeft-(w-portrait.offsetWidth)/2+"px",top:portrait.offsetTop-(h-portrait.offsetHeight)+"px",width:w+"px",height:h+"px"});
     frame();
   }
   const observer = new IntersectionObserver(entries => {
@@ -453,7 +468,7 @@ const F={
     const reader = byId("comicReader");
     const next = document.body.classList.contains("live-mode") ? byId("liveHost") : document.body.classList.contains("code-room-mode") ? null : reader.offsetWidth ? reader.querySelector(".comic-reader-host-img") :
       document.body.classList.contains("focus-mode") ? byId("focusHost") :
-      document.body.classList.contains("view-list") ? byId(hostChoice === "mask" ? "hostMask" : "hostHood") :
+      document.body.classList.contains("view-list") ? byId(isRobot() ? "hostMask" : "hostHood") :
       document.querySelector("#comicGrid .comic-host-img");
     const key = face();
     canvas.dataset.face = key;
@@ -477,8 +492,8 @@ const F={
       size.observe(portrait);
     }
     if (!portrait) return;
-    if (hostChoice === "mask") loadPoses();
-    const src = hostChoice === "mask" ? "/static/look/robot/rest.webp" : "/static/look/"+look()+"_blank.webp";
+    if (isRobot()) hostRobots.load(hostChoice,() => { last = 0; if (visible) frame(); });
+    const src = isRobot() ? hostRobots.still(hostChoice) : "/static/look/"+look()+"_blank.webp";
     if (portrait.getAttribute("src") !== src) portrait.src = src;
     resize();
   }

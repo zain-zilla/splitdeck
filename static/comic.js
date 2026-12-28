@@ -656,7 +656,7 @@
 
     const $ = (id) => document.getElementById(id);
 
-    const hostImage = () => ctx.getHost() === "mask" ? "/static/look/robot/rest.webp" :
+    const hostImage = () => ctx.getHost() !== "hood" ? hostRobots.still(ctx.getHost()) :
       document.body.classList.contains("comic-theme-punk") ? "/static/look/punk_blank.webp" : "/static/look/alien_blank.webp";
 
     function currentRounds() {

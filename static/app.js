@@ -71,7 +71,11 @@ function writeStorage(key, value) {
   }
 }
 
-let hostChoice = readStorage("splitdeck.host", "hood") === "mask" ? "mask" : "hood";
+// The hood, or one of the robots. "mask" was the first robot; whoever chose him gets Roadie.
+const HOSTS = ["hood", ...hostRobots.names];
+let hostChoice = readStorage("splitdeck.host", "hood").replace("mask", "roadie");
+if (!HOSTS.includes(hostChoice)) hostChoice = "hood";
+if (readStorage("splitdeck.host", "hood") !== hostChoice) writeStorage("splitdeck.host", hostChoice);
 let calmPref = readStorage("splitdeck.calm", "0") === "1";
 let viewMode = readStorage("splitdeck.view", "comic") === "list" ? "list" : "comic";
 let comicView = null;
@@ -131,7 +135,10 @@ function syncHostImages() {
   const mask = el("hostMask");
   if (!hood || !mask) return;
   const still = shouldUseStill();
-  if (hostChoice === "mask") {
+  if (hostChoice !== "hood") {
+    mask.dataset.still = mask.dataset.anim = hostRobots.still(hostChoice);
+    mask.alt = hostChoice === "tape" ? "Your radio host: a tape machine with two reels and three eyes" :
+      "Your radio host: Roadie, a worn metal robot with cable hair, headphones and three eyes";
     mask.classList.remove("hidden-host");
     hood.classList.add("hidden-host");
     setImgSrcIfChanged(mask, still ? mask.dataset.still : mask.dataset.anim);
@@ -212,7 +219,7 @@ function setViewMode(mode, { persist = true } = {}) {
 }
 
 function swapHost() {
-  hostChoice = hostChoice === "hood" ? "mask" : "hood";
+  hostChoice = HOSTS[(HOSTS.indexOf(hostChoice) + 1) % HOSTS.length];
   writeStorage("splitdeck.host", hostChoice);
   comicView?.render({forceRebuild:true});
   syncHostImages();

@@ -709,7 +709,7 @@
         main.append(pics);
       }
 
-      // 2. Host: Hood or Robot (splitdeck.host, #comicMoreSwapHost)
+      // 2. Host: Hood, Roadie or Tape machine (splitdeck.host, #comicMoreSwapHost)
       const swapHostBtn = $("comicMoreSwapHost");
       if (swapHostBtn) {
         const grp = makeNode("div", {
@@ -718,36 +718,29 @@
           "aria-label": "Host",
           "data-mirror-for": "comicMoreSwapHost",
         });
-        const btnHood = makeNode("button", { type: "button", "data-host-choice": "hood", "aria-pressed": "false" }, "Hood");
-        const btnMask = makeNode("button", { type: "button", "data-host-choice": "mask", "aria-pressed": "false" }, "Robot");
-        grp.append(btnHood, btnMask);
+        const hosts = [["hood", "Hood"], ["roadie", "Roadie"], ["tape", "Tape machine"]].map(([value, name]) =>
+          ({ value, btn: makeNode("button", { type: "button", "data-host-choice": value, "aria-pressed": "false" }, name) }));
+        grp.append(...hosts.map((item) => item.btn));
 
-        const currentHost = () => {
-          const maskImg = $("hostMask");
-          if (maskImg) return maskImg.classList.contains("hidden-host") ? "hood" : "mask";
-          return readStore(STORAGE_HOST, "hood") === "mask" ? "mask" : "hood";
-        };
+        const currentHost = () => readStore(STORAGE_HOST, "hood");
+        // The real button goes round all hosts, so press it until the right one is there.
         const chooseHost = (want) => {
-          if (currentHost() !== want) {
-            const real = $("comicMoreSwapHost");
-            if (real) real.click();
-          }
+          for (let i = 0; i < hosts.length && currentHost() !== want; i++) $("comicMoreSwapHost").click();
           scheduleSync();
         };
-        btnHood.addEventListener("click", () => chooseHost("hood"));
-        btnMask.addEventListener("click", () => chooseHost("mask"));
+        for (const item of hosts) item.btn.addEventListener("click", () => chooseHost(item.value));
 
         const syncHost = () => {
           const cur = currentHost();
-          btnHood.classList.toggle("on", cur === "hood");
-          btnHood.setAttribute("aria-pressed", String(cur === "hood"));
-          btnMask.classList.toggle("on", cur === "mask");
-          btnMask.setAttribute("aria-pressed", String(cur === "mask"));
+          for (const { value, btn } of hosts) {
+            btn.classList.toggle("on", value === cur);
+            btn.setAttribute("aria-pressed", String(value === cur));
+          }
         };
         on(swapHostBtn, "click", scheduleSync);
         if ($("btnSwapHost")) on($("btnSwapHost"), "click", scheduleSync);
         if ($("btnHostStage")) on($("btnHostStage"), "click", scheduleSync);
-        if ($("hostMask")) observe($("hostMask"), { attributes: true, attributeFilter: ["class"] }, scheduleSync);
+        if ($("hostMask")) observe($("hostMask"), { attributes: true, attributeFilter: ["class", "alt"] }, scheduleSync);
         registerSync(syncHost);
         main.append(makeRow("Host", "Who talks to you", grp, { controlKey: "comicMoreSwapHost" }));
       }

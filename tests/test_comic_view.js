@@ -191,7 +191,7 @@ async function checkRealWindow() {
       if (node.querySelector(".comic-say").clientWidth < 200) issues.push("829px narrow text");
     }
   }
-  for (const name of ["hood","mask"]) {
+  for (const name of ["hood","roadie","tape"]) {
     const img = grid.querySelector(".comic-host-img");
     await img.decode();
     stage.scrollTop = stage.scrollHeight;
@@ -298,7 +298,7 @@ async function checkMoreMenu() {
     const bubble = host.querySelector(".comic-bubble").getBoundingClientRect();
     if (r.height !== 44 || r.width !== 44 || (r.bottom > bubble.top && r.left < bubble.right))
       issues.push("Host swap size or overlap " + JSON.stringify({width:innerWidth, r, bubble}));
-    for (const image of ["robot/rest.webp","alien_blank.webp"]) {
+    for (const image of ["robots/roadie_still.webp","robots/tape_still.webp","alien_blank.webp"]) {
       click(swap);
       const avatar = host.querySelector(".comic-host-img");
       await avatar.decode();
@@ -561,7 +561,7 @@ function checkFixes(warnings) {
   check(16, swap?.closest('[data-seat="host"]') && swap.offsetHeight >= 44, "one small host button next to the avatar");
   swap.click();
   check(16, hostChoice !== was && host().includes("Hello"), "the button changes the host and stays on the page");
-  el("hostSwap").click();
+  while (hostChoice !== was) el("hostSwap").click();
   comicView.showTarget("gpt");
   check(16, panel("gpt")?.innerText.includes("From gpt") && !host(), "back to an AI");
   currentState.messages = [{...question, id: 9040}, ...["claude","gemini","gpt"].map((seat, i) => ({id: 9041 + i, sender: seat, kind: "chat", content: "Old " + seat})), ...page(9050, "gpt")];
@@ -709,8 +709,8 @@ function checkFixes(warnings) {
   currentState.missing_cards = [];
   show();
   el("comicMoreSwapHost").click();
-  check(13, panel("host").querySelector("img").src.endsWith("/robot/rest.webp"), "mask selected");
-  el("comicMoreSwapHost").click();
+  check(13, panel("host").querySelector("img").src.endsWith("/robots/roadie_still.webp"), "Roadie selected");
+  while (hostChoice !== "hood") el("comicMoreSwapHost").click();
   comicView.startLiveTurn("note");
   comicView.onLiveEvent({type:"user_message",target:"note",message:{...question,id:12345}});
   currentState.messages = [{...question,id:12345}];
@@ -1143,38 +1143,75 @@ async function main() {
   });
   await checkLook("punk", errors);
   await evaluate(async () => {
-    swapHost();
+    const wait = ms => new Promise(r => setTimeout(r,ms));
+    while (hostChoice !== "roadie") swapHost();
     const canvas = document.querySelector(".living-face");
-    for (const [seat,pose] of [["claude","only_c"],["gemini","only_g"],["gpt","only_p"]]) {
-      hostFace.speak(seat);
-      for (let i=0; i<30 && canvas.dataset.pose !== pose; i++) await new Promise(r=>setTimeout(r,50));
-      if (canvas.dataset.pose !== pose) throw Error("Punk robot eye "+seat+" got "+canvas.dataset.pose);
-    }
+    const pose = async (want, why) => {
+      for (let i=0; i<80 && canvas.dataset.pose !== want; i++) await wait(50);
+      if (canvas.dataset.pose !== want) throw Error(why+", got "+canvas.dataset.pose);
+    };
+    for (let i=0; i<100 && !hostRobots.ready("roadie"); i++) await wait(50);
     const calmState = {messages: [], project: {id: -1}, missing_cards: []};
     const update = hostFace.update;
     hostFace.update = () => {}; // the page keeps polling, it must not change this state
-    update({...calmState, approvals: [{status: "pending"}]});
+    update({...calmState, approvals: []});
     const wasCalm = document.body.classList.contains("calm");
     document.body.classList.remove("calm");
+    // The hands follow the mood.
+    for (const [mood,hands] of [["happy","thumb"],["roll","palm"],["conf","shrug"],["music","rock"]]) {
+      hostFace.pulse(mood);
+      await pose(hands,"Roadie's hands for "+mood);
+    }
+    update({...calmState, approvals: [{status: "pending"}]});
     hostFace.speak("claude");
-    for (let i=0; i<40 && canvas.dataset.pose !== "wave"; i++) await new Promise(r=>setTimeout(r,50));
-    if (canvas.dataset.pose !== "wave") throw Error("No hands while talking, got "+canvas.dataset.pose);
+    await pose("talk","No hands while talking");
     document.body.classList.add("calm");
-    await new Promise(r=>setTimeout(r,200));
-    if (canvas.dataset.pose !== "only_c") throw Error("Calm mode moves, got "+canvas.dataset.pose);
+    await wait(200);
+    if (canvas.dataset.pose !== "rest") throw Error("Calm mode moves, got "+canvas.dataset.pose);
+    const still = canvas.toDataURL();
+    await wait(200);
+    if (still !== canvas.toDataURL()) throw Error("Calm mode moves");
     document.body.classList.remove("calm");
     update({...calmState, approvals: [], messages: [{id: 1, sender: "system", kind: "error", content: "Failed"}]});
     hostFace.speak("gpt");
     for (let i=0; i<50; i++) {
-      await new Promise(r=>setTimeout(r,50));
-      if (i > 8 && canvas.dataset.pose === "wave") throw Error("Hands next to an error");
+      await wait(50);
+      if (i > 8 && canvas.dataset.pose !== "rest") throw Error("Hands next to an error");
     }
+    // The lamp stands still. When he turns, the light moves over his helmet.
+    const helmet = side => {
+      const c = document.createElement("canvas");
+      c.width = 472;
+      c.height = 560;
+      const x = c.getContext("2d");
+      x.scale(.5,.5);
+      hostRobots.draw(x,{who:"roadie",f:{m:{},cup:0},t:performance.now()/1000,still:false,L:0,speaking:"",color:"#c0708c",pose:"",scale:.5,gx:0,move:{turn:0,side},face() {}});
+      const light = left => x.getImageData(left,215,30,30).data.reduce((sum,v,i) => i%4 === 3 ? sum : sum+v,0);
+      const shift = side*.35;
+      return light(Math.round(176+shift))/light(Math.round(266+shift));
+    };
+    const before = hostRobots.light();
+    const canMove = hostRobots.light("moving") === "moving"; // not without WebGL
+    const [turnedLeft,turnedRight] = [helmet(-40),helmet(40)];
+    hostRobots.light("still");
+    const fixed = helmet(0);
+    hostRobots.light(before);
+    window.robotLight = [canMove,turnedLeft,turnedRight,fixed];
+    if ((canMove && Math.abs(turnedLeft-turnedRight) < .3) || !(fixed > 1)) throw Error("Light does not move: "+[turnedLeft,turnedRight,fixed]);
+    // The tape machine has no arms.
+    swapHost();
+    for (let i=0; i<100 && !hostRobots.ready("tape"); i++) await wait(50);
     update({...calmState, approvals: []});
+    hostFace.speak("");
+    hostFace.pulse("happy");
+    await wait(400);
+    if (hostChoice !== "tape" || canvas.dataset.pose !== "rest") throw Error("Tape machine "+hostChoice+" "+canvas.dataset.pose);
     hostFace.update = update;
     document.body.classList.toggle("calm", wasCalm);
-    hostFace.speak("");
     swapHost();
+    if (hostChoice !== "hood") throw Error("Three hosts, then the first again");
   });
+  console.log("Robot light: moving, turned left, turned right, still", await evaluate(() => window.robotLight));
   await evaluate(() => {
     const grid = el("comicGrid");
     const paper = grid.querySelector(".comic-paper");

@@ -323,10 +323,10 @@ async function rounds() {
   // 6. Lazy host loading + Host choice & Calm mode remembered in localStorage
   check(!el("hostMask").getAttribute("src"), "mask image not loaded before swap");
   el("btnSwapHost").click();
-  check(el("hostMask").getAttribute("src") && localStorage.getItem("splitdeck.host") === "mask", "host swapped and remembered");
+  check(el("hostMask").getAttribute("src") && localStorage.getItem("splitdeck.host") === "roadie", "host swapped and remembered");
   el("btnCalm").click();
   check(document.body.classList.contains("calm") && localStorage.getItem("splitdeck.calm") === "1", "calm mode toggled and remembered");
-  check(el("hostMask").getAttribute("src").endsWith("/robot/rest.webp"), "calm mode uses resting robot");
+  check(el("hostMask").getAttribute("src").endsWith("/robots/roadie_still.webp"), "calm mode uses resting robot");
 
   // 7. No ring and no percent when no real usage number exists
   const claudeRing = document.querySelector('[data-ring="claude"]');
