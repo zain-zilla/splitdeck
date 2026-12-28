@@ -12,8 +12,8 @@ def test_every_symbol_has_a_name():
 
 
 def test_sound_lives_in_more_and_host_box_is_gone():
-    more = HTML[HTML.index('class="comic-more-grid"'):]
-    assert more.index("comicMoreSound") < more.index("comicMoreFocus")
+    more = HTML[HTML.index('id="comicMorePanel"'):]
+    assert more.index("comicMoreFocus") < more.index("comicMoreSound") < more.index("comic-more-row")
     assert "comicSwapHost" not in HTML
     assert Path("static/look/shell_punk3.webp").stat().st_size < 400_000
 

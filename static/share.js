@@ -36,7 +36,7 @@ const shareFiles = (() => {
 
   async function add(files) {
     if (!files.length) return;
-    if (!currentProjectId) return showRoundNotice("Create or select a project first (/new).");
+    if (!currentProjectId) return showRoundNotice("Pick or create a project first.");
     const project = currentProjectId, mine = list();
     showRoundNotice("");
     setWeb(false);                                                              // never my files and the web together
@@ -153,7 +153,7 @@ const shareFiles = (() => {
     return box;
   }
 
-  el("btnAttach").onclick = () => currentProjectId ? pick.click() : showRoundNotice("Create or select a project first (/new).");
+  el("btnAttach").onclick = () => currentProjectId ? pick.click() : showRoundNotice("Pick or create a project first.");
   pick.onchange = () => { add([...pick.files]); pick.value = ""; };
 
   document.addEventListener("paste", e => {

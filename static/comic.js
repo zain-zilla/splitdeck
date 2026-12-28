@@ -400,6 +400,14 @@
       : who + " did not answer this one. It was stopped or interrupted.";
   }
 
+  const isFresh = question => !question || question.kind === "brief";
+  // The first page of a new project: name of the button, who gets it, what stands in the message box. Without a name it opens live mode.
+  const HELLO = [
+    ["Ask all three", "all", "What should I do first?"],
+    ["Find the weak spots", "all", "Find the weak spots in this idea: "],
+    ["Talk out loud", "", ""],
+  ];
+
   // A page with one avatar and one sentence.
   function coverPanel(seat, text) {
     return { seat, order: 0, solo: true, title: SEAT_NAMES[seat], kind: "welcome", messageId: null, fullText: text,
@@ -472,8 +480,9 @@
       kind = "welcome";
       const user = round.userMessage;
       const note = user?.kind === "note" || user?.target === "note" || /^@note\b/i.test(user?.content || "");
-      parts.push(note ? "Note saved." : user ? unanswered(user, working)
-        : projectBrief ? "Ready. " + projectBrief : "Send a message below to start talking with Claude, Gemini, and GPT.");
+      const fresh = isFresh(user);
+      if (fresh) kind = "hello";
+      parts.push(note ? "Note saved." : fresh ? "Hi. What are we working on?" : unanswered(user, working));
     }
     panels.push({
       seat: "host", title: summary ? "Host summary" : "Host", kind,
@@ -1026,6 +1035,24 @@
         actions.appendChild(retry);
       }
 
+      if (panel.kind === "hello") for (const [name, target, words] of HELLO) {
+        const start = document.createElement("button");
+        start.type = "button";
+        start.className = "comic-btn secondary";
+        start.textContent = name;
+        start.onclick = event => {
+          event.stopPropagation();
+          if (!target) return $("btnLive").click();
+          ctx.pickTarget(target);
+          const input = $("chatInput");
+          if (!input.value.trim()) input.value = words; // never over my own draft, and never sent by itself
+          input.dispatchEvent(new Event("input", { bubbles: true }));
+          input.focus();
+          input.setSelectionRange(input.value.length, input.value.length);
+        };
+        actions.appendChild(start);
+      }
+
       if (panel.needsSummariseButton) {
         const btnSum = document.createElement("button");
         btnSum.type = "button";
@@ -1074,7 +1101,7 @@
         panel.fullText &&
         !panel.thinking &&
         panel.kind !== "stopped" &&
-        panel.kind !== "welcome" &&
+        !["welcome", "hello"].includes(panel.kind) &&
         panel.kind !== "host_prompt"
       ) {
         const btnPlay = document.createElement("button");
@@ -1237,7 +1264,7 @@
         panel.fullText &&
         !panel.thinking &&
         !panel.streaming &&
-        !["error", "stopped", "welcome", "host_prompt"].includes(panel.kind) &&
+        !["error", "stopped", "welcome", "hello", "host_prompt"].includes(panel.kind) &&
         (FIXED_AI_ORDER.includes(panel.seat) || panel.kind === "speaker_summary")
       );
     }
@@ -1796,6 +1823,7 @@
       if (!FIXED_AI_ORDER.includes(target) && target !== "all") return;
       const asked = r => r.userMessage?.audience ? r.userMessage.audience.split(",") : [...new Set(r.replies.map(m => m.sender))];
       state.rounds = currentRounds();
+      if (state.rounds.every(r => !r.replies.length && isFresh(r.userMessage))) return; // a new project keeps its hello
       const page = state.rounds.findLastIndex(r => target === "all" ? asked(r).length === 3
         : asked(r).length === 1 && asked(r)[0] === target);
       if (page < 0) return showCover(target === "all" ? "host" : target, target === "all" ? "All three have not answered the same question yet. Ask one below."

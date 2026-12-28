@@ -1662,6 +1662,7 @@
   <link rel="stylesheet" href="/static/top-icons.css" />
   <link rel="stylesheet" href="/static/glass.css" />
   <link rel="stylesheet" href="/static/sources.css" />
+  <link rel="stylesheet" href="/static/polish.css">
 </head>
 <body class="comic-theme-alien view-comic" data-paper="dark"><dialog id="searchCheck" class="grown">
     <p id="searchAsker"></p>
@@ -2157,22 +2158,32 @@
             <h2 class="d metaltext" style="margin:0; font-size:18px;">More</h2>
             <button id="btnCloseComicMore" type="button" class="d plate drawer-close">Close</button>
           </div>
-          <div class="comic-more-grid">
-            <button id="comicMoreSound" type="button" class="d pearl">Sound</button>
-            <button id="comicMoreFocus" type="button" class="d pearl">Focus</button>
-            <button id="comicMoreCode" type="button" class="d pearl">Code</button>
-            <button id="comicMoreSources" type="button" class="d pearl">Sources</button>
-            <button id="comicMoreReading" type="button" class="d pearl">Reading</button>
-            <button id="comicMoreEnergy" type="button" class="d pearl">Energy</button>
-            <button id="comicMoreControl" type="button" class="d plate">Control room</button>
-            <button id="comicMoreCalm" type="button" class="d plate">Calm mode</button>
-            <button id="comicMorePlan" type="button" class="d plate">1. Plan + Check</button>
-            <button id="comicMoreFix" type="button" class="d plate">Fix Loop (F)</button>
-            <button id="comicMoreSummarise" type="button" class="d plate">Summarise</button>
+          <div class="comic-more-grid" data-more="first">
             <button id="comicMoreWhereWasI" type="button" class="d pearl">Where was I?</button>
-            <div id="faceButtons">Faces <span id="faceStatus" role="status"></span></div>
+          </div>
+          <h4>Open</h4>
+          <div class="comic-more-grid">
+            <button id="comicMoreFocus" type="button" class="d plate">Focus</button>
+            <button id="comicMoreCode" type="button" class="d plate">Code</button>
+            <button id="comicMoreSources" type="button" class="d plate">Sources</button>
+            <button id="comicMoreControl" type="button" class="d plate">Control room</button>
+          </div>
+          <h4>Work on it</h4>
+          <div class="comic-more-grid" data-more="three">
+            <button id="comicMorePlan" type="button" class="d plate">Plan and check</button>
+            <button id="comicMoreFix" type="button" class="d plate">Fix it</button>
+            <button id="comicMoreSummarise" type="button" class="d plate">Summarise</button>
+          </div>
+          <h4>Set it up</h4>
+          <div class="comic-more-grid" data-more="three">
+            <button id="comicMoreSound" type="button" class="d plate">Sound</button>
+            <button id="comicMoreEnergy" type="button" class="d plate">Energy</button>
+            <button id="comicMoreCalm" type="button" class="d plate">Calm mode</button>
+            <button id="comicMoreReading" type="button" class="d plate">Reading</button>
             <button id="comicMoreSwapHost" type="button" class="d plate">Change host</button>
           </div>
+          <div id="faceButtons"><h4>Make a face <span id="faceStatus" role="status"></span></h4></div>
+          <h4>For my messages</h4>
           <label class="comic-more-row">
             <span>Look</span>
             <select id="deckLook">
@@ -2181,11 +2192,11 @@
             </select>
           </label>
           <label class="comic-more-row" style="cursor:pointer;">
-            <span>Use tools</span>
+            <span>The AIs may use tools</span>
             <input id="toolsMaster" role="switch" type="checkbox" />
           </label>
           <label class="comic-more-row">
-            <span>Files</span>
+            <span>Read my project files</span>
             <input id="comicMoreUseTools" type="checkbox" />
           </label>
           <label class="comic-more-row">
@@ -2199,11 +2210,11 @@
           <label class="comic-more-row">
             <span>Talk to</span>
             <select id="comicMoreTarget" aria-label="Comic chat target">
-              <option value="gpt">@gpt</option>
-              <option value="claude">@claude</option>
-              <option value="gemini">@gemini</option>
-              <option value="all">Same question</option>
-              <option value="note">@note (0t)</option>
+              <option value="gpt">GPT</option>
+              <option value="claude">Claude</option>
+              <option value="gemini">Gemini</option>
+              <option value="all">All three</option>
+              <option value="note">Note to myself</option>
             </select>
           </label>
         </section>
@@ -2212,7 +2223,7 @@
         <div id="feed" class="feed">
           <div id="messagesList" class="messages-list">
             <div class="msg">
-              <div class="msg-body">Welcome to <b>SplitDeck</b>. Open the project title above (or type <code>/new</code>) to start a project with zero setup tokens.</div>
+              <div class="msg-body">Welcome to <b>SplitDeck</b>. Press the project name above to start or open a project.</div>
             </div>
           </div>
           <div id="inlineDock" class="inline-dock" aria-label="Pending approvals and missing facts">
@@ -2229,8 +2240,9 @@
         <section id="focusView" class="focus-view" aria-hidden="true" aria-label="Focus reading view">
           <div class="focus-inner">
             <button id="focusApprovalBtn" type="button" class="focus-approval-line" hidden></button>
+            <div class="focus-host"><img id="focusHost" alt="SplitDeck host" width="72" height="86"></div>
             <article id="focusCard" class="focus-card" data-seat="host">
-              <div class="focus-card-head"><img id="focusHost" alt="SplitDeck host" width="72" height="86">
+              <div class="focus-card-head">
                 <span id="focusSpeaker" class="focus-speaker">Focus</span>
                 <span id="focusWarningBadge" class="focus-warning-badge" hidden></span>
                 <span id="focusCounter" class="focus-counter" hidden></span>
@@ -2254,8 +2266,8 @@
         <form id="chatForm" class="composer-wrap">
           <div class="action-strip">
             <div class="action-group">
-              <button id="btnPlan" type="button" class="d plate slim-btn" disabled>1. Plan + Check</button>
-              <button id="btnFix" type="button" class="d plate slim-btn" disabled>Fix Loop (F)</button>
+              <button id="btnPlan" type="button" class="d plate slim-btn" disabled>Plan and check</button>
+              <button id="btnFix" type="button" class="d plate slim-btn" title="The builder gets all remarks, then the checkers look again. Key: F" disabled>Fix it</button>
               <button id="btnSummarise" type="button" class="d plate slim-btn" disabled>Summarise</button>
               <button id="btnStopSpeaking" type="button" class="d danger slim-btn" style="display:none;">Stop speaking</button>
             </div>
@@ -2265,11 +2277,11 @@
                 Use files
               </label>
               <select id="chatTarget" class="target-select" title="Who should respond?" aria-label="Chat target">
-                <option value="gpt" selected>@gpt</option>
-                <option value="claude">@claude</option>
-                <option value="gemini">@gemini</option>
-                <option value="all">Same question</option>
-                <option value="note">@note (0t)</option>
+                <option value="gpt" selected>GPT</option>
+                <option value="claude">Claude</option>
+                <option value="gemini">Gemini</option>
+                <option value="all">All three</option>
+                <option value="note">Note to myself</option>
               </select>
               <button id="btnWhereWasI" type="button" class="d plate slim-btn">Where was I?</button>
             </div>
@@ -2333,7 +2345,7 @@
       <div class="aside-head">
         <h3 class="d metaltext"><img class="wordmark" src="/static/look/wordmark.svg" alt="SplitDeck" />Projects</h3>
         <div style="display:flex; gap:6px;">
-          <button id="btnNew" type="button" class="d pearl drawer-close">+ /new</button>
+          <button id="btnNew" type="button" class="d pearl drawer-close">New project</button>
           <button id="btnCloseProjects" type="button" class="d plate drawer-close">Close</button>
         </div>
       </div>
@@ -2357,12 +2369,12 @@
       </div>
 
       <div id="liveWorker" class="stat-box">
-        <div class="hint">ACTIVE WORKER</div>
+        <div class="hint">Working now</div>
         <div id="activeWorkerText" style="margin-top:4px; font-weight:700;">Idle</div>
       </div>
 
       <div class="stat-box">
-        <div class="hint" style="margin-bottom:8px;">TEAM ROLES &amp; SPEAKER</div>
+        <div class="hint" style="margin-bottom:8px;">Who does what</div>
         <div id="rolesBar" class="roles-bar" style="display:none;">
           <label>Planner
             <select id="rolePlanner">
@@ -2394,15 +2406,15 @@
               <option value="none">None</option>
             </select>
           </label>
-          <label>Speaker
+          <label>Writes the summary
             <select id="roleSpeaker">
               <option value="claude">Claude</option>
               <option value="gemini">Gemini</option>
               <option value="gpt">GPT</option>
             </select>
           </label>
-          <label title="Automatically run Speaker summary after @all turns">
-            <span>Auto-summary (@all)</span>
+          <label title="One short summary after every question to all three">
+            <span>Summary when all three answered</span>
             <input id="chkAutoSummary" type="checkbox" checked />
           </label>
           <div id="roleWarningBox" class="warning-banner" style="display:none;"></div>
@@ -2410,41 +2422,41 @@
       </div>
 
       <div class="stat-box">
-        <div class="hint">DELTA CONTEXT SAVINGS</div>
+        <div class="hint">Text we did not have to send again</div>
         <div id="savingsPct" class="stat-big">0%</div>
-        <div class="stat-row"><span>Delta sent</span><span id="deltaChars">0 chars</span></div>
-        <div class="stat-row"><span>If full chat</span><span id="fullChars">0 chars</span></div>
-        <div class="stat-row"><span>Total turns</span><span id="totalTurns">0</span></div>
-        <div class="stat-row"><span>Last review</span><span id="lastScore">—</span></div>
+        <div class="stat-row"><span>Sent</span><span id="deltaChars">0 letters</span></div>
+        <div class="stat-row"><span>The whole chat would be</span><span id="fullChars">0 letters</span></div>
+        <div class="stat-row"><span>Answers</span><span id="totalTurns">0</span></div>
+        <div class="stat-row"><span>Last check</span><span id="lastScore">—</span></div>
       </div>
 
       <div class="stat-box">
-        <div class="hint">AUTO MODEL SIZING</div>
-        <div id="modelCounts" style="margin-top:6px;" class="hint">No turns yet</div>
+        <div class="hint">Models used</div>
+        <div id="modelCounts" style="margin-top:6px;" class="hint">No answers yet</div>
       </div>
 
       <div class="stat-box">
-        <div class="hint">PROMPT CACHE + TOKENS</div>
-        <div id="cacheStats" style="margin-top:6px;" class="hint">Runs on subscriptions (no API bill).</div>
+        <div class="hint">Memory of each AI</div>
+        <div id="cacheStats" style="margin-top:6px;" class="hint">Runs on your subscriptions. No extra bill.</div>
       </div>
     </aside>
   </div>
 
   <dialog id="newModal" class="grown">
     <form id="newForm" method="dialog">
-      <h2 class="d metaltext" style="margin:0 0 6px; font-size:20px;">/new Project (0 tokens)</h2>
-      <div class="hint">Scripted setup: name, project folder, optional extra folders, and brief.</div>
-      <label for="newName">1. Project Name</label>
+      <h2 class="d metaltext" style="margin:0 0 6px; font-size:20px;">New project</h2>
+      <div class="hint">No AI is asked yet, so this costs nothing.</div>
+      <label for="newName">Name</label>
       <input id="newName" required placeholder="e.g. Lotus Lane Bakery" />
-      <label for="newFolder">2. Project Folder (agents stay strictly inside)</label>
+      <label for="newFolder">Folder. The AIs stay inside it.</label>
       <input id="newFolder" required placeholder="e.g. C:\ai-stack\splitdeck-demo\lotus-lane-bakery" />
-      <label for="newExtras">3. Extra Read-Only Folders (optional, comma-separated)</label>
+      <label for="newExtras">More folders they may only read, with a comma between them</label>
       <input id="newExtras" placeholder="Leave blank if none" />
-      <label for="newBrief">Project Brief</label>
+      <label for="newBrief">What is it about?</label>
       <textarea id="newBrief" rows="4" required placeholder="What should Claude, Gemini, and GPT work on together?"></textarea>
       <div style="display:flex; gap:8px; justify-content:flex-end; margin-top:14px;">
         <button type="button" id="cancelNew" class="d plate drawer-close">Cancel</button>
-        <button type="submit" class="d pearl drawer-close">Create Project</button>
+        <button type="submit" class="d pearl drawer-close">Create project</button>
       </div>
     </form>
   </dialog>

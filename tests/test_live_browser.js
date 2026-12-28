@@ -106,6 +106,8 @@ async function liveChecks() {
   el("btnLive").click();
   check(st().open && !st().mic && asked === 0, "opening does not touch the microphone");
   check(el("layout").inert && document.activeElement.id === "liveHold", "page below is closed");
+  const pedal = el("liveHold").getBoundingClientRect();
+  check(el("liveHold").innerText === "Hold to talk" && pedal.width > 250 && Math.abs(pedal.width / pedal.height - 4) < .1, "the pedal keeps its shape");
 
   refuse = true;
   key("keydown", "Space"); await wait(80); key("keyup", "Space");

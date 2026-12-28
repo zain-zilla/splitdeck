@@ -1,0 +1,67 @@
+/* More menu: small groups, and one pink button. */
+#comicMorePanel h4 { margin: 8px 0 -2px; font: 700 14px/1.3 var(--font-body); letter-spacing: normal; text-transform: none; color: var(--muted); }
+#comicMorePanel #faceButtons { order: 0; }
+#faceButtons h4 { flex: 1 0 100%; margin: 0; }
+/* Three in a row, so everything fits on a phone without scrolling. */
+.comic-more-grid[data-more="three"] { grid-template-columns: auto auto auto; }
+.comic-more-grid[data-more="three"] button { padding: 0 6px; }
+#comicMorePanel #faceButtons { gap: 4px; }
+#comicMorePanel #faceButtons button { flex: 1 1 auto; padding: 6px 5px; font-size: 14px; }
+#faceStatus { font-weight: 400; }
+#faceStatus:not(:empty)::before { content: "· now: "; }
+
+body:has(.comic-more-overlay.open) #hostSwap { visibility: hidden; }
+
+/* List: what is meant for all three stands once, under the lanes. */
+.messages-list.lanes { grid-template-rows: minmax(0, 1fr) auto; }
+.lane-shared { grid-column: 1 / -1; position: relative; max-height: min(30vh, 240px); overflow: auto; scrollbar-width: thin; display: flex; flex-direction: column; gap: 14px; }
+.lane-shared[hidden], .lanes:not(:has(.lane[hidden])) .lane .for-all { display: none; }
+.lanes:has(.lane[hidden]) .lane-shared { display: none; }
+
+/* Focus: the host stands next to the answer and says it. */
+.focus-host { position: relative; display: flex; align-items: center; gap: 10px; }
+@media (min-width: 900px) and (min-height: 600px) {
+  body.focus-mode main { max-width: 1240px; }
+  body.focus-mode #chatForm { width: 100%; max-width: 960px; margin-inline: auto; }
+  .focus-inner { display: grid; grid-template-columns: minmax(240px, 340px) minmax(0, 1fr); grid-template-rows: auto auto auto auto; column-gap: 56px;
+    max-width: min(100%, calc(var(--read-measure, 60ch) + 500px)); }
+  .focus-inner > * { grid-column: 2; }
+  .focus-host { grid-column: 1; grid-row: 1 / -1; align-self: end; }
+  .focus-host::before { content: ""; position: absolute; inset: -6% -14% 0; border-radius: 50%;
+    background: radial-gradient(closest-side, color-mix(in srgb, var(--comic-hot) 26%, transparent), transparent); }
+  #focusHost { width: 100%; height: auto; aspect-ratio: 944 / 1120; object-fit: contain; }
+  .focus-card { position: relative; }
+  .focus-card::after { content: ""; position: absolute; left: -17px; top: min(50%, 190px); width: 28px; height: 28px; background: inherit;
+    border: solid; border-color: inherit; border-width: 0 0 3px 3px; border-radius: 0 0 0 4px; transform: rotate(45deg) skew(9deg, 9deg); }
+  .focus-actions { justify-content: flex-start; }
+}
+
+/* Punk: one shape. Straight cut corners like the comic, no pills from the other look. */
+.comic-theme-punk .focus-card { border-radius: 5px; box-shadow: 6px 7px 0 #000; }
+.comic-theme-punk :is(.focus-speaker, .focus-warning-badge) {
+  border: 2.5px solid var(--punk-line); border-radius: 3px; background: var(--comic-h); color: var(--punk-cream);
+  font-size: 17px; transform: rotate(-1.8deg); box-shadow: 3px 3px 0 #000;
+}
+.comic-theme-punk .focus-warning-badge { background: #b91c1c; }
+body.comic-theme-punk.focus-mode #layout {
+  background: linear-gradient(#0b0314eb, #0b0314e0), var(--comic-reader-crop) center / cover !important;
+}
+.comic-theme-punk .focus-card[data-seat="claude"] .focus-speaker { background: var(--comic-c); color: var(--punk-line); }
+.comic-theme-punk .focus-card[data-seat="gemini"] .focus-speaker { background: var(--comic-g); color: var(--punk-line); }
+.comic-theme-punk .focus-card[data-seat="gpt"] .focus-speaker { background: var(--comic-p); color: var(--punk-line); }
+body.comic-theme-punk :is(
+  .comic-more-grid button, .orb-label, .orb-model-trigger, .host-bar, .top-name, .lane-stop, .badge, .good, .danger, .drawer-close, .yesButton,
+  .proj-item, .stat-box, .vial-pct, .msg-play-btn, .questions-dismiss-btn, .questions-input, #settingsLiveWords, .comic-btn.dark-pill, #hostSwap,
+  #soundPanel :is(select, textarea), #newModal :is(input, textarea), #hostVoiceSettings, #voiceChoice, #voiceTone, #coachStyle
+) { border-radius: 5px; }
+body.comic-theme-punk :is(.badge, .stat-box, .vial-pct, .orb-label, .orb-model-trigger, .msg-play-btn, .host-bar,
+  #newModal input, #newModal textarea, #hostVoiceSettings, #voiceChoice, #voiceTone, #coachStyle, .yesButton) {
+  background: var(--punk-control); border-color: var(--comic-pill-border); color: var(--punk-cream);
+}
+body.comic-theme-punk .badge:is(.live, .fake) { color: var(--comic-p); }
+body.comic-theme-punk .badge.fake { color: #ffb3aa; }
+body.comic-theme-punk .stat-box { background: #1c0b2b; }
+body.comic-theme-punk .good { background: #1f7a45; border-color: #5fdca2; }
+.comic-theme-punk #livePanel :is(#liveClose, #liveAgain, #liveType, #liveDevice, #liveForm button, #liveYou) { border-radius: 5px; }
+body.comic-theme-punk #comicMorePanel #faceButtons button { border: 1px solid var(--comic-pill-border); border-radius: 5px; background: var(--punk-control); }
+body.comic-theme-punk #hostSwap { border-radius: 5px !important; }

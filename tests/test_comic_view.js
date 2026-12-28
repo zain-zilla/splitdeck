@@ -534,6 +534,30 @@ function checkFixes(warnings) {
   const host = () => panel("host")?.innerText || "";
   show();
   check(16, host().includes("No answer yet."), "unanswered");
+  // A new project: the host says hello. A start button fills the box, never sends, and never writes over my draft.
+  {
+  const input = el("chatInput"), draft = input.value, target = el("chatTarget").value, count = requests.size;
+  currentState.messages = [msg("zilla", "brief", "A new song")];
+  comicView.render({forceRebuild:true});
+  const start = name => [...panel("host").querySelectorAll(".comic-btn")].find(b => b.checkVisibility() && b.innerText === name);
+  check(17, host().includes("What are we working on?") && !start("Read all") && start("Talk out loud"), "hello");
+  input.value = "";
+  start("Ask all three").click();
+  check(17, input.value === "What should I do first?" && el("chatTarget").value === "all" && document.activeElement === input && requests.size === count, "start button fills the box");
+  input.value = "my own words";
+  start("Find the weak spots").click();
+  check(17, input.value === "my own words", "my draft stays");
+  input.value = draft;
+  pickTarget(target);
+  // List: what is for all three stands there once.
+  if (innerWidth >= 1000) {
+    setViewMode("list");
+    renderLanes([msg("zilla", "chat", "Q"), {sender:"system", kind:"speaker_summary", content:"One summary", id:7001}], true);
+    const seen = [...document.querySelectorAll('[data-msg-id="7001"]')].filter(n => n.checkVisibility());
+    check(17, seen.length === 1 && seen[0].closest("#laneShared") && seen[0].innerText.includes("Host summary"), "one summary in List, got " + seen.length);
+    setViewMode("comic");
+  }
+  }
   const asked = {...question, id: 9001, audience: "gemini"};
   currentState.messages = [asked];
   comicView.render({forceRebuild:true});

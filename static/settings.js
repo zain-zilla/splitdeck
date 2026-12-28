@@ -1610,14 +1610,14 @@
         state.nodes.btnHeader = btnHeader;
       }
 
-      const moreGrid = document.querySelector("#comicMorePanel .comic-more-grid");
+      const moreGrid = document.querySelector('#comicMorePanel [data-more="first"]');
       if (moreGrid && !$("comicMoreSettings")) {
         const btnMoreSettings = makeNode(
           "button",
           {
             id: "comicMoreSettings",
             type: "button",
-            className: "d pearl",
+            className: "d plate",
           },
           "Settings"
         );

@@ -450,7 +450,7 @@ function syncHostLine() {
   } else {
     if (line) {
       if (target === "all") line.textContent = "Listening to all three";
-      else if (target === "note") line.textContent = "Note mode (0 tokens)";
+      else if (target === "note") line.textContent = "A note to myself. No AI reads it.";
       else line.textContent = `Listening to ${(AGENT_META[target] && AGENT_META[target].name) || target}`;
     }
     if (dot) dot.classList.remove("pulse");
@@ -460,7 +460,7 @@ function syncHostLine() {
   if (dot) dot.style.setProperty("--dot-c", col);
   if (input) {
     if (target === "all") input.placeholder = "Message all three";
-    else if (target === "note") input.placeholder = "Save a note (0 tokens)";
+    else if (target === "note") input.placeholder = "Save a note";
     else input.placeholder = `Message ${(AGENT_META[target] && AGENT_META[target].name) || target}`;
   }
 }
@@ -665,7 +665,7 @@ async function loadHealth() {
     if (h.gpt_mode === "codex") {
       if (badge) badge.style.display = "none";
       if (detail) {
-        detail.textContent = "GPT: CODEX";
+        detail.textContent = "GPT is connected";
         detail.className = "badge live";
       }
     } else {
@@ -980,7 +980,7 @@ function setVoiceModeBadge(modeText, isLive = false) {
 
 function updateVoiceUsageDisplay(used, limit) {
   const txt = el("voiceUsageText");
-  if (txt) txt.textContent = `${Number(used || 0).toLocaleString()} / ${Number(limit || 0).toLocaleString()} chars`;
+  if (txt) txt.textContent = `${Number(used || 0).toLocaleString()} / ${Number(limit || 0).toLocaleString()} letters`;
   const inp = el("voiceLimitInput");
   if (inp && document.activeElement !== inp && limit != null) {
     inp.value = String(limit);
@@ -1715,7 +1715,7 @@ async function loadProjects() {
   const list = el("projectList");
   list.innerHTML = "";
   if (!projects.length) {
-    list.innerHTML = `<div class="hint">No projects yet. Click + /new.</div>`;
+    list.innerHTML = `<div class="hint">No projects yet. Press New project.</div>`;
     return;
   }
   for (const p of projects) {
@@ -1834,7 +1834,7 @@ function createMessageElement(m) {
   const nameEl = document.createElement("strong");
   nameEl.className = "sender-name";
   nameEl.style.color = isSummary ? "#e6eeea" : metaInfo.color;
-  nameEl.textContent = isSummary ? `Summary (${metaInfo.name})` : metaInfo.name;
+  nameEl.textContent = !isSummary ? metaInfo.name : seats.includes(m.sender) ? `Summary by ${metaInfo.name}` : "Host summary";
   badges.appendChild(nameEl);
 
   const isFake = (m.model || "").toUpperCase() === "FAKE GPT" || (m.content || "").includes("[FAKE GPT]");
@@ -1859,7 +1859,7 @@ function createMessageElement(m) {
       modelSpan.title = rawStrength ? `${rawModel} (${rawStrength})` : rawModel;
     }
     badges.appendChild(modelSpan);
-  } else if (m.model && !isFake && !PLACEHOLDER_MODELS.has(String(m.model).trim().toLowerCase())) {
+  } else if (m.model && m.model !== "web-recap" && !isFake && !PLACEHOLDER_MODELS.has(String(m.model).trim().toLowerCase())) {
     const modelSpan = document.createElement("span");
     modelSpan.className = "msg-time";
     modelSpan.textContent = m.strength ? `${m.model} · ${m.strength}` : m.model;
@@ -1870,12 +1870,6 @@ function createMessageElement(m) {
     fakeBadge.className = "badge fake";
     fakeBadge.textContent = "FAKE GPT";
     badges.appendChild(fakeBadge);
-  }
-  if (isSummary) {
-    const spBadge = document.createElement("span");
-    spBadge.className = "badge live";
-    spBadge.textContent = "SPEAKER SUMMARY";
-    badges.appendChild(spBadge);
   }
   if (m.total_ms != null || m.first_word_ms != null) {
     const fw = fmtDuration(m.first_word_ms != null ? m.first_word_ms : m.total_ms);
@@ -2346,7 +2340,7 @@ function renderInlineCards(missing_cards, approvals) {
 
     const title = document.createElement("div");
     title.className = "card-title";
-    title.textContent = `APPROVAL NEEDED · ${a.kind}`;
+    title.textContent = `Needs your OK: ${a.kind}`;
     card.appendChild(title);
 
     const body = document.createElement("div");
@@ -2457,26 +2451,26 @@ function renderState(opts = {}) {
   feed.scrollTop = follow ? feed.scrollHeight : oldTop;
 
   // Stats inside Control room
-  el("savingsPct").textContent = `${stats.context_savings_pct}%`;
-  el("deltaChars").textContent = `${stats.delta_chars.toLocaleString()} chars`;
-  el("fullChars").textContent = `${stats.full_chars.toLocaleString()} chars`;
+  el("savingsPct").textContent = `${Math.max(0, stats.context_savings_pct)}%`;
+  el("deltaChars").textContent = `${stats.delta_chars.toLocaleString()} letters`;
+  el("fullChars").textContent = `${stats.full_chars.toLocaleString()} letters`;
   el("totalTurns").textContent = String(stats.total_turns);
   el("lastScore").textContent = project.last_review_score != null ? `${project.last_review_score}/10` : "—";
 
   const models = Object.entries(stats.model_counts);
   el("modelCounts").innerHTML = models.length
     ? models.map(([k, v]) => `<div class="stat-row"><span>${escapeHtml(k)}</span><span>${v}x</span></div>`).join("")
-    : "No turns yet";
+    : "No answers yet";
 
   const agents = Object.entries(stats.by_agent);
   el("cacheStats").innerHTML = agents.length
     ? agents
         .map(([ag, s]) => {
-          const cache = s.cache_hit_pct != null ? `${s.cache_hit_pct}% cache` : "CLI text mode";
-          return `<div class="stat-row"><span>${escapeHtml(ag)} (${s.turns}t)</span><span>${cache}</span></div>`;
+          const cache = s.cache_hit_pct != null ? `${s.cache_hit_pct}% remembered` : "not reported";
+          return `<div class="stat-row"><span>${escapeHtml(AGENT_META[ag]?.name || ag)}, ${s.turns} ${s.turns === 1 ? "answer" : "answers"}</span><span>${cache}</span></div>`;
         })
         .join("")
-    : "Runs on subscriptions (no API bill).";
+    : "Runs on your subscriptions. No extra bill.";
 
   if (comicView) comicView.render({ forceRebuild: true });
   if (focusController) focusController.render();
@@ -2515,7 +2509,7 @@ function triggerPlan() {
 }
 
 function triggerFix() {
-  return runRound("fix", "Fix Loop (F): sending all reviews to builder → re-checking...");
+  return runRound("fix", "Fix it: the builder gets all remarks, then the checkers look again...");
 }
 
 function triggerSummarise() {
@@ -3199,7 +3193,7 @@ el("chatForm").onsubmit = async (ev) => {
     el("chatInput").value = "";
     return toggleMapPanel();
   }
-  if (!currentProjectId) return showRoundNotice("Create or select a project first (/new).");
+  if (!currentProjectId) return showRoundNotice("Pick or create a project first.");
   const target = targetFor(txt, currentChatTarget());
   if (seats.includes(target) && currentChatTarget() !== target) {
     el("chatTarget").value = target;

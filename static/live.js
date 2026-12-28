@@ -34,7 +34,7 @@ const liveMode = (() => {
     <p id="liveLine" role="status"></p>
     <div class="live-buttons">
       <button type="button" id="liveAgain" hidden>Say it again</button>
-      <button type="button" id="liveHold"></button>
+      <button type="button" id="liveHold"><i class="pedal-ring" aria-hidden="true"></i><span></span><i class="pedal-light" aria-hidden="true"></i><i class="pedal-switch" aria-hidden="true"></i></button>
     </div>
     <form id="liveForm"><input id="liveType" type="text" autocomplete="off" maxlength="2000" aria-label="Type or dictate" placeholder="Or type here, also with Wispr Flow" /><button type="submit">Send</button></form>
     <p id="liveTimes"></p>`;
@@ -81,7 +81,7 @@ const liveMode = (() => {
     root.dataset.phase = phase;
     $("liveMic").textContent = stream ? (phase === "recording" ? "Microphone is on. I am listening." : "Microphone is on. Not listening right now.") : "Microphone is off.";
     $("liveMic").classList.toggle("on", Boolean(stream));
-    $("liveHold").textContent = phase === "recording" ? (tapMode() ? "Tap to send" : "Let go to send") : (tapMode() ? "Tap" : "Hold") + (["asking", "speaking"].includes(phase) ? " to cut in" : " to talk");
+    $("liveHold").children[1].textContent = phase === "recording" ? (tapMode() ? "Tap to send" : "Let go to send") : (tapMode() ? "Tap" : "Hold") + (["asking", "speaking"].includes(phase) ? " to cut in" : " to talk");
     $("liveAgain").hidden = testing || !["asking", "speaking"].includes(phase) && !waiting;
     $("liveTimes").textContent = !times ? "" : [["heard", times.heard], ["first word", times.word], ["first sound", times.sound]]
       .filter(t => t[1]).map(t => t[0] + " " + (t[1] / 1000).toFixed(1) + " s").join(" · ") + (letters ? " · voice: " + letters + " letters" : "");
@@ -100,13 +100,14 @@ const liveMode = (() => {
 
   // The bar moves when I speak. No sound at all for a second: say it while I still hold.
   function watch(mine) {
-    if (mine !== turn || phase !== "recording") { mic = 0; root.style.setProperty("--voice", "0"); $("liveLevel").firstChild.style.width = "0"; return; }
+    if (mine !== turn || phase !== "recording") { mic = 0; root.style.setProperty("--voice", "0"); root.style.setProperty("--took", "0"); $("liveLevel").firstChild.style.width = "0"; return; }
     const data = new Uint8Array(meter.fftSize);
     meter.getByteTimeDomainData(data);
     const peak = Math.max(...data.map(v => Math.abs(v - 128))) / 128;
     loudest = Math.max(loudest, peak);
     mic = Math.min(1, Math.sqrt(peak) * 1.25);
     root.style.setProperty("--voice", mic.toFixed(2));
+    root.style.setProperty("--took", ((performance.now() - startedAt) / LONGEST_MS).toFixed(4)); // the ring is full after the longest time
     $("liveLevel").firstChild.style.width = Math.min(100, Math.round(Math.sqrt(peak) * 130)) + "%";
     if (performance.now() - startedAt > 1500) line(loudest < .008 ? PROBLEMS.silent : "");
     setTimeout(watch, 60, mine);
@@ -305,7 +306,7 @@ const liveMode = (() => {
 
   function setOpen(flag, { test = false } = {}) {
     if (flag === open) return;
-    if (flag && !test && !currentProjectId) return showRoundNotice("Create or select a project first (/new).");
+    if (flag && !test && !currentProjectId) return showRoundNotice("Pick or create a project first.");
     open = flag;
     testing = flag && test;
     root.hidden = !flag;

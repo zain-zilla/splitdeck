@@ -49,7 +49,30 @@ function createLanes() {
     lane.querySelector(".lane-title").onclick = () => renameJob(agent);
     list.append(lane);
   }
+  // What is meant for all three, like the host summary, stands once under the lanes. The phone shows one lane, so there it stays inside.
+  const shared = document.createElement("section");
+  shared.id = "laneShared";
+  shared.className = "lane-shared";
+  shared.hidden = true;
+  shared.setAttribute("aria-label", "For all three");
+  list.append(shared);
   syncLaneSelection();
+}
+
+const forAll = m => m.sender !== "zilla" && messageLanes(m).length === seats.length;
+function laneMessage(m) {
+  const node = createMessageElement(m);
+  node.classList.toggle("for-all", forAll(m));
+  return node;
+}
+function renderShared(messages, newest) {
+  const box = el("laneShared"), all = messages.filter(forAll), ids = all.map(m => m.id).join(",");
+  box.hidden = !all.length;
+  if (box.dataset.ids === ids) return;
+  const follow = newest || nearBottom(box), oldTop = box.scrollTop;
+  box.replaceChildren(...all.map(createMessageElement));
+  box.dataset.ids = ids;
+  box.scrollTop = follow && all.length ? box.lastElementChild.offsetTop - box.offsetTop : oldTop;
 }
 
 function messageLanes(m) {
@@ -62,7 +85,7 @@ function appendLaneMessage(m) {
   for (const agent of messageLanes(m)) {
     const body = laneBody(agent);
     if (body && !body.querySelector('[data-msg-id="' + m.id + '"]')) {
-      body.append(createMessageElement(m));
+      body.append(laneMessage(m));
     }
   }
 }
@@ -80,13 +103,14 @@ function renderLanes(messages, newest) {
     if (body.dataset.ids !== ids || body.dataset.stopped !== String(stopped) || body.querySelector(".msg.thinking")) {
       const live = [...body.querySelectorAll('[id^="think-"]')].filter(n =>
         [...requests].some(r => r.view === selection && r.agents.includes(agent) && !r.answered?.has(agent)));
-      body.replaceChildren(...grouped[agent].map(createMessageElement), ...live);
+      body.replaceChildren(...grouped[agent].map(laneMessage), ...live);
       if (stopped) body.append(createStoppedElement(agent));
       body.dataset.ids = ids;
       body.dataset.stopped = String(stopped);
       body.scrollTop = following.has(agent) ? body.scrollHeight : oldTop;
     }
   }
+  renderShared(messages, newest);
   syncLaneSelection();
   updateLanes();
 }

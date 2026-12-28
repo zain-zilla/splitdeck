@@ -44,12 +44,7 @@
 #liveAnswer { font-size: 20px; letter-spacing: .01em; overflow-wrap: anywhere; }
 #liveAnswer p { margin: 0 0 8px; }
 #liveLine { min-height: 28px; text-align: center; font-weight: 700; }
-.live-buttons { display: flex; gap: 10px; }
-#livePanel #liveHold {
-  flex: 1; min-height: 76px; font-size: 22px; color: var(--hot-ink); background: var(--hot); border-color: var(--hot);
-  touch-action: none; user-select: none; -webkit-user-select: none;
-}
-#livePanel[data-phase=recording] #liveHold { background: #fff; color: #111; border-color: #ff5a4a; box-shadow: 0 0 0 5px #ff5a4a; }
+.live-buttons { display: flex; flex-wrap: wrap; justify-content: center; align-items: center; gap: 10px; }
 #livePanel #liveAgain { flex: 0 0 auto; min-height: 76px; }
 #livePanel [hidden] { display: none !important; }
 #liveForm { display: flex; gap: 8px; }
@@ -63,7 +58,7 @@
 }
 @media (max-height: 700px) {
   .live-stage { flex-basis: 240px !important; }
-  #livePanel #liveHold, #livePanel #liveAgain { min-height: 58px; }
+  #livePanel #liveAgain { min-height: 58px; }
 }
 #settingsLiveWords { width: 100%; font: 400 16px/1.5 var(--font-body); padding: 8px 10px; border-radius: 10px; color: inherit; background: #0000003d; border: 1px solid #ffffff45; }
 .st-key { flex: 0 1 auto; flex-wrap: nowrap; }
@@ -71,18 +66,10 @@
 .st-key button:last-child { min-width: 44px; }
 
 /* Glass instead of boxes. The three AI buttons at the top stay as they are. */
-#livePanel :is(#liveHold, #liveAgain, #liveClose, #liveForm button) {
+#livePanel :is(#liveAgain, #liveClose, #liveForm button) {
   color: #fbf3ea; border-radius: 22px; border: 1px solid color-mix(in srgb, var(--hot) 55%, transparent);
   background: linear-gradient(180deg, color-mix(in srgb, var(--hot) 38%, transparent), color-mix(in srgb, var(--hot) 15%, transparent));
   box-shadow: inset 0 1px 0 #ffffff3d, 0 8px 28px #00000047; backdrop-filter: blur(9px);
-}
-#livePanel #liveHold { min-height: 72px; border-radius: 36px; transition: background .2s, box-shadow .12s;
-  box-shadow: inset 0 1px 0 #ffffff4d, inset 0 -14px 30px color-mix(in srgb, var(--hot) 16%, transparent), 0 0 34px color-mix(in srgb, var(--hot) 24%, transparent); }
-#livePanel #liveHold:hover { background: linear-gradient(180deg, color-mix(in srgb, var(--hot) 52%, transparent), color-mix(in srgb, var(--hot) 24%, transparent)); }
-#livePanel[data-phase=recording] #liveHold {
-  color: #fff8f0; border-color: #ff9a8c;
-  background: linear-gradient(180deg, color-mix(in srgb, #ff5a4a 58%, transparent), color-mix(in srgb, #ff5a4a 28%, transparent));
-  box-shadow: inset 0 1px 0 #ffffff66, 0 0 0 calc(3px + var(--voice, 0) * 12px) #ff5a4a40, 0 0 calc(24px + var(--voice, 0) * 50px) #ff5a4a80;
 }
 #livePanel #liveAgain { border-radius: 36px; padding: 4px 20px; }
 #livePanel :is(#liveAgain, #liveClose, #liveForm button) { background: linear-gradient(180deg, #ffffff21, #ffffff0b); border-color: #ffffff42; }
@@ -91,4 +78,31 @@
 #liveYou { border: 0; border-radius: 16px; padding: 10px 16px; background: linear-gradient(90deg, color-mix(in srgb, var(--hot) 20%, transparent), #ffffff0d); }
 #livePanel #liveHold:focus-visible, #livePanel button:focus-visible, #liveType:focus-visible { outline: 2px solid #ffffffd9; outline-offset: 3px; }
 @media (max-width: 599px) { #livePanel #liveAgain { padding: 4px 12px; } }
-@media (max-height: 700px) { #livePanel #liveHold, #livePanel #liveAgain { min-height: 58px; } }
+@media (max-height: 700px) { #livePanel #liveAgain { min-height: 58px; } }
+
+/* A loop pedal: hold it with the mouse, the finger or a key. The ring fills while I speak, the light follows my voice. */
+#livePanel #liveHold {
+  position: relative; flex: 1 1 320px; max-width: 560px; aspect-ratio: 4 / 1; padding: 0; border: 0; border-radius: 12px;
+  background: url("/static/look/pedal.webp") center / 100% 100% no-repeat; container-type: inline-size;
+  touch-action: none; user-select: none; -webkit-user-select: none;
+}
+#livePanel #liveHold:hover { filter: brightness(1.1); }
+#liveHold > * { position: absolute; transform: translate(-50%, -50%); pointer-events: none; }
+/* A strip of tape with marker on it, like the project name. */
+#liveHold span {
+  left: 49.5%; top: 48.5%; width: 43%; padding: .32em 0 .28em; text-align: center; white-space: nowrap; color: #1d0a26;
+  font: 400 clamp(17px, 5.6cqw, 31px)/1.15 "Permanent Marker", var(--font-body); letter-spacing: .02em; transform: translate(-50%, -50%) rotate(-1.4deg);
+  background: linear-gradient(180deg, #ffffff66, transparent 22% 78%, #7b4a2b3d), repeating-linear-gradient(90deg, #6b3d2212 0 1px, transparent 1px 5px), #ecd5b2;
+  clip-path: polygon(0 6%, .8% 22%, 0 38%, 1.1% 55%, .3% 71%, 1% 88%, 0 98%, 36% 100%, 71% 98%, 100% 100%, 98.9% 84%, 100% 68%, 99.1% 49%, 100% 31%, 99% 14%, 99.6% 0, 60% 2%, 27% 0);
+}
+.pedal-ring { left: 12.8%; top: 47.6%; width: 13.2%; aspect-ratio: 1; border-radius: 50%; --lit: color-mix(in srgb, var(--hot) 45%, #1a0d12);
+  background: conic-gradient(#ff6a4d calc(var(--took, 0) * 1turn), var(--lit) 0);
+  -webkit-mask: radial-gradient(closest-side, #0000 71%, #000 73% 96%, #0000 98%); mask: radial-gradient(closest-side, #0000 71%, #000 73% 96%, #0000 98%); }
+#livePanel[data-phase=recording] .pedal-ring { --lit: #4a1c18; }
+#livePanel:is([data-phase=hearing], [data-phase=asking], [data-phase=speaking]) .pedal-ring { --lit: var(--hot); }
+.pedal-light { left: 72.6%; top: 17%; width: 1.9%; aspect-ratio: 1; border-radius: 50%; background: #3c0d0c; box-shadow: 0 0 0 .35cqw #17100d, inset 0 .2cqw .3cqw #ffffff30; }
+#livePanel[data-phase=recording] .pedal-light { background: #ffb3a1;
+  box-shadow: 0 0 0 .35cqw #17100d, 0 0 calc(5px + var(--voice, 0) * 16px) calc(2px + var(--voice, 0) * 7px) #ff4a35; }
+.pedal-switch { left: 87.2%; top: 47.6%; width: 15%; aspect-ratio: 1; background: url("/static/look/pedal_switch.webp") center / contain no-repeat; filter: drop-shadow(0 .8cqw .8cqw #000a); }
+#livePanel[data-phase=recording] .pedal-switch, #liveHold:active .pedal-switch { transform: translate(-50%, -48%) scale(.95); filter: brightness(.82) drop-shadow(0 .2cqw .3cqw #000a); }
+@media (max-height: 700px) { #livePanel #liveHold { max-width: 400px; } }
