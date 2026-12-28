@@ -1,0 +1,134 @@
+@font-face { font-family: "Atkinson Hyperlegible Next"; src: url("/static/look/atkinson-next.woff2"); font-weight: 400 700; }
+@font-face { font-family: Unbounded; src: url("/static/look/unbounded.woff2"); }
+* { box-sizing:border-box }
+[hidden] { display:none !important }
+body {
+  margin:0; min-height:100dvh; color:var(--comic-paper-ink);
+  font: 18px/1.42 var(--comic-body-font);
+  background:var(--comic-backdrop-image) center / cover fixed, #091010;
+  --round: var(--comic-btn-radius);
+  --border: var(--comic-pill-border);
+  --panel: var(--comic-paper);
+  --highlight: var(--comic-hot);
+  --muted: var(--comic-paper-muted);
+  --title: Unbounded, sans-serif;
+  --depth:0 18px 50px #0007;
+}
+body.comic-theme-punk { --title:"Rubik Dirt",sans-serif; --depth:6px 7px 0 #08020e; --muted:#e5cce8 }
+button, input { border:1px solid var(--border); color:inherit; background:var(--comic-pill-bg); padding:9px 16px; font:inherit; border-radius:var(--round); min-height:44px }
+button { font-weight:700; cursor:pointer; line-height:1.15 }
+button:focus-visible,input:focus-visible { outline:3px solid var(--comic-g); outline-offset:3px }
+button:hover:enabled { border-color:var(--highlight); filter:brightness(1.15) }
+button:disabled { cursor:default; opacity:.55 }
+button.primary, button[aria-pressed="true"] { background:var(--highlight); color:var(--comic-hot-ink); border-color:transparent }
+button.primary { padding:12px 20px; font-weight:700 }
+.mast, nav, .options, #composer, .choices, .ticks, #pager, article strong, .project { display:flex; align-items:center; gap:10px }
+.mast { position:sticky; top:0; z-index:10; padding:10px max(3vw,calc((100% - 1220px)/2)); background:var(--comic-panel-bg-color); border-bottom:1px solid var(--border); gap:20px }
+.brand { width:155px; max-height:38px }
+.sign { margin-right:auto; color:var(--highlight); font-size:16px }
+.sign::before { content:"●"; margin-right:8px; font-size:.76em }
+main { width:min(94%,1220px); margin:auto; min-height:calc(100dvh - 65px); display:flex; flex-direction:column }
+nav { flex-wrap:wrap; gap:20px; padding:16px 0 }
+.project { margin-right:auto }
+.project b { font:400 21px var(--title); letter-spacing:.03em }
+#branch { color:var(--muted); font-size:16px; border-left:1px solid var(--border); padding-left:12px }
+.options { gap:4px }
+.options button { font-size:16px; padding:8px 15px }
+#desk { display:grid; grid-template-columns:36% minmax(0,1fr); align-items:center; flex:1; padding:18px 0 26px; gap:3% }
+#comicGrid { position:relative; display:grid; justify-items:center; isolation:isolate }
+#comicGrid::before { content:""; position:absolute; inset:-8%; background:radial-gradient(closest-side,color-mix(in srgb,var(--highlight) 24%,transparent),transparent); z-index:-1 }
+#comicGrid .comic-host-img { position:static; width:min(84%,39vh); height:auto; aspect-ratio:944/1120; object-fit:contain }
+.face-base { opacity:0 }
+.living-face { position:absolute; pointer-events:none }
+#hostSwap { z-index:4; position:absolute; padding:0; width:44px; font-size:24px }
+#hostSwap.beside { right:0; bottom:0 }
+#hostName, .tag { font-weight:700; color:var(--comic-hot-ink); background:var(--highlight); border-radius:var(--round); padding:4px 12px; font-size:16px }
+.comic-theme-punk :is(.tag,#hostName) { transform:rotate(-3deg); display:inline-block; box-shadow:3px 3px 0 #000 }
+#scene { min-width:0; width:100%; max-width:800px; position:relative }
+#welcome, article, #card { position:relative; border:2px solid var(--border); border-radius:var(--round); background:var(--panel); box-shadow:var(--depth) }
+#welcome { padding:clamp(24px,3.5vw,54px); border-color:var(--highlight) }
+[data-view="comic"] :is(#welcome,article)::before { content:""; position:absolute; left:-15px; top:40%; width:24px; height:24px; background:inherit; border:solid var(--seat,var(--highlight)); border-width:0 0 2px 2px; transform:rotate(45deg) skew(10deg,10deg) }
+h1 { font:400 clamp(32px,3.6vw,53px)/1.1 var(--title); margin:22px 0 16px; max-width:20ch; text-wrap:balance }
+p { margin:0 }
+#welcome p { max-width:50ch; font-size:clamp(18px,1.55vw,22px); line-height:1.45; margin-bottom:26px }
+.choices { flex-wrap:wrap; font-size:17px }
+#question { margin-bottom:12px; font-weight:700; overflow-wrap:anywhere }
+#answers { display:grid; gap:14px }
+.claude { --seat:var(--comic-c) }
+.gpt { --seat:var(--comic-p) }
+.gemini { --seat:var(--comic-g) }
+.host { --seat:var(--highlight) }
+article { padding:16px 24px 20px; border-color:var(--seat); font-size:20px }
+article strong { color:var(--seat); margin-bottom:6px }
+article img { width:38px; height:38px; object-fit:contain }
+article p + p { margin-top:12px; border-top:1px solid var(--border); padding-top:12px }
+#pager { justify-content:center; margin-top:14px }
+#card { margin-top:18px; padding:16px 24px; background:var(--comic-panel-bg-color); display:grid; grid-template-columns:minmax(0,1fr) auto; align-items:center; gap:7px 18px }
+#card > * { grid-column:1 }
+#card > button,#card .player { grid-column:2; grid-row:1 / span 2 }
+#card .player { grid-row:1 / span 3; display:grid; gap:8px }
+#card:has(.ticks) > button { grid-row:4 / span 2 }
+.player button { font-size:16px; padding:7px }
+.ticks span.now { background:var(--comic-hot); color:var(--comic-hot-ink); box-shadow:0 0 16px var(--comic-hot) }
+.ticks span.fail.now { background:#ff998e; box-shadow:0 0 16px #ff998e }
+#card h2 { margin:0; font-size:22px; color:var(--highlight) }
+#card p { font-size:17px }
+pre,code { font:15px/1.4 ui-monospace,Consolas,monospace; margin:0; overflow-wrap:anywhere; white-space:pre-wrap; color:var(--muted) }
+pre { color:var(--comic-paper-ink) }
+.pass { color:var(--comic-p) }
+.fail { color:#ff998e }
+.ticks { font-size:23px; font-weight:700; justify-content:end }
+.ticks span { min-width:32px; text-align:center; background:var(--panel); border:1px solid var(--border); border-radius:var(--round) }
+[data-view="list"]:has(#welcome[hidden]) #desk { grid-template-columns:18% minmax(0,1fr) }
+[data-view="list"] #scene:has(#story:not([hidden])) { max-width:none }
+[data-view="list"] #answers { grid-template-columns:repeat(auto-fit,minmax(27%,1fr)) }
+[data-view="list"] article { font-size:17px; padding:12px 16px }
+[data-view="list"] .host { grid-column:1/-1 }
+[data-view="focus"] article { font-size:clamp(22px,2vw,30px); padding:24px 30px }
+footer { width:min(100%,940px); margin:0 auto; padding:10px 0 14px }
+#composer { background:var(--comic-panel-bg-color); border:2px solid var(--border); padding:7px; border-radius:var(--round); box-shadow:var(--depth) }
+#chatInput { min-width:0; flex:1; background:transparent; border-color:transparent }
+#chatInput::placeholder, small { color:var(--muted) }
+small { display:block; text-align:center; margin-top:12px }
+#hint:not(:empty) { margin-bottom:10px; padding:10px 16px; background:var(--panel); border-left:4px solid var(--highlight) }
+@media(max-height:780px) and (min-width:701px) {       /* everything fits on a small laptop and in a 720p video */
+  .mast { padding-top:6px; padding-bottom:6px }
+  nav { padding:9px 0 }
+  #desk { padding:6px 0 10px }
+  article { padding:11px 20px 13px }
+  #pager { margin-top:8px }
+  #card { margin-top:10px; padding:11px 20px }
+  footer { padding:4px 0 8px }
+  small { margin-top:7px }
+}
+@media(max-width:900px) {
+  nav { gap:8px }
+  .options button { padding:8px 10px }
+  #desk { grid-template-columns:28% minmax(0,1fr) }
+  [data-view="list"] #answers { grid-template-columns:1fr }
+  #card { display:flex; flex-direction:column; align-items:start }
+  #card button { margin-top:6px }
+  #card .player { display:flex; flex-wrap:wrap; align-items:center }
+}
+@media(max-width:700px) {
+  .brand { display:none }
+  .mast { padding:7px 3%; gap:4px }
+  .mast button, .sign { font-size:15px }
+  .mast button { padding:7px 10px }
+  nav { justify-content:space-between; padding:10px 0 }
+  .options button { padding:7px 9px; font-size:15px }
+  .project { display:none }
+  #desk, [data-view="list"]:has(#welcome[hidden]) #desk { display:flex; flex-direction:column; justify-content:center; padding:5px 0 12px; gap:16px }
+  #comicGrid { width:200px; padding-top:18px }
+  #comicGrid .comic-host-img { width:128px }
+  #desk:has(#welcome[hidden]) .comic-host-img { width:86px }
+  #comicGrid #hostName, [data-view="comic"] :is(#welcome,article)::before { display:none }
+  #welcome, article, #card { padding:16px }
+  h1 { margin:12px 0; font-size:31px }
+  .choices { gap:7px }
+  .choices button { font-size:16px; padding:10px; flex:auto }
+  #welcome p { margin-bottom:16px }
+  #chatInput { padding:6px; font-size:16px }
+  #send { padding:10px }
+  footer { margin-top:auto }
+}

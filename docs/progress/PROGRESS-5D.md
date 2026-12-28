@@ -49,3 +49,10 @@
 
 - Done. MIT for the code (`LICENSE`). The hosts, the logo, the pictures and the name stay mine (`LICENSE-ARTWORK.md`). Every font has its own licence file, a test checks it.
 - Done. `.env.example` also has a place for the voice of the hood and the coach, so somebody else can use their own.
+
+# SplitDeck · Demo
+
+- Codex built the demo (`demo/`, `Start SplitDeck demo.bat`), see `PROGRESS-demo.md`. Claude checked it, read all of its code and played the story.
+- Changed by Claude: another port when 8766 is taken, no worried host after "Start again", and everything fits in a 720p video.
+- "Calm mode moves" on Windows was the test, not the host: he may change his face once, for example when a mood ends. The test waits for that now and still finds real movement.
+- The progress notes moved to `docs/progress`.

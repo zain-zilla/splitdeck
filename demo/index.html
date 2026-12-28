@@ -1,0 +1,74 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>SplitDeck · Studio demo</title>
+  <link rel="icon" href="/static/favicon-32.png">
+  <link rel="stylesheet" href="/static/comic.css">
+  <link rel="stylesheet" href="/static/violet.css">
+  <link rel="stylesheet" href="/static/demo.css">
+  <script defer src="/static/robots.js"></script>
+  <script defer src="/static/host-face.js"></script>
+  <script defer src="/static/demo.js"></script>
+</head>
+<body class="comic-theme-punk" data-view="comic" data-paper="dark">
+  <header class="mast">
+    <img src="/static/look/wordmark.svg" alt="SplitDeck" class="brand">
+    <strong class="sign">Demo, prepared answers</strong>
+    <button id="reset">Start again</button>
+  </header>
+  <main>
+    <nav aria-label="Studio controls">
+      <div class="project"><b>Studio</b><span id="branch">New project</span></div>
+      <div class="options" aria-label="View" role="group">
+        <button data-mode="list">List</button>
+        <button data-mode="comic" aria-pressed="true">Comic</button>
+        <button data-mode="focus">Focus</button>
+      </div>
+      <div class="options" aria-label="Look" role="group">
+        <button data-look="punk" aria-pressed="true">Punk</button>
+        <button data-look="alien">Ambient</button>
+      </div>
+    </nav>
+    <div id="desk">
+      <div id="comicGrid">
+        <img class="comic-host-img" alt="Roadie" src="/static/look/robots/roadie_still.webp">
+        <span id="hostName">Roadie</span>
+      </div>
+      <section id="scene" aria-label="Story">
+        <div id="welcome">
+          <span class="tag">New project</span>
+          <h1>Hi. What are we working on?</h1>
+          <p>Let’s build a three-second countdown for a recording session. Claude plans, GPT builds and Gemini checks.</p>
+          <div class="choices">
+            <button class="primary" data-action="plan">Plan and check →</button>
+            <button data-action="plan">Ask all three</button>
+            <button data-action="plan">Find the weak spots</button>
+          </div>
+        </div>
+        <div id="story" hidden>
+          <div id="question"></div>
+          <div id="answers" aria-live="polite"></div>
+          <div id="pager" hidden>
+            <button id="prev" aria-label="Previous answer">←</button>
+            <span id="page"></span>
+            <button id="next" aria-label="Next answer">→</button>
+          </div>
+          <section id="card" aria-label="Job card"></section>
+        </div>
+      </section>
+    </div>
+    <footer>
+      <div id="hint" role="status"></div>
+      <form id="composer">
+        <input id="chatInput" aria-label="Ask the team" placeholder="Try “Build a countdown timer”" maxlength="280" autocomplete="off">
+        <button type="submit" class="primary" id="send">Send ↑</button>
+      </form>
+      <small>Live is off here because it needs a microphone and a real AI.</small>
+    </footer>
+  </main>
+  <!-- Shared host-face controller looks for these mounts. Voice and Live scripts stay unloaded. -->
+  <div hidden><div id="comicReader"></div><div id="faceStatus"></div><div id="faceButtons"></div></div>
+</body>
+</html>

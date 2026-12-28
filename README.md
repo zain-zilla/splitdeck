@@ -7,6 +7,8 @@ One window on my own laptop where Claude, Gemini and GPT work on the same projec
 <!-- demo video goes here -->
 <!-- screenshot goes here -->
 
+**Try it in two minutes, without any AI login:** after the install below, double-click `Start SplitDeck demo.bat`. The answers are prepared, the code, the bug and the tests in it are real.
+
 ## The problem and my answer
 
 Three AIs mean three windows, a lot of copy and paste, and nobody who checks the work. In SplitDeck they share one project and its history. Each one gets its own job, another one checks the result, and nothing lands without me.
