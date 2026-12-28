@@ -26,6 +26,7 @@
 - Done. The robots move smoother: all parts are lit in one go on the graphics card.
 - Done. Live has 13 dot patterns. Each turn gets a new one. Still the same meaning: in = I speak, round = thinking, out = the answer.
 - Done. The robots have their own voice: the same speaker in another mood, through an old metal speaker. Roadie is deep, the Tape machine sounds like an old radio. Switch and test button in Settings, Voice and sound. The hood and the coach sound as before.
+- Done. No sad face for a blink at the start. The page waits for the project before it shows the hello page and the host, and the picture he starts with has a calm face.
 - Optional: `ELEVENLABS_ROBOT_VOICE_ID` in `.env` gives the robots a completely different voice.
 
 # SplitDeck · Secrets in the merge review
@@ -33,4 +34,7 @@
 - Codex reviewed how passwords in code are hidden before another AI reads it. Five of its ten checks failed. All five are fixed.
 - Done. A small reader follows where each text really starts and ends, instead of a rule that guessed. It hides the value and shows the code around it.
 - Done. Also hidden now: a password on the next line after an open bracket, after `or`, `:=` and `+=`, in `config["password"]`, and in most JavaScript backtick texts.
+- Codex checked again: all ten old cases pass, four of ten new layouts did not. All four are fixed.
+- Done. A second net for Python files (`app/python_values.py`): Python itself reads the file and says where the value is, so the layout does not matter. The old version of a changed file is read the same way.
+- Tried with random layouts: about 35,000 valid ones, none showed the value.
 - Known limits: a password inside an unknown call, such as `make("...")`, and a JavaScript backtick text over several lines or inside another one.

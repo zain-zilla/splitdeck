@@ -22,7 +22,7 @@ PREFIX = rf"(?:{ASSIGN}|{COMPARE}|{DEFAULT})"
 # In code also: config["password"] = , password: str | None = , password := and password +=
 ANNOTATION = r"""(?:\s*:\s*[\w.|\[\] ]+?)?"""
 CODE_FIELD = FIELD.replace("""["']?)""", r"""(?:\\?["'])?)""")   # also \"password\": in a text
-CODE_PREFIX = re.compile(rf"""(?:{DEFAULT}|{COMPARE}|{CODE_FIELD}\]?{ANNOTATION}[ \t]*(?:(?::|\+|\|\||\?\?)?=(?![=>])|:)[ \t]*)""")
+CODE_PREFIX = re.compile(rf"""(?:{DEFAULT}|{COMPARE}|{CODE_FIELD}(?:[ \t]*\])?{ANNOTATION}[ \t]*(?:(?::|\+|\|\||\?\?)?=(?![=>])|:)[ \t]*)""")
 COMMAND = re.compile(rf"({PREFIX}(?:(?i:basic|bearer)[ \t]+)?)" + VALUE)
 ENV_VALUE = re.compile(
     rf"^([+ -]?\s*(?:export\s+)?(?:(?=[A-Z_][A-Z_0-9]*=){FIELD}=|(?i:api[_-]?key[_-]?id):\s*))"
@@ -50,7 +50,7 @@ def hide_common(text):
 
 UNCLEAR = "Cannot separate a secret from code. Move the value out of the source before review."
 JOINING = "and or not if else in is return await yield assert case typeof new".split()
-SEVERAL = re.compile(rf"[+-]?\s*(?=[^=]*,)(?=[^=]*{FIELD}\s*[,=])[\w., ]+\s=(?![=>])")   # user, password = "a", "b"
+SEVERAL = re.compile(rf"[+-]?\s*(?=[^=]*,)(?=[^=]*{FIELD}\s*[,=])[\w., ]+=(?![=>])")   # user, password = "a", "b"
 WRAPPER = re.compile(r"(?:str|bytes|join|\w*Secret\w*|(?:.*\.)?(?:\w*decode|fromhex))$")    # str("...") is still the value itself
 NUMBER_FORMAT = re.compile(r"[<>=^]?[+ -]?#?0?\d{0,3}[,_]?(?:\.\d{1,2})?[bcdeEfFgGnosxX%]?")
 OPENING = re.compile(r"""(?:(?<!\w)(\w+)|)(\"{3}|'{3}|"|')""")
@@ -131,7 +131,10 @@ def hide_code_line(line, before=None):
                     raise ValueError(UNCLEAR)
                 i, last, compared, joined = starts[i][3], "text", False, False
                 continue
-            if joined or line[i] in "#;" or line[i] == "," and not stack:
+            if line[i] == "#" or line.startswith("//", i):
+                i = len(line)                                   # a comment, the value can still come on the next line
+                continue
+            if joined or line[i] == ";" or line[i] == "," and not stack:
                 return None
             if line[i] == "`" and not compared and not any(stack):
                 stop = line.find("`", i + 1)

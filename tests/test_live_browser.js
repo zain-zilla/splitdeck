@@ -499,6 +499,20 @@ async function voiceCheck() {
   check(asked.at(-1).voice === "robot" && asked.at(-1).text.length < 120, "the test button");
   hostChoice = host; box.checked = was; box.onchange();
 
+  // While a project is loading there is no hello page and no host. A project that can not be loaded says why.
+  const here = currentProjectId;
+  let go; const gate = new Promise(r => { go = r; });
+  window.fetch = async (u, o) => { if (u === "/api/projects/" + here) await gate; return real(u, o); };
+  const opening = selectProject(here); await wait(150);
+  setViewMode("comic", { persist: false }); await wait(50);
+  check(!document.querySelector("#comicGrid .comic-panel"), "nothing to see before the project is here");
+  go(); await opening; await wait(150);
+  check(document.querySelector("#comicGrid .comic-panel"), "then the page comes");
+  window.fetch = async (u, o) => u === "/api/projects/" + here ? new Response('{"detail":"Gone."}', { status: 404 }) : real(u, o);
+  await selectProject(here);
+  check(document.querySelector("#comicGrid .comic-panel") && el("roundNotice").textContent === "Gone.", "an error does not leave an empty page");
+  window.fetch = real; await selectProject(here);
+
   // After an update the same window loads the new files, but never while I write.
   let loads = 0;
   const reload = reloadPage;

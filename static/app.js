@@ -1720,12 +1720,22 @@ async function saveAgentModelPref(agent, model, strength) {
   }
 }
 
+// Until the project is here the page stays empty. The hello page is only for a project that is really new.
+let projectLoading = true;
+function projectLoaded() {
+  projectLoading = false;
+  if (viewMode === "comic") comicView?.render();
+}
+
 async function loadProjects() {
-  const projects = await api("/api/projects");
+  let projects;
+  try { projects = await api("/api/projects"); } catch (err) { projectLoaded(); throw err; }
   const list = el("projectList");
   list.innerHTML = "";
   if (!projects.length) {
     list.innerHTML = `<div class="hint">No projects yet. Press New project.</div>`;
+    el("projTitle").textContent = "Select a project";
+    projectLoaded();
     return;
   }
   for (const p of projects) {
@@ -1766,6 +1776,7 @@ async function selectProject(id) {
   currentProjectId = id;
   window.SplitDeckSide?.select(id);
   currentState = null;
+  projectLoading = true;
   syncModelTriggers();
   stoppedAgentsNotice = [];
   answeringAgents.clear();
@@ -1786,8 +1797,9 @@ async function selectProject(id) {
     const state = await api(`/api/projects/${id}`);
     if (view !== selection) return;
     currentState = state;
+    projectLoading = false;
   } catch (err) {
-    if (view === selection) showRoundNotice(err.message);
+    if (view === selection) { projectLoaded(); showRoundNotice(err.message); }
     return;
   }
   const saved = currentState.project.last_chat_target;
@@ -3296,6 +3308,7 @@ if (el("btnViewList")) el("btnViewList").onclick = () => setViewMode("list");
 if (window.SplitDeckComic && typeof window.SplitDeckComic.createComicController === "function") {
   comicView = window.SplitDeckComic.createComicController({
     getState: () => currentState,
+    isLoading: () => projectLoading,
     isComicMode: () => viewMode === "comic",
     isBusy: () => el("btnSummarise").disabled,
     isCalm: () => calmPref,

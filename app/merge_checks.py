@@ -13,6 +13,7 @@ from app.merge_git import Stop, git, run
 from app.models_catalog import resolve_model_and_effort
 from app.protocol import contains_secret_material
 from okbox.ok_box import hide_code_line, hide_secrets
+from .python_values import hide_python_values
 
 Agent = Literal["claude", "gpt", "gemini"]
 
@@ -108,6 +109,10 @@ def asset_notice(names):
     return "Assets not shown to the checker:\n" + "\n".join(names) + "\n" if names else ""
 
 
+def learn(known, source):
+    known.update((old.rstrip("\r"), new) for old, new in zip(source.split("\n"), hide_python_values(source)) if old != new)
+
+
 def evidence(copy, state):
     """A checking AI works in an empty folder and cannot open files. So everything it needs is in the message."""
     omitted = assets(state)
@@ -134,6 +139,13 @@ def evidence(copy, state):
         raise Stop(f"This change is too big for one check ({len(diff):,} letters, the limit is {LIMIT:,}). "
                    "Split the work into smaller branches.")
     parts, left = [], LIMIT - len(diff)
+    known = {}                                  # lines with a value Python itself found -> the safe line
+    python = [name for name in state["files"] if name.endswith((".py", ".pyi", ".pyw"))]
+    if python:
+        before = set(git(copy, "ls-tree", "-r", "-z", "--name-only", state["base"]).split("\0"))
+        for name in python:
+            if name in before:
+                learn(known, git(copy, "show", f"{state['base']}:{name}"))
     short = []
     for name in state["files"]:
         if name not in names or name in omitted:
@@ -144,7 +156,9 @@ def evidence(copy, state):
             text = "\0"
         if "\0" in text:
             raise Stop(f"Cannot review {hide_secrets(name)}. The changed file is unreadable or binary.")
-        elif len(text) > left:
+        if name in python:
+            learn(known, text)
+        if len(text) > left:
             short.append(name + " (only in the diff, too long)")
         else:
             left -= len(text)
@@ -166,8 +180,11 @@ def evidence(copy, state):
             left_open = None                    # another file or another place
         if re.search(r"-----BEGIN [^-]*PRIVATE KEY-----", text):
             raise Stop("Cannot safely show all changed lines. Remove the private key before review.")
+        safe = known.get(text.rstrip("\r"), text)
+        if safe == text and text[:1] in ("+", "-", " "):      # a line of the diff
+            safe = text[0] + known.get(text[1:].rstrip("\r"), text[1:])
         try:
-            masked, left_open = hide_code_line(text, left_open)
+            masked, left_open = hide_code_line(safe, left_open)
         except ValueError as exc:
             raise Stop(str(exc)) from exc
         if masked != text:

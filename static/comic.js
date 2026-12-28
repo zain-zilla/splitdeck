@@ -1198,6 +1198,18 @@
         state.cover = null;
         closeReader({ restoreFocus: false });
       }
+      if (ctx.isLoading?.() && !state.liveTurn.active) { // nothing to show yet: no hello, no host
+        for (const [seat, refs] of Object.entries(state.panelNodesBySeat)) {
+          state.artObserver.unobserve(refs.article);
+          state.artObserver.unobserve(refs.bubble);
+          refs.article.remove();
+          delete state.panelNodesBySeat[seat];
+        }
+        state.roundKey = null;
+        $("comicCaptionText").textContent = "";
+        renderNowBar();
+        return;
+      }
 
       const round = getCurrentRound();
       const working = Boolean(appState?.jobs?.some(j => j.question_id != null && j.question_id === round.userMessage?.id));

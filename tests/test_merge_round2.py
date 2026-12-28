@@ -7,6 +7,7 @@ import pytest
 from app import merge_panel as panel
 
 from app import merge_checks as checks, merge_git as git
+from app.python_values import hide_python_values
 from okbox import ok_box
 
 
@@ -44,8 +45,12 @@ def test_review_hides_literals_only(tmp_path, monkeypatch):
 @pytest.mark.parametrize("line", [
     'password = "dummy', "token = f\"{'dummy'}\"", 'token = f"{{dummy}}"', 'key = """dummy'])
 def test_stop_on_ambiguous_literal(tmp_path, monkeypatch, line):
-    with pytest.raises(git.Stop, match="separate"):
-        review_text(tmp_path, monkeypatch, line)
+    with pytest.raises(ValueError, match="separate"):
+        ok_box.hide_code_values(line)
+    try:
+        assert "dummy" not in review_text(tmp_path, monkeypatch, line)[0]     # Python itself may still find it
+    except git.Stop as exc:
+        assert "separate" in str(exc)
 
 
 @pytest.mark.parametrize("line, value", [
@@ -110,6 +115,58 @@ def test_a_value_on_the_next_lines_is_hidden(tmp_path, monkeypatch):
     body, _ = review_text(tmp_path, monkeypatch, code)
     assert "DUMMY" not in body
     assert all(body.count(text) == 2 for text in ('name = "bob"', 'name="eve")', 'run("now")'))
+
+
+# The second check of 28 December, and more layouts. The first word is the language: the line reader also has to work alone.
+LAYOUTS = [
+    ("any", 'api_key = (  # local fallback\n    "DUMMY"\n)'),
+    ("any", 'user, password="bob", "DUMMY"'),
+    ("any", 'settings[ "api_key" ] = "DUMMY"'),
+    ("any", 'const token = (  // local\n    "DUMMY"\n)'),
+    ("py", 'auth = os.getenv(\n    "PASSWORD",\n    "DUMMY"\n)'),
+    ("py", 'config = {\n    "password"\n    :\n    "DUMMY",\n}'),
+    ("py", 'config.setdefault(\n    "secret",  # comment\n    "DUMMY")'),
+    ("py", 'def login(name, *, token: str\n          = "DUMMY"): pass'),
+    ("py", '(user,\n password) = ("bob",\n             "DUMMY")'),
+    ("py", 'self . password \\\n = "DUMMY"'),
+    ("py", 'key = """\nDUMMY\nDUMMY\n"""'),
+    ("py", 'if load("DUMMY PLACE") == 1 or "DUMMY" == self.password: pass'),
+    ("py", 'password = [\n  "DUMMY"\n  # and\n  "DUMMY",\n][0]'),
+]
+
+
+@pytest.mark.parametrize("language, code", LAYOUTS)
+def test_the_layout_does_not_matter(tmp_path, monkeypatch, language, code):
+    try:
+        body, _ = review_text(tmp_path, monkeypatch, code + '\nrun("now")')
+    except git.Stop:
+        return
+    assert "DUMMY" not in body.replace("DUMMY PLACE", "") and body.count('run("now")') == 2
+    if language == "any":
+        assert "DUMMY" not in ok_box.hide_code_values(code)
+
+
+def test_python_finds_the_values_and_keeps_every_line():
+    root = Path(__file__).resolve().parents[1]
+    for file in [*(root / "app").glob("*.py"), *(root / "tests").glob("*.py"), *(root / "okbox").glob("*.py")]:
+        source = file.read_text(encoding="utf8")
+        assert len(hide_python_values(source)) == source.count("\n") + 1
+    assert hide_python_values('caf\u00e9 = "\u00e9"; password = "DUMMY"; run("now")') == ['caf\u00e9 = "\u00e9"; password = [hidden]; run("now")']
+    assert hide_python_values("password = (") == ["password = ("]
+
+
+def test_the_old_version_is_hidden_too(tmp_path):
+    repo = tmp_path / "review"
+    repo.mkdir()
+    run = lambda *args: git.git(repo, *args)
+    run("init", "-q", "-b", "main", "--template=")
+    old = 'auth = os.getenv(\n    "PASSWORD",\n    "DUMMY-OLD"\n)\nrun("now")\n'
+    for text in (old, old.replace("DUMMY-OLD", "DUMMY-NEW")):
+        (repo / "a.py").write_bytes(text.replace("\n", "\r\n").encode())
+        run("add", ".")
+        run("commit", "-m", "x")
+    body, _ = checks.evidence(repo, dict(base=run("rev-parse", "HEAD~1").strip(), files=["a.py"]))
+    assert "DUMMY" not in body and body.count("[hidden]") == 3 and 'run("now")' in body
 
 
 def test_long_lines_do_not_hang_the_review():
