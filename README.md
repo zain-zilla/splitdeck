@@ -2,9 +2,14 @@
 
 # SplitDeck
 
+
+
+https://github.com/user-attachments/assets/857ff9a2-3aef-4640-b66a-db2552cf15f6
+
 One window on my own laptop where Claude, Gemini and GPT work on the same project, check each other, and wait for my yes.
 
-<!-- demo video goes here -->
+
+
 ![SplitDeck with the host Roadie. Claude, Gemini, GPT and All 3 can be picked at the bottom.](docs/splitdeck.jpg)
 
 **Try it in two minutes, without any AI login:** after the install below, double-click `Start SplitDeck demo.bat`. The answers are prepared, the code, the bug and the tests in it are real.
