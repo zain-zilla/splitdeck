@@ -5,7 +5,7 @@
 One window on my own laptop where Claude, Gemini and GPT work on the same project, check each other, and wait for my yes.
 
 <!-- demo video goes here -->
-<!-- screenshot goes here -->
+![SplitDeck with the host Roadie. Claude, Gemini, GPT and All 3 can be picked at the bottom.](docs/splitdeck.jpg)
 
 **Try it in two minutes, without any AI login:** after the install below, double-click `Start SplitDeck demo.bat`. The answers are prepared, the code, the bug and the tests in it are real.
 
@@ -42,6 +42,8 @@ flowchart LR
 ```
 
 ## What keeps it safe
+
+![The OK box, a separate window over SplitDeck, asks before Gemini may change files.](docs/ok-box.jpg)
 
 - **The final yes is a real mouse click in a separate window, the OK box.** Building, testing, merging, undoing and pushing all wait there. The web page cannot press it. Risky steps need two clicks.
 - **A merge needs three things:** green tests, a clean `main`, and a clear PASS from an AI that did not build it.

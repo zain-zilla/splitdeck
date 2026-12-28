@@ -64,3 +64,8 @@
 - Done. Live said "Please allow the microphone" for a second, although it was allowed. Now it says that the microphone is starting, and asks only when there is no permission yet.
 - Done. The speech model knows the name "Roadie". It heard "Rodi".
 - Done. The demo got stuck when it was open in two tabs. Now it catches up with the other tab, and "Start again" always works.
+
+# SplitDeck · Ready to go public
+
+- Done. Two screenshots in the README, taken from the 1.0 video. The video itself is added on GitHub, so that it plays there.
+- Done. The public repo got a clean copy of the history. All commits, titles and dates are the same.
