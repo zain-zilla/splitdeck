@@ -38,3 +38,9 @@
 - Done. A second net for Python files (`app/python_values.py`): Python itself reads the file and says where the value is, so the layout does not matter. The old version of a changed file is read the same way.
 - Tried with random layouts: about 35,000 valid ones, none showed the value.
 - Known limits: a password inside an unknown call, such as `make("...")`, and a JavaScript backtick text over several lines or inside another one.
+
+# SplitDeck · README for 1.0
+
+- Gemini wrote the first version, Claude checked every sentence against the code. Corrected: how undo works, a panel that is gone, the missing install step, and what it can not do.
+- Done. A logo for GitHub (`docs/logo.svg`) that can be read on white and on dark pages. The normal wordmark is almost invisible on white.
+- Done. `SPLITDECK_NOTES` chooses the notes folder for Sources, so somebody else can use it too.

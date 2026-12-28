@@ -22,7 +22,7 @@ from app.adapters import BLOCKED_ENV_KEYS
 from app.protocol import is_secret_path
 from app.win_job import TurnTree, reap_process_tree
 
-DEFAULT_VAULT_ROOT = Path(r"C:\ai-stack\Zilla Vault")
+DEFAULT_VAULT_ROOT = Path(os.environ.get("SPLITDECK_NOTES") or r"C:\ai-stack\Zilla Vault")
 DEFAULT_STEP_NOTE = DEFAULT_VAULT_ROOT / "02 Projects" / "Tiny Agent.md"
 DEFAULT_PRACTICE_FOLDER = Path(r"C:\ai-stack\track-d\tiny_agent")
 

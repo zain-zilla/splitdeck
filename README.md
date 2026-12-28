@@ -1,51 +1,95 @@
-# SplitDeck (Claude + Gemini + GPT) — Local Multi-Agent Cockpit (v0.2 Part A)
+![SplitDeck](docs/logo.svg)
 
-A local web cockpit and desktop app window where **Claude Code CLI (`claude`)**, **Antigravity CLI (`agy` / Gemini)**, **OpenAI Codex CLI (`codex` / GPT)**, and **you** work on one project together — running on your existing subscriptions (**no API bill**, never passing API keys).
+# SplitDeck
 
-> **Credit:** Delta-only turns, `MISSING` cards, scripted `/new`, and the 1-key `F` fix loop were inspired by *Trio* by **Nethma Peiris** (add link here). SplitDeck is an independent Windows-first **Claude + Gemini + GPT** implementation by ZAINSHAZ (Builds for Anomalies).
+One window on my own laptop where Claude, Gemini and GPT work on the same project, check each other, and wait for my yes.
 
-Built with **FastAPI + SQLite + plain JavaScript**.
+<!-- demo video goes here -->
+<!-- screenshot goes here -->
 
-## What SplitDeck does
-- **Unified adapter layer + 3 seats:** Claude (`claude`), Gemini (`agy`), and GPT (`codex exec --json --sandbox read-only|workspace-write`) behind one `send(prompt, role, mode)` interface. API key env vars are stripped so CLIs always use your subscription logins.
-- **Safe `GPT_MODE` toggle (`fake` | `codex`, default `fake`):** `FakeGPT` gives canned offline replies clearly tagged **`FAKE GPT`** and **never counts toward `SAFE TO MERGE`** on real projects (gate stays closed with `"GPT check not done"`). Switch to `GPT_MODE=codex` once signed in via `codex login`.
-- **Editable roles + self-check warning:** Per-project `planner`, `builder`, `checker_1`, `checker_2`, and `speaker` editable in the UI. New project defaults: `planner = claude`, `builder = gemini`, `checker_1 = claude`, `checker_2 = gpt`, `speaker = gemini`. Existing v0.1 projects keep their v0.1 roles during migration (with a dated `splitdeck.db.bak-YYYY-MM-DD` backup made first). Picking the same AI as builder and checker shows `"This AI is checking its own work"`.
-- **2-of-2 fail-closed merge gate:** `SAFE TO MERGE` passes only if **every** enabled real checker outputs the exact `SAFE TO MERGE` verdict line. Disagreements show side by side; pressing **`F`** sends all checker reviews to the builder and re-checks.
-- **Talk to all 3 + Speaker summary:** Messages with no `@name` go to `@all` (Claude, Gemini, GPT in parallel, read-only), or target `@claude`, `@gemini`, `@gpt`, or `@note`. After `@all`, your chosen **Speaker** writes a short structured summary (what each said, where they disagree, what was decided — or `"nothing decided yet"`, and what you need to do) as its own step ready for voice later. If one AI or the speaker fails, the other answers still show.
-- **One desktop app window (no Electron):** Installable PWA (`manifest.webmanifest` + network-first `sw.js` that never caches `/api/`) plus a one-double-click `Start SplitDeck.bat` / `Start SplitDeck.ps1` launcher.
-- **All v0.1 features preserved:** scripted `/new` (0 tokens), Plan → Check → Approve gate, SQLite delta-only cursors per model, `% context saved` + prompt-cache panel (`/map`), auto model sizing, `MISSING` cards, 1-key `F` fix loop, and folder-boundary + secrets guards enforced on every adapter.
+## The problem and my answer
 
-## One double-click launch (desktop window)
-Double-click **`Start SplitDeck.bat`** (or run `.\Start SplitDeck.ps1`).
-- If port `8765` is free, it starts the server with `.\.venv\Scripts\python.exe -m uvicorn app.main:app --host 127.0.0.1 --port 8765` and opens SplitDeck in its own Edge app window.
-- If port `8765` is already busy, it calls `/api/health` first and only opens the window if SplitDeck is really running there.
+Three AIs mean three windows, a lot of copy and paste, and nobody who checks the work. In SplitDeck they share one project and its history. Each one gets its own job, another one checks the result, and nothing lands without me.
 
-## Run locally (PowerShell)
-```powershell
-cd C:\ai-stack\splitdeck
-.\.venv\Scripts\python.exe -m uvicorn app.main:app --host 127.0.0.1 --port 8765
+It uses the AI command line tools I am already signed in to: `claude`, `agy` (Gemini) and `codex` (GPT). It is built with Python, FastAPI, SQLite and plain JavaScript, with no web framework in the page.
+
+## What it does
+
+- **Ask one or all three.** The answers stand side by side, with a short summary of where they agree and disagree.
+- **A job for each AI.** Each one works in its own lane with its own stop button. I can pass a job on or split it.
+- **Handover.** When an AI has less than 15% of its limit left, SplitDeck writes a summary for the next one. No AI is needed for that.
+- **Live mode.** I hold a pedal and talk. My speech becomes text on my laptop, one AI answers, and an animated host says it. His hands follow his words.
+- **Code room.** I write Python and run it with its tests. The AIs give hints, never the finished code.
+- **Files and sources.** I can share pictures, PDFs and text, or ask about a saved note.
+- **Merge and undo.** A branch is tested and checked in a temporary copy before it can go into `main`.
+
+## How it works
+
+```mermaid
+flowchart LR
+    Me --> SplitDeck
+    SplitDeck --> Claude
+    SplitDeck --> Gemini
+    SplitDeck --> GPT
+    Claude --> Check["Tests + a second AI"]
+    Gemini --> Check
+    GPT --> Check
+    Check --> OK["OK box"]
+    Me -->|"final yes"| OK
+    OK --> Main["main"]
 ```
-To use your real Codex CLI (ChatGPT login) instead of FakeGPT:
-```powershell
-$env:GPT_MODE = "codex"
-.\.venv\Scripts\python.exe -m uvicorn app.main:app --host 127.0.0.1 --port 8765
-```
-Then open **http://127.0.0.1:8765** (or install it as an app from Edge/Chrome's address bar).
 
-## Optional voice & custom sounds
-- **Voice (ElevenLabs `eleven_v4` or free local Windows voice):** Copy `.env.example` to `.env` and add `ELEVENLABS_API_KEY` and `ELEVENLABS_VOICE_ID` (optional `ELEVENLABS_MODEL_ID`, default `eleven_v4`). SplitDeck reads `.env` on each voice request (no restart needed) and falls back to your browser's local Windows voice when `.env` is empty. Open the **Sound** button in the top bar for voice toggle, volume, monthly character limit (default 20,000), and "What I read".
-- **Custom sound files:** SplitDeck generates gentle alien tones with Web Audio by default. To replace any sound with your own `.wav` file, drop files into `static/sounds/` with these exact names:
-  - `static/sounds/sent.wav` — message sent
-  - `static/sounds/reply_claude.wav` — Claude replied
-  - `static/sounds/reply_gemini.wav` — Gemini replied
-  - `static/sounds/reply_gpt.wav` — GPT replied
-  - `static/sounds/all_done.wav` — `@all` round finished
-  - `static/sounds/approve.wav` — Approve card ready
-  - `static/sounds/error.wav` — error or refused model
+## What keeps it safe
 
-## Run tests
+- **The final yes is a real mouse click in a separate window, the OK box.** Building, testing, merging, undoing and pushing all wait there. The web page cannot press it. Risky steps need two clicks.
+- **A merge needs three things:** green tests, a clean `main`, and a clear PASS from an AI that did not build it.
+- **Passwords and keys are hidden** before another AI checks a merge. If SplitDeck cannot tell one from normal code, it stops.
+- **My files and the web stay apart.** An AI that reads my files does not get the web in the same step.
+- **Undo is a new commit.** It is tried in a temporary copy first, and it never overwrites my unsaved work.
+- **Only this computer can reach it.** It listens on `127.0.0.1` and refuses requests from other websites.
+
+## How it was built
+
+With the same three AIs. I decide what gets built, try every version by hand and do the merges. They write the code and review each other. One AI attacks what another one built, and the holes it finds become tests. There are more than 550 tests.
+
+## Start it
+
+You need Windows, Python 3.12 or newer, Git, and the three tools above, signed in. Without `codex`, a clearly marked stand-in answers for GPT.
+
 ```powershell
-cd C:\ai-stack\splitdeck
-.\.venv\Scripts\python.exe -m pytest -v
+cd <your folder>\splitdeck
+python -m venv .venv
+.\.venv\Scripts\python.exe -m pip install -r requirements.txt
+& ".\Start SplitDeck.bat"
 ```
-*(Always use `.\.venv\Scripts\python.exe -m pytest` and `-m uvicorn` rather than `.exe` shortcuts in `.venv\Scripts`.)*
+
+For an icon on the desktop and in the Start menu:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File ".\Start SplitDeck.ps1" -Shortcut
+```
+
+**Live mode** needs a speech model, about 2 GB, once: run `Set up live mode.ps1`.
+
+**Voice** works with the free Windows voice. For better ones, copy `.env.example` to `.env` and add an ElevenLabs key. There is a monthly limit in Settings, Voice and sound.
+
+**Your own sounds:** put any of these in `static/sounds`: `sent.wav`, `reply_claude.wav`, `reply_gemini.wav`, `reply_gpt.wav`, `all_done.wav`, `approve.wav`, `error.wav`.
+
+**Sources** reads notes from a folder with `04 Sources` in it. Set `SPLITDECK_NOTES` to your own notes folder.
+
+## Run the tests
+
+```powershell
+.\.venv\Scripts\python.exe -m pytest
+```
+
+## What it cannot do yet
+
+- It runs on Windows, on one computer, for one person.
+- The OK box cannot stop a program that already controls the whole computer.
+- Hiding secrets works by rules, so a very unusual one can slip through.
+- The temporary copy for tests is not a security sandbox. Only test branches you trust.
+
+## Credit
+
+The idea of one local app where several AIs share a project comes from [Trio by Nethma Peiris](https://www.linkedin.com/feed/update/urn:li:activity:7535051016967458816/). Sending only what is new, the `MISSING` cards, the scripted `/new` and the `F` key for fixing were inspired by it too. SplitDeck is its own code by ZAINSHAZ (Builds for Anomalies).
